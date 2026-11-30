@@ -70,6 +70,14 @@ try:
 except SystemExit as e:
     msg = str(e)
 check("a file that cannot be opened says to share it and enable Drive", "Share it" in msg and "Google Drive API" in msg, msg[:80])
+check("every Drive request says the file may be in a Shared Drive", all(c["params"].get("supportsAllDrives") == "true" for c in CALLS))
+STATE["meta"] = 404
+try:
+    bm.read_gsheet(FILE_ID, '{"type": "service_account", "client_email": "bot@proj.iam.gserviceaccount.com"}'); msg = ""
+except SystemExit as e:
+    msg = str(e)
+check("a 404 names the service account to share with, and the Shared Drive case", "bot@proj.iam.gserviceaccount.com" in msg and "Shared Drive" in msg, msg[-120:])
+STATE["meta"] = 200
 STATE["meta"] = 200
 # 4. the download fails
 STATE["body_status"] = 500
