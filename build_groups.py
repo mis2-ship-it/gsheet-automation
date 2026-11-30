@@ -105,6 +105,20 @@ def product_for_group(folder, path_out, stores):
     print(f"product sales for {label}: {len(df)} rows from {len(files)} day file(s) -> {path_out}")
 
 
+def target_for_group(path_in, path_out, stores):
+    """One login's monthly target rows: the store-months of the login's stores (by Store). stores=None: all."""
+    import gzip
+    df = pd.read_csv(path_in, dtype=str, keep_default_na=False, compression="gzip")
+    if stores is not None and len(df) and "Store" in df.columns:
+        allowed = set(stores)
+        df = df[df["Store"].map(clean).isin(allowed)]
+    os.makedirs(os.path.dirname(path_out) or ".", exist_ok=True)
+    with open(path_out, "wb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz:
+        gz.write(df.to_csv(index=False).encode("utf-8"))
+    label = "all stores" if stores is None else f"{df['Store'].nunique() if len(df) else 0} stores"
+    print(f"target for {label}: {len(df)} store-month rows -> {path_out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--access", required=True)
@@ -119,6 +133,7 @@ def main():
     ap.add_argument("--cancel", help="data/cancel_orders.csv.gz: cut to each login's stores")
     ap.add_argument("--cancel-items", help="data/cancel_items.csv.gz: cut to each login's stores")
     ap.add_argument("--product", help="data/product: the day files of the product sales, cut to each login's stores")
+    ap.add_argument("--target", help="data/target.csv.gz: the monthly targets, cut to each login's stores")
     ap.add_argument("--discounts")
     ap.add_argument("--site", default="site")
     ap.add_argument("--functions", default="functions")
@@ -184,6 +199,8 @@ def main():
             cancel_for_group(args.cancel_items, os.path.join(out, "cancel_items.csv.gz"), stores)
         if args.product and os.path.isdir(args.product):
             product_for_group(args.product, os.path.join(out, "product_items.csv.gz"), stores)
+        if args.target and os.path.exists(args.target):
+            target_for_group(args.target, os.path.join(out, "target.csv.gz"), stores)
     refused = sum(1 for t in emails.values() if t is None)
     print(f"done: {len(groups)} data sets; {len(emails) - refused} logins with stores; {refused} refused")
 

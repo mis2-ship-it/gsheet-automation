@@ -1,48 +1,48 @@
-PRODUCT LEVEL TAB: CLOSED ITEM SALES OF THE LAST 62 DAYS, BY STORE, BRAND, REGION, STORE TYPE, SOURCE, CATEGORY AND ITEM
+TGT vs ACHD TAB (monthly target and achieved, by brand, region, offline and online, and area manager) + THE PAGE LOADER
 
 WHAT IT DOES
-  Sales > Product Level
-    Filters: Brand, Region, Store type, Store name, Area manager; From and To dates (default: the last 7 days).
-    Measure: Net sales, Orders, Dis % (discount over gross), Discount, AOV (net over orders). Growth % (points for Dis %)
-             is against the previous period of the same length.
-    Each product opens to its categories underneath.
-    Columns: Brand, Source, Region or Store. The top 12 by net sales, and Others for the rest.
+  Sales > TGT vs ACHD
+    Month and store type filters. The newest month is shown first.
+    Views: Brand (Frozen Bottle, Madno, Lubov, Boba Bar), Region, Offline and Online, Area manager.
+    In the Area manager view, a click on a manager shows its stores underneath.
+    Columns: Target, Achieved, Ach %; Offline % and Online % where it applies.
 
 HOW THE DATA FLOWS
-  product.yml (Product sales pull): every morning at 06:15 IST it pulls the last two business days, writes one file per
-    day in data/product/ (closed orders only, as the discount job), keeps the last 62 days, and commits the folder.
-  build_groups.py: each login gets the day files, cut to its stores, as data/product_items.csv.gz.
-  site/product.js: the tab reads that file and works out the table in the browser.
+  target.yml (every day, 06:30 IST): reads the first tab of the TGT vs ACHD file with the service account, saves
+    data/target.csv.gz in the repository when it changes, and starts the dashboard build.
+  build_groups.py: each login gets the store-months of its own stores, as target.csv.gz.
+  site/target.js: the tab.
 
-FILES
-  product.yml                          .github/workflows (new)
-  update-sales-dashboard.yml           .github/workflows (passes the day files to the build)
-  build_groups.py                      repo root (adds --product)
-  product_sales.py                     repo root (new): the pull and the per-day files
-  cancel_sales.py                      repo root: NOT in this package; use the latest one from the cancellation work,
-                                       product_sales.py imports pull(), business_day() and days_between() from it
-  site/product.js                      new
-  add_cancel_tab.py                    repo root (now adds any number of page scripts)
+THE CANCELLATION TAB (not showing)
+  am.js now loads cancel.js, product.js and target.js itself when the page does not list them. Replace site/am.js and the
+  tabs appear. If the Cancellation tab still says it cannot read the cancelled orders, the file is not in the repository
+  yet: run the Cancel workflow by hand, then "Update sales dashboard" (the build copies the file into each login).
+  In the browser, press F12 and type   typeof FB_CANCEL   : "object" means the script is loaded.
+
+BEFORE THE FIRST RUN
+  - The TGT vs ACHD file is shared with the service account email (Viewer is enough). The Google Drive API must be
+    enabled, as it already is for the metrics.
+  - The headers can be as they are in the sheet: line breaks and spaces are ignored (for example "Off_AC HD" and
+    "Lubov ACHD" are matched). Store Name, AM Name, Region, Store Type, Month, Target, T_ACHD, Offline, Off_ACHD,
+    Online, On_ACHD, and the brand Target and ACHD columns must be there.
+  - Store names in the sheet should match the sales store names; a store that does not match is kept but has no
+    store-level link to the sales.
 
 STEPS
-  1. Copy the files. Make sure cancel_sales.py is the latest version (it is the one with item lines).
-  2. Add the scripts to the page:   python add_cancel_tab.py site/index.html cancel.js product.js
-  3. Back-fill the 62 days: Actions > "Product sales pull" > Run workflow, with from and to. A long range takes a long time,
-     so run it in chunks of about 7 to 14 days, one after another.
-  4. In the run log, read the step "Show the sizes": it prints the number of day files and the folder size.
-     Send us that output. Each day file should be a few hundred KB; if the 62 days are much bigger than about 100 MB,
-     we will narrow the window.
-  5. Run "Update sales dashboard". The build log shows "product sales for N stores: R rows from D day file(s)" for each login.
-  6. Open Sales > Product Level.
+  1. Replace site/am.js, and add build_groups.py, build_target.py, target.yml and update-sales-dashboard.yml.
+     Add site/target.js.   (build_target.py needs build_metrics.py, the Drive reader already in the repository.)
+  2. Actions > "TGT vs ACHD from the Google Sheet" > Run workflow. The step "Read the TGT vs ACHD file" prints
+     "target: N store-month rows, months ..., M stores".
+  3. Run "Update sales dashboard".
+  4. Open Sales > TGT vs ACHD, and Sales > Cancellation.
 
-LIMITS
-  - Orders counts the distinct orders with the product in each group. A product sold in two categories counts an order
-    once per category, so the product total can count an order twice in that case.
-  - AOV for a product is its net divided by the orders that contain it, not the average order value of the store.
-  - Charges and other differences are not products and are not in these lines.
+NOT IN THIS PACKAGE
+  - L2W on the Live and Daily tables: tell us which tables (the Daily area manager and region tables already have L2W;
+    the Live area manager and brand tables do not).
 
-TESTS (run from the repo root, where sync_sales.py exists)
-  python tests/test_product_sales.py          (15)
-  python tests/test_build_groups_product.py   (4)
-  node tests/test_product_tab.js              (23)
-  python tests/test_add_cancel_tab.py         (6)
+TESTS (run from the repo root, where build_metrics.py and the site folder are)
+  python tests/test_build_target.py           (12)
+  python tests/test_build_groups_target.py    (3)
+  node tests/test_target_tab.js               (15)
+  node tests/test_page_loader.js              (4)
+  node tests/test_live_am.js                  (13)
