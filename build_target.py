@@ -33,15 +33,22 @@ def _key(header):
     return re.sub(r"[^a-z0-9]", "", str(header).lower())
 
 
+ISO_START = re.compile(r"^(\d{4})-(\d{2})-(\d{2})")
+
+
 def month_of(v):
-    """'2026-10' from 'Oct-26', 'Oct 2026', '2026-10', a date, or a Sheets date. Blank gives None."""
+    """'2026-10' from 'Oct-26', 'Oct 2026', '2026-10', a date, a date with a time ('2023-01-01 00:00:00'), or a Sheets
+    date. Blank gives None. Anything else raises ValueError."""
     if v is None or (not isinstance(v, str) and pd.isna(v)) or str(v).strip() == "":
         return None
     if not isinstance(v, str):
         ts = pd.Timestamp(v)
         return f"{ts.year:04d}-{ts.month:02d}"
     s = str(v).strip()
-    for fmt in ("%b-%y", "%b %Y", "%B %Y", "%Y-%m", "%Y-%m-%d", "%m/%d/%Y"):
+    m = ISO_START.match(s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}"
+    for fmt in ("%b-%y", "%b %Y", "%B %Y", "%Y-%m", "%m/%d/%Y"):
         try:
             return datetime.strptime(s, fmt).strftime("%Y-%m")
         except ValueError:
@@ -58,7 +65,20 @@ def normalise(df):
     out = df[list(cols.keys())].rename(columns=cols).copy()
     for c in TEXT_COLS:
         out[c] = out[c].map(lambda v: "" if (not isinstance(v, str) and pd.isna(v)) else str(v).strip())
-    out["Month"] = out["Month"].map(month_of)
+    bad = []
+
+    def month_or_none(v):
+        try:
+            return month_of(v)
+        except ValueError:
+            bad.append(str(v))
+            return None
+
+    out["Month"] = out["Month"].map(month_or_none)
+    if bad:
+        examples = sorted(set(bad))[:5]
+        raise SystemExit(f"{len(bad)} row(s) have a month that is not recognised, for example {examples}. "
+                         "Use a month such as Oct-26, 2026-10 or a date.")
     out = out[out["Month"].notna() & (out["Store"] != "")].copy()
     for c in NUMERIC:
         out[c] = pd.to_numeric(out[c].astype(str).str.replace(",", "", regex=False).str.strip(), errors="coerce").fillna(0.0)

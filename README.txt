@@ -1,25 +1,19 @@
-TGT (AND METRICS) SHEET: "FILE NOT FOUND" FROM GOOGLE DRIVE
+TGT vs ACHD: MONTHS STORED AS DATES WITH A TIME
 
 WHY IT FAILED
-  Google Drive answers "File not found" (404) for a file that is in a Shared Drive when the request does not say it is
-  a Shared Drive request. The sharing was correct, but the request could not see the file.
-  The reader now sends supportsAllDrives=true with every request.
+  The file was read (the Drive fix works). Some months in the sheet come through as text with a time, for example
+  "2023-01-01 00:00:00". The month reader only accepted dates without the time.
 
 WHAT CHANGED
-  build_metrics.py   the Drive requests (metadata, export, download) ask for Shared Drive files too.
-                     A 404 now names the service account email to share with, and says what to do for a Shared Drive.
+  build_target.py   reads "2023-01-01 00:00:00" as 2023-01, and any date form as before (Oct-26, 2026-10, a date).
+                    A month it still cannot read is no longer a crash on the first one: the run stops with up to five of
+                    the unrecognised values listed, so they can be fixed in the sheet.
 
-CHECK THE SHARING (2 minutes)
-  1. Open the TGT vs ACHD file in Google Drive. Look at the top of the page:
-     - If it shows "My Drive" > the file: open Share and check that the service account email is listed.
-     - If it shows a Shared Drive name: open that Shared Drive > Manage members, and add the service account email there.
-  2. The email to add is the "client_email" of the service account key, ending in .iam.gserviceaccount.com.
-     The error message now prints it, so compare it with the email you shared with (the spelling must match).
-  3. The file ID in the URL is the value in the workflow: 1wLXQhFqJNU0p_wVK4MN2LH3EnNS3976D.
+STEPS
+  1. Replace build_target.py in the repo root.
+  2. Actions > "TGT vs ACHD from the Google Sheet" > Run workflow.
+     The step "Read the TGT vs ACHD file" should print: target: N store-month rows, months ... , M stores.
+  3. If it lists values, send them to us and we will add that form.
 
-THEN
-  Actions > "TGT vs ACHD from the Google Sheet" > Run workflow.
-
-TESTS (from the repo root)
-  METRICS_XLSX=Metrics_Data.xlsx python tests/test_build_metrics_drive.py   (12)
-  METRICS_XLSX=Metrics_Data.xlsx python tests/test_build_metrics_main.py    (4)
+TESTS (from the repo root; build_metrics.py must be the repo's current version)
+  python tests/test_build_target.py   (15)
