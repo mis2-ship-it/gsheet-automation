@@ -141,21 +141,37 @@ def drive_token(creds):
     return c.token
 
 
+def service_account_email(creds):
+    """The service account's email, from the key (as text or as a file). It is not secret, and it is shown in messages
+    so the file can be shared with the right account."""
+    try:
+        if creds.strip().startswith("{"):
+            return json.loads(creds).get("client_email", "")
+        with open(creds, encoding="utf-8") as fh:
+            return json.load(fh).get("client_email", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def download_sheet(sheet_id, creds):
     """The file as .xlsx bytes, through Google Drive. A Google Sheet is exported as .xlsx. An .xlsx file kept in Drive is
     downloaded as it is: the Sheets API does not open that kind ('must not be an Office file'), Drive does."""
     import requests
     headers = {"Authorization": f"Bearer {drive_token(creds)}"}
-    meta = requests.get(f"{DRIVE_FILES}/{sheet_id}", params={"fields": "id,name,mimeType"}, headers=headers, timeout=60)
+    # supportsAllDrives: a file kept in a Shared Drive is invisible to the Drive API without it (the answer is a 404)
+    shared = {"supportsAllDrives": "true"}
+    meta = requests.get(f"{DRIVE_FILES}/{sheet_id}", params={"fields": "id,name,mimeType", **shared}, headers=headers, timeout=60)
     if meta.status_code != 200:
+        email = service_account_email(creds) or "the service account in GOOGLE_CREDENTIALS"
         raise SystemExit(f"could not open the file {sheet_id} in Google Drive (HTTP {meta.status_code}): {meta.text[:200]}. "
-                         "Share it with the service account email (Viewer is enough), and enable the Google Drive API "
-                         "in the Google Cloud project of that service account.")
+                         f"The service account is {email}. Share it with that email (Viewer is enough). If the file is in a "
+                         "Shared Drive, add that email as a member of the Shared Drive itself. The Google Drive API must be "
+                         "enabled in that service account's Google Cloud project.")
     info = meta.json()
     if info.get("mimeType") == SHEET_MIME:
-        r = requests.get(f"{DRIVE_FILES}/{sheet_id}/export", params={"mimeType": XLSX_MIME}, headers=headers, timeout=300)
+        r = requests.get(f"{DRIVE_FILES}/{sheet_id}/export", params={"mimeType": XLSX_MIME, **shared}, headers=headers, timeout=300)
     else:
-        r = requests.get(f"{DRIVE_FILES}/{sheet_id}", params={"alt": "media"}, headers=headers, timeout=300)
+        r = requests.get(f"{DRIVE_FILES}/{sheet_id}", params={"alt": "media", **shared}, headers=headers, timeout=300)
     if r.status_code != 200:
         raise SystemExit(f"could not download the file {sheet_id} (HTTP {r.status_code}): {r.text[:200]}")
     return r.content, info.get("name", sheet_id)

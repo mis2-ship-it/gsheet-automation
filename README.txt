@@ -1,48 +1,25 @@
-TGT vs ACHD TAB (monthly target and achieved, by brand, region, offline and online, and area manager) + THE PAGE LOADER
+TGT (AND METRICS) SHEET: "FILE NOT FOUND" FROM GOOGLE DRIVE
 
-WHAT IT DOES
-  Sales > TGT vs ACHD
-    Month and store type filters. The newest month is shown first.
-    Views: Brand (Frozen Bottle, Madno, Lubov, Boba Bar), Region, Offline and Online, Area manager.
-    In the Area manager view, a click on a manager shows its stores underneath.
-    Columns: Target, Achieved, Ach %; Offline % and Online % where it applies.
+WHY IT FAILED
+  Google Drive answers "File not found" (404) for a file that is in a Shared Drive when the request does not say it is
+  a Shared Drive request. The sharing was correct, but the request could not see the file.
+  The reader now sends supportsAllDrives=true with every request.
 
-HOW THE DATA FLOWS
-  target.yml (every day, 06:30 IST): reads the first tab of the TGT vs ACHD file with the service account, saves
-    data/target.csv.gz in the repository when it changes, and starts the dashboard build.
-  build_groups.py: each login gets the store-months of its own stores, as target.csv.gz.
-  site/target.js: the tab.
+WHAT CHANGED
+  build_metrics.py   the Drive requests (metadata, export, download) ask for Shared Drive files too.
+                     A 404 now names the service account email to share with, and says what to do for a Shared Drive.
 
-THE CANCELLATION TAB (not showing)
-  am.js now loads cancel.js, product.js and target.js itself when the page does not list them. Replace site/am.js and the
-  tabs appear. If the Cancellation tab still says it cannot read the cancelled orders, the file is not in the repository
-  yet: run the Cancel workflow by hand, then "Update sales dashboard" (the build copies the file into each login).
-  In the browser, press F12 and type   typeof FB_CANCEL   : "object" means the script is loaded.
+CHECK THE SHARING (2 minutes)
+  1. Open the TGT vs ACHD file in Google Drive. Look at the top of the page:
+     - If it shows "My Drive" > the file: open Share and check that the service account email is listed.
+     - If it shows a Shared Drive name: open that Shared Drive > Manage members, and add the service account email there.
+  2. The email to add is the "client_email" of the service account key, ending in .iam.gserviceaccount.com.
+     The error message now prints it, so compare it with the email you shared with (the spelling must match).
+  3. The file ID in the URL is the value in the workflow: 1wLXQhFqJNU0p_wVK4MN2LH3EnNS3976D.
 
-BEFORE THE FIRST RUN
-  - The TGT vs ACHD file is shared with the service account email (Viewer is enough). The Google Drive API must be
-    enabled, as it already is for the metrics.
-  - The headers can be as they are in the sheet: line breaks and spaces are ignored (for example "Off_AC HD" and
-    "Lubov ACHD" are matched). Store Name, AM Name, Region, Store Type, Month, Target, T_ACHD, Offline, Off_ACHD,
-    Online, On_ACHD, and the brand Target and ACHD columns must be there.
-  - Store names in the sheet should match the sales store names; a store that does not match is kept but has no
-    store-level link to the sales.
+THEN
+  Actions > "TGT vs ACHD from the Google Sheet" > Run workflow.
 
-STEPS
-  1. Replace site/am.js, and add build_groups.py, build_target.py, target.yml and update-sales-dashboard.yml.
-     Add site/target.js.   (build_target.py needs build_metrics.py, the Drive reader already in the repository.)
-  2. Actions > "TGT vs ACHD from the Google Sheet" > Run workflow. The step "Read the TGT vs ACHD file" prints
-     "target: N store-month rows, months ..., M stores".
-  3. Run "Update sales dashboard".
-  4. Open Sales > TGT vs ACHD, and Sales > Cancellation.
-
-NOT IN THIS PACKAGE
-  - L2W on the Live and Daily tables: tell us which tables (the Daily area manager and region tables already have L2W;
-    the Live area manager and brand tables do not).
-
-TESTS (run from the repo root, where build_metrics.py and the site folder are)
-  python tests/test_build_target.py           (12)
-  python tests/test_build_groups_target.py    (3)
-  node tests/test_target_tab.js               (15)
-  node tests/test_page_loader.js              (4)
-  node tests/test_live_am.js                  (13)
+TESTS (from the repo root)
+  METRICS_XLSX=Metrics_Data.xlsx python tests/test_build_metrics_drive.py   (12)
+  METRICS_XLSX=Metrics_Data.xlsx python tests/test_build_metrics_main.py    (4)
