@@ -1,8 +1,7 @@
-/* ============ By area manager: every tab with a table (sales, Spike Days, Live, Rating, KPT and O2D) ============
-   Each tab gets a "By area manager" table. Click an area manager's name to open its stores underneath, and click
-   again to close them. The open or closed state is kept on every tab. The area manager for each store comes from
-   the User Access tab (AM Name). The store view has no area manager split.
-   Loaded after spikes.js, live.js, ratings.js, products.js and kpt.js. */
+/* ============ By area manager: every sales tab, Live, Rating, and KPT and O2D ============
+   Each tab gets a "By area manager" table. Each area manager's stores are added up with the same filters.
+   The area manager for each store comes from the User Access tab (AM Name).
+   The store view has no area manager split. Loaded after spikes.js, live.js, ratings.js, products.js and kpt.js. */
 const amAdd = (x, y) => { const r = Object.assign({}, x); for (const k of Object.keys(y)) r[k] = (r[k] || 0) + y[k]; return r; };
 const escA = t => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const amName = k => (M.ams && M.ams[k]) || "Unassigned";
@@ -12,73 +11,25 @@ function amOfStore(i) {
   return AM_OF_STORE.get(i) || 0;
 }
 
-// Which area managers are open (their stores shown). Kept between redraws and between tabs.
-const AM_OPEN = {};
-const AM_LOADING = new Set();
-function amStoresOf(k) { return M.stores.filter(s => (s.a || 0) === k); }
-
-// Sales figures for one row: net, orders and discount, this period against the one it is compared with.
-function amMetricCells(a, b) {
-  if (a === null || b === null) return `<td colspan="9" style="color:#9AA8C2">loading…</td>`;
-  const am = metrics(a), bm = metrics(b);
-  const gr = (x, y) => (y ? dlt(rel(x, y), "%", true) : "—");
-  return `<td>${num(am.net)}</td><td>${num(bm.net)}</td><td>${gr(am.net, bm.net)}</td>` +
-    `<td>${num(am.txn)}</td><td>${num(bm.txn)}</td><td>${gr(am.txn, bm.txn)}</td>` +
-    `<td>${am.discPct.toFixed(1)}%</td><td>${bm.discPct.toFixed(1)}%</td><td>${dlt(pts(am.discPct, bm.discPct), " pts", false)}</td>`;
-}
-
-// The store rows under an open area manager. Each item: { name, cells, sort } or { name, failed: true }.
-function amStoreRows(list, span) {
-  if (!list.length) {
-    return `<tr class="amstore"><td style="padding-left:22px;color:#9AA8C2">No stores with figures in these periods</td><td colspan="${span}"></td></tr>`;
-  }
-  const sorted = list.slice().sort((x, y) => (y.sort || 0) - (x.sort || 0));
-  return sorted.map(r => r.failed
-    ? `<tr class="amstore"><td style="padding-left:22px;color:#9AA8C2">${escA(r.name)}</td><td colspan="${span}" style="color:#F87171">could not be loaded</td></tr>`
-    : `<tr class="amstore"><td style="padding-left:22px;color:#C9D5EA">${escA(r.name)}</td>${r.cells}</tr>`
-  ).join("");
-}
-
-// One "By area manager" block, used by every tab.
-// headers: column titles, the first being "Area manager". totalCells: the total row's cells, or null for no total row.
-// groups: [{ k, cells, storesFn }], one per area manager. storesFn() lists its stores and is only called when it is open.
-function amBlock(note, headers, totalLabel, totalCells, groups) {
-  const span = headers.length - 1;
-  const body = groups.map(g => {
-    const open = !!AM_OPEN[g.k];
-    let html = `<tr><td data-amk="${g.k}" style="cursor:pointer;font-weight:600">${open ? "▾ " : "▸ "}${escA(amName(g.k))}</td>${g.cells}</tr>`;
-    if (open) html += amStoreRows(g.storesFn ? g.storesFn() : [], span);
-    return html;
-  }).join("");
-  const total = totalCells ? `<tr class="tot"><td>${escA(totalLabel)}</td>${totalCells}</tr>` : "";
-  return `<section class="block"><h2>By area manager</h2><p class="sub">${note} Click an area manager's name to see its stores.</p>` +
-    `<div class="scroll"><table class="tbl"><thead><tr>${headers.map(h => `<th>${escA(h)}</th>`).join("")}</tr></thead>` +
-    `<tbody>${total}${body}</tbody></table></div></section>`;
-}
-
-// Opens and closes an area manager's stores when its name is clicked.
-document.addEventListener("click", e => {
-  const cell = e.target && e.target.closest ? e.target.closest("[data-amk]") : null;
-  if (!cell) return;
-  const k = Number(cell.getAttribute("data-amk"));
-  AM_OPEN[k] = !AM_OPEN[k];
-  render();
-});
-
-// Sales tables: one period (or two) against the one it is compared with. Each map is keyed by area manager.
-// detail(k) gives the store items for area manager k (only asked for when it is open).
-function amTableFromMaps(ca, cb, c, p, note, detail) {
+// One table: this period against the period it is compared with. Each map is keyed by area manager.
+function amTableFromMaps(ca, cb, c, p, note) {
   const sumAll = m => [...m.values()].reduce((acc, a) => amAdd(acc, a), Object.assign({}, EMPTY_A));
   const keys = [...new Set([...ca.keys(), ...cb.keys()])]
     .filter(k => (ca.get(k) || EMPTY_A).net || (cb.get(k) || EMPTY_A).net)
     .sort((x, y) => (ca.get(y) || EMPTY_A).net - (ca.get(x) || EMPTY_A).net);
-  const headers = ["Area manager", `${c} net`, `${p} net`, "Growth", `${c} orders`, `${p} orders`, "Growth",
-    `${c} Dis %`, `${p} Dis %`, "Dis change"];
-  const groups = keys.map(k => ({
-    k, cells: amMetricCells(ca.get(k) || EMPTY_A, cb.get(k) || EMPTY_A),
-    storesFn: detail ? () => detail(k) : null
-  }));
-  return amBlock(note, headers, "Total", amMetricCells(sumAll(ca), sumAll(cb)), groups);
+  const gr = (a, b) => (b ? dlt(rel(a, b), "%", true) : "—");
+  const line = (label, a, b, cls) => {
+    const am = metrics(a), bm = metrics(b);
+    return `<tr class="${cls || ""}"><td>${escA(label)}</td><td>${num(am.net)}</td><td>${num(bm.net)}</td><td>${gr(am.net, bm.net)}</td>` +
+      `<td>${num(am.txn)}</td><td>${num(bm.txn)}</td><td>${gr(am.txn, bm.txn)}</td>` +
+      `<td>${am.discPct.toFixed(1)}%</td><td>${bm.discPct.toFixed(1)}%</td><td>${dlt(pts(am.discPct, bm.discPct), " pts", false)}</td></tr>`;
+  };
+  const body = line("Total", sumAll(ca), sumAll(cb), "tot") +
+    keys.map(k => line(amName(k), ca.get(k) || EMPTY_A, cb.get(k) || EMPTY_A)).join("");
+  return `<section class="block"><h2>By area manager</h2><p class="sub">${note}</p>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>${c} net</th><th>${p} net</th><th>Growth</th>` +
+    `<th>${c} orders</th><th>${p} orders</th><th>Growth</th><th>${c} Dis %</th><th>${p} Dis %</th><th>Dis change</th></tr></thead>` +
+    `<tbody>${body}</tbody></table></div></section>`;
 }
 
 // Sales tabs: the sales rows already carry the area manager in their second column.
@@ -91,47 +42,9 @@ function amByWins(rows, wins, pass) {
   }
   return out;
 }
-
-// Store figures for the sales periods, from each store's own file (loaded the first time it is needed).
-function aggWins(rows, wins) {
-  let acc = Object.assign({}, EMPTY_A);
-  for (const w of wins) acc = amAdd(acc, aggFor(rows, w[0], w[1], salesPass));
-  return acc;
-}
-function salesStoreItem(name, a, b) {
-  if (a === null) return { name: name, cells: amMetricCells(null, null), sort: -1 };
-  return { name: name, cells: amMetricCells(a, b), sort: a.net || 0 };
-}
-function amLoadStores(ids) {
-  const need = ids.filter(i => !AM_LOADING.has(i));
-  if (!need.length) return;
-  need.forEach(i => AM_LOADING.add(i));
-  const done = () => { need.forEach(i => AM_LOADING.delete(i)); render(); };
-  Promise.all(need.map(i => ensureStore(i))).then(done, done);
-}
-function amPeriodStoreRows(k, curWins, prevWins) {
-  const missing = [];
-  const out = [];
-  for (const s of amStoresOf(k)) {
-    const rows = STORE_ROWS.get(s.i);
-    if (rows === undefined) {
-      if (STORE_FAILED.has(s.i)) { out.push({ name: s.name, failed: true, sort: -1 }); continue; }
-      missing.push(s.i);
-      out.push(salesStoreItem(s.name, null, null));
-      continue;
-    }
-    const a = aggWins(rows, curWins), b = aggWins(rows, prevWins);
-    if (!a.net && !b.net) continue;
-    out.push(salesStoreItem(s.name, a, b));
-  }
-  if (missing.length) amLoadStores(missing);
-  return out;
-}
-
 function amSalesBlock(curWins, prevWins, c, p, note) {
   const rows = baseSales();
-  return amTableFromMaps(amByWins(rows, curWins, salesPass), amByWins(rows, prevWins, salesPass), c, p, note,
-    k => amPeriodStoreRows(k, curWins, prevWins));
+  return amTableFromMaps(amByWins(rows, curWins, salesPass), amByWins(rows, prevWins, salesPass), c, p, note);
 }
 function amPeriodWins(kind) {
   if (kind === "mtd") {
@@ -155,33 +68,15 @@ salesPeriodView = function (kind) {
   const w = amPeriodWins(kind);
   return w ? base + amSalesBlock(w.cur, w.prev, w.c, w.p, w.note) : base;
 };
-
-// Spike Days: the same windows as the spike comparison, with each area manager's stores.
 const spikeBlockAm = spikeBlock;
 spikeBlock = function () {
-  try {
-    const state = S.store !== "all" ? storeStateHtml(+S.store) : "";
-    const base = spikeBlockAm();
-    if (state) return state + base;
-    if (S.store !== "all") return base;
-    let block = "";
-    try {
-      const events = spEvents(SP.year, SP.month);
-      if (events.length) {
-        const g = spGroup(events, SP.year, spAvail(), baseSales());
-        block = amSalesBlock(g.curWins, g.prevWins, String(SP.year), String(SP.year - 1),
-          `Spike days in ${spMonthName(SP.month)} ${SP.year}, with the same festivals last year.`);
-      }
-    } catch (err) {
-      console.error("By area manager (Spike Days):", err);
-      block = `<section class="block"><h2>By area manager</h2><p class="muted">This table could not be drawn: ${escA(err.message)}</p></section>`;
-    }
-    return base + block;
-  } catch (err) {
-    console.error("Spike Days:", err);
-    return `<section class="empty"><h2>Spike Days could not be drawn</h2><p>${escA(err.message)}</p>` +
-      `<p class="muted">Open the browser console (F12) for the full error.</p></section>`;
-  }
+  const base = spikeBlockAm();
+  if (S.store !== "all") return base;
+  const events = spEvents(SP.year, SP.month);
+  if (!events.length) return base;
+  const g = spGroup(events, SP.year, spAvail(), baseSales());
+  return base + amSalesBlock(g.curWins, g.prevWins, String(SP.year), String(SP.year - 1),
+    `Spike days in ${spMonthName(SP.month)} ${SP.year}, with the same festivals last year.`);
 };
 
 // Live: complete hours, from the hourly rows, grouped by the area manager of each store.
@@ -193,17 +88,37 @@ function amFromStoreMap(m) {
   }
   return out;
 }
-// Live store items: complete hours today and the same hours last week, from the hourly rows.
-function amLiveStoreRows(k) {
-  const clock = liveClock();
-  const ca = hourlyDim(M.live_day, clock.cut, 1), cb = hourlyDim(M.live_day - 7, clock.cut, 1);
-  const out = [];
-  for (const s of amStoresOf(k)) {
-    const a = ca.get(s.i) || EMPTY_A, b = cb.get(s.i) || EMPTY_A;
-    if (!a.net && !b.net) continue;
-    out.push(salesStoreItem(s.name, a, b));
+// Live: the area manager table. Click an area manager to see its stores; click a store to see it by brand and source.
+const AM_LIVE = { open: new Set(), store: null };
+const amGrowth = (x, y) => (y ? dlt(rel(x, y), "%", true) : "—");
+function amLiveLine(labelHtml, a, b, cls) {
+  const am = metrics(a), bm = metrics(b);
+  return `<tr class="${cls || ""}"><td>${labelHtml}</td><td>${num(am.net)}</td><td>${num(bm.net)}</td><td>${amGrowth(am.net, bm.net)}</td>` +
+    `<td>${num(am.txn)}</td><td>${num(bm.txn)}</td><td>${amGrowth(am.txn, bm.txn)}</td>` +
+    `<td>${am.discPct.toFixed(1)}%</td><td>${bm.discPct.toFixed(1)}%</td><td>${dlt(pts(am.discPct, bm.discPct), " pts", false)}</td></tr>`;
+}
+// sa, sb: store index -> sums for today and for last week, the same complete hours.
+function amLiveTable(sa, sb) {
+  const ca = amFromStoreMap(sa), cb = amFromStoreMap(sb);
+  const sumAll = m => [...m.values()].reduce((acc, x) => amAdd(acc, x), Object.assign({}, EMPTY_A));
+  const keys = [...new Set([...ca.keys(), ...cb.keys()])]
+    .filter(k => (ca.get(k) || EMPTY_A).net || (cb.get(k) || EMPTY_A).net)
+    .sort((x, y) => (ca.get(y) || EMPTY_A).net - (ca.get(x) || EMPTY_A).net);
+  let body = amLiveLine("Total", sumAll(ca), sumAll(cb), "tot");
+  for (const k of keys) {
+    const open = AM_LIVE.open.has(String(k));
+    body += amLiveLine(`<button data-live-am="${escA(k)}">${open ? "▾" : "▸"} ${escA(amName(k))}</button>`,
+      ca.get(k) || EMPTY_A, cb.get(k) || EMPTY_A, "");
+    if (!open) continue;
+    const stores = [...new Set([...sa.keys(), ...sb.keys()])]
+      .filter(st => amOfStore(st) === k && ((sa.get(st) || EMPTY_A).net || (sb.get(st) || EMPTY_A).net))
+      .sort((x, y) => (sa.get(y) || EMPTY_A).net - (sa.get(x) || EMPTY_A).net);
+    for (const st of stores) {
+      const nm = (M.stores.find(x => x.i === st) || { name: "Store " + st }).name;
+      body += amLiveLine(`<button data-live-store="${st}">${escA(nm)}</button>`, sa.get(st) || EMPTY_A, sb.get(st) || EMPTY_A, "ins-st");
+    }
   }
-  return out;
+  return body;
 }
 function amLiveBlock() {
   const clock = liveClock();
@@ -211,52 +126,100 @@ function amLiveBlock() {
     return `<section class="block"><h2>By area manager</h2><p class="muted">No complete hour yet.</p></section>`;
   }
   const cut = clock.cut, day = M.live_day;
-  const ca = amFromStoreMap(hourlyDim(day, cut, 1)), cb = amFromStoreMap(hourlyDim(day - 7, cut, 1));
-  return amTableFromMaps(ca, cb, "Today", "Last week",
-    `Complete hours, 9 AM to ${hourName(cut)}. Brackets compare with last week, same hours.`,
-    k => amLiveStoreRows(k));
+  return `<section class="block"><h2>By area manager</h2>` +
+    `<p class="sub">Complete hours, 9 AM to ${hourName(cut)}. Brackets compare with last week, same hours. ` +
+    `Click an area manager to see its stores, and a store to see it by brand and source.</p>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>Today net</th><th>Last week net</th><th>Growth</th>` +
+    `<th>Today orders</th><th>Last week orders</th><th>Growth</th><th>Today Dis %</th><th>Last week Dis %</th><th>Dis change</th></tr></thead>` +
+    `<tbody>${amLiveTable(hourlyDim(day, cut, 1), hourlyDim(day - 7, cut, 1))}</tbody></table></div></section>`;
+}
+// The store window: net by brand and source for today's complete hours, growth against last week's same hours.
+function liveStoreWindow(i, cut, day) {
+  const s = M.stores.find(x => x.i === i);
+  if (!s) return "";
+  const cur = new Map(), prev = new Map();
+  for (const r of HOURLY) {
+    if (r[1] !== i || r[7] >= cut || !hourlyPass(r)) continue;
+    const m = r[0] === day ? cur : r[0] === day - 7 ? prev : null;
+    if (!m) continue;
+    const k = r[2] + "|" + r[5];
+    const x = m.get(k) || blankA();
+    addRow(x, r);
+    m.set(k, x);
+  }
+  const srcs = M.sources.map((_, j) => j);
+  const cell = (b, j) => {
+    const c = cur.get(b + "|" + j) || blankA(), p = prev.get(b + "|" + j) || blankA();
+    if (!c.net && !p.net) return `<td class="muted">—</td>`;
+    return `<td>${num(c.net / 100)}<br><span class="muted">${amGrowth(c.net, p.net)}</span></td>`;
+  };
+  const body = M.brands.map((name, b) => {
+    const any = srcs.some(j => cur.has(b + "|" + j) || prev.has(b + "|" + j));
+    return any ? `<tr><td>${escA(name)}</td>${srcs.map(j => cell(b, j)).join("")}</tr>` : "";
+  }).join("");
+  const head = srcs.map(j => `<th>${escA(M.sources[j] === "In Store" ? "Offline" : M.sources[j])}</th>`).join("");
+  return `<h2>${escA(s.name)}: by brand and source</h2>` +
+    `<p class="sub">Net ₹, complete hours 9 AM to ${hourName(cut)}. Brackets show growth against last week, same hours.</p>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Brand</th>${head}</tr></thead>` +
+    `<tbody>${body || `<tr><td colspan="${srcs.length + 1}" class="muted">No sales for this store in these hours.</td></tr>`}</tbody></table></div>`;
+}
+function liveStoreOverlay() {
+  let el = document.getElementById("live-overlay");
+  const clock = liveClock();
+  if (AM_LIVE.store === null || !HOURLY || !clock.active || clock.cut === 0) {
+    if (el && el.remove) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "live-overlay";
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="ins-backdrop" data-live-close="1"></div>` +
+    `<div class="ins-window" role="dialog" aria-modal="true"><button class="ins-close" data-live-close="1">Close ×</button>` +
+    `${liveStoreWindow(AM_LIVE.store, clock.cut, M.live_day)}</div>`;
 }
 const salesLiveViewAm = salesLiveView;
 salesLiveView = function () {
   const base = salesLiveViewAm();
   if (S.store !== "all" || typeof HOURLY === "undefined" || !HOURLY || !M.has_live) return base;
-  return base + amLiveBlock();
+  const html = base + amLiveBlock();
+  liveStoreOverlay();
+  return html;
 };
+document.addEventListener("click", e => {
+  const t = e.target;
+  const am = t && t.closest ? t.closest("[data-live-am]") : null;
+  if (am) {
+    const k = am.getAttribute("data-live-am");
+    AM_LIVE.open.has(k) ? AM_LIVE.open.delete(k) : AM_LIVE.open.add(k);
+    render();
+    return;
+  }
+  const st = t && t.closest ? t.closest("[data-live-store]") : null;
+  if (st) { AM_LIVE.store = +st.getAttribute("data-live-store"); render(); return; }
+  if (t && t.closest && t.closest("[data-live-close]")) { AM_LIVE.store = null; render(); }
+});
 
-// Rating: rated orders, average rating, BT and Awesome, by area manager, with each area manager's stores.
+// Rating: rated orders, average rating, BT and Awesome, by area manager.
 function amRatingBlock(platformName) {
   const platform = M.platforms.indexOf(platformName);
   const A = RM.a, B = RM.b, la = monLabel(A), lb = monLabel(B);
   const wa = [monStart(A), monEnd(A)], wb = [monStart(B), monEnd(B)];
-  // Figures for the rating rows that pass the test; null when neither month has a rating for them.
-  const figures = test => {
+  const line = (label, test, cls) => {
     const ta = rTotals(platform, wa[0], wa[1], test), tb = rTotals(platform, wb[0], wb[1], test);
-    if (!ta[6] && !tb[6]) return null;
+    if (!ta[6] && !tb[6]) return "";
     const a = rMetrics(ta), b = rMetrics(tb);
-    return {
-      sort: ta[6] || 0,
-      cells: `<td>${f2(a.avg)}</td><td>${f2(b.avg)}</td><td>${ch(a.avg, b.avg, " pts", true, 2)}</td>` +
-        `<td>${f1(b.bt)}</td><td>${f1(b.awe)}</td><td>${num(a.rated)}</td><td>${num(b.rated)}</td>` +
-        `<td>${platformName === "Google" ? "n/a" : num(b.issues)}</td>`
-    };
+    return `<tr class="${cls || ""}"><td>${escA(label)}</td><td>${f2(a.avg)}</td><td>${f2(b.avg)}</td><td>${ch(a.avg, b.avg, " pts", true, 2)}</td>` +
+      `<td>${f1(b.bt)}</td><td>${f1(b.awe)}</td><td>${num(a.rated)}</td><td>${num(b.rated)}</td>` +
+      `<td>${platformName === "Google" ? "n/a" : num(b.issues)}</td></tr>`;
   };
-  const headers = ["Area manager", `Avg ${la}`, `Avg ${lb}`, "Change", `BT ${lb}`, `Awesome ${lb}`,
-    `Rated ${la}`, `Rated ${lb}`, `Issues ${lb}`];
-  const total = figures(() => true);
-  const groups = [];
-  M.ams.forEach((_, k) => {
-    const g = figures(r => amOfStore(r[1]) === k);
-    if (!g) return;
-    groups.push({
-      k, cells: g.cells,
-      storesFn: () => amStoresOf(k).map(s => {
-        const f = figures(r => r[1] === s.i);
-        return f ? { name: s.name, cells: f.cells, sort: f.sort } : null;
-      }).filter(Boolean)
-    });
-  });
-  return amBlock(`Ratings for ${lb}, with ${la} for comparison. Each area manager's stores, with the filters above.`,
-    headers, "All stores", total ? total.cells : null, groups);
+  const body = line("All stores", () => true, "tot") +
+    M.ams.map((_, k) => line(amName(k), r => amOfStore(r[1]) === k)).join("");
+  return `<section class="block"><h2>By area manager</h2><p class="sub">Ratings for ${lb}, with ${la} for comparison. Each area manager's stores, with the filters above.</p>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>Avg ${la}</th><th>Avg ${lb}</th><th>Change</th>` +
+    `<th>BT ${lb}</th><th>Awesome ${lb}</th><th>Rated ${la}</th><th>Rated ${lb}</th><th>Issues ${lb}</th></tr></thead>` +
+    `<tbody>${body}</tbody></table></div></section>`;
 }
 const ratingViewAm = ratingView;
 ratingView = function (platformName) {
@@ -265,34 +228,19 @@ ratingView = function (platformName) {
   return base + amRatingBlock(platformName);
 };
 
-// KPT and O2D: orders, P80 and the orders over each limit, by area manager, with each area manager's stores.
-// KPT rows use the KPT file's own store list (KPT.stores), so stores are matched by that index.
+// KPT and O2D: orders, P80 and the orders over each limit, by area manager.
 function amKptBlock() {
   const [lo, hi] = kptRange(S.sub === "ftd" ? "ftd" : "mtd");
   const rows = KPT.rows.filter(kptFilter(lo, hi));
-  const byStore = new Map();
-  for (const r of rows) {
-    if (!byStore.has(r[1])) byStore.set(r[1], []);
-    byStore.get(r[1]).push(r);
-  }
-  const cellsOf = m => `<td>${num(m.n)}</td><td>${mins(m.kptP80)}</td><td>${share(m.kOver, m.n)}</td>` +
-    `<td>${mins(m.o2dP80)}</td><td>${share(m.oOver, m.o2dN)}</td>`;
-  const groups = [];
-  M.ams.forEach((_, k) => {
-    const amRows = rows.filter(r => (KPT.storeAm[r[1]] || 0) === k);
-    if (!amRows.length) return;
-    const storeIdx = KPT.stores.map((_, i) => i).filter(i => (KPT.storeAm[i] || 0) === k);
-    groups.push({
-      k, cells: cellsOf(kptMetrics(amRows)),
-      storesFn: () => storeIdx.map(i => {
-        const sr = byStore.get(i);
-        return sr && sr.length ? { name: KPT.stores[i], cells: cellsOf(kptMetrics(sr)), sort: sr.length } : null;
-      }).filter(Boolean)
-    });
-  });
-  return amBlock("Each area manager's stores, with the same limits: KPT 12 minutes, O2D 30 minutes.",
-    ["Area manager", "Orders", "KPT P80", "KPT over 12", "O2D P80", "O2D over 30"],
-    "Total", cellsOf(kptMetrics(rows)), groups);
+  const groups = M.ams.map(() => []);
+  for (const r of rows) groups[KPT.storeAm[r[1]] || 0].push(r);
+  const line = (label, m, cls) => `<tr class="${cls || ""}"><td>${escA(label)}</td><td>${num(m.n)}</td><td>${mins(m.kptP80)}</td>` +
+    `<td>${share(m.kOver, m.n)}</td><td>${mins(m.o2dP80)}</td><td>${share(m.oOver, m.o2dN)}</td></tr>`;
+  const body = line("Total", kptMetrics(rows), "tot") +
+    groups.map((g, k) => (g.length ? line(amName(k), kptMetrics(g)) : "")).join("");
+  return `<section class="block"><h2>By area manager</h2><p class="sub">Each area manager's stores, with the same limits: KPT 12 minutes, O2D 30 minutes.</p>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>Orders</th><th>KPT P80</th><th>KPT over 12</th>` +
+    `<th>O2D P80</th><th>O2D over 30</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
 }
 const kptViewAm = kptView;
 kptView = function () {
@@ -300,3 +248,19 @@ kptView = function () {
   if (!M.has_kpt || !KPT || !KPT.storeAm || !KPT.rows || !KPT.rows.length) return base;
   return base + amKptBlock();
 };
+
+// The dashboard's extra tabs (Cancellation, Product Level, TGT vs ACHD). If the page does not list their scripts, this file
+// loads them, so the tabs appear without a change to the page. Each script is loaded once.
+(function loadExtraTabs() {
+  if (typeof document === "undefined" || !document.head || typeof document.getElementsByTagName !== "function") return;
+  const names = ["cancel.js", "product.js", "target.js"];
+  const listed = [...document.getElementsByTagName("script")].map(s => s.getAttribute("src") || "");
+  for (const name of names) {
+    if (listed.some(src => src.endsWith(name))) continue;
+    const s = document.createElement("script");
+    s.src = name;
+    s.async = false;
+    s.onload = () => { if (typeof render === "function") render(); };
+    document.head.appendChild(s);
+  }
+})();
