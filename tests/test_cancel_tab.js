@@ -91,6 +91,11 @@ view = run('FB_CANCEL.cxView()');
 check('a click on an area manager shows its stores', view.includes('Yelahanka') && view.includes('Nagavara') && !view.includes('Vellore'));
 (handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-cx-dim]' ? { dataset: { cxDim: 'source' } } : null) } }));
 check('a click on Source changes the grouping', vm.runInContext("FB_CANCEL.CX.dim", ctx) === 'source' && run('FB_CANCEL.cxView()').includes('Swiggy'));
+// 8b. the coverage: the day after the loaded cancel orders says so; a loaded day says how far the data goes
+run("PERIOD.key = " + (K + 1));
+check("a day after the cancel data says so", run('FB_CANCEL.cxView()').includes('There are no cancelled orders for 2026-11-21'));
+run("PERIOD.key = " + K);
+check("a loaded day says how far the cancel data goes", run('FB_CANCEL.cxView()').includes('Cancelled orders are loaded up to 2026-11-20'));
 // 9. the file cannot be read: the message, not a blank tab
 vm.runInContext("FB_CANCEL.CX.rows = null; FB_CANCEL.CX.error = 'The cancelled orders could not be read (404).'", ctx);
 check('a missing file shows the reason', run('FB_CANCEL.cxView()').includes('could not be read (404)'));

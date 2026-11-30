@@ -56,6 +56,16 @@ check('a click on a view changes the view', run('FB_TARGET.TG.view') === 'channe
 run("FB_TARGET.TG.view = 'brand'");
 html = run('FB_TARGET.tgRender({})');
 check('the month and the totals are on the page', html.includes('Month 2026-10') && html.includes('17,49,000') && html.includes('data-tg="month"'));
+// the monthly chart: 12 months to the chosen month, and the brand series
+const series = run("FB_TARGET.tgMonthly(FB_TARGET.TG.rows, 'total', '2026-10', 'all')");
+check('the monthly chart has 12 months ending in the chosen month', series.length === 12 && series[11].month === '2026-10');
+check('October total target 1,749,000, and September 200,000 the month before', series[11].t === 1749000 && series[10].t === 200000);
+const fbSeries = run("FB_TARGET.tgMonthly(FB_TARGET.TG.rows, 'fb', '2026-10', 'all')");
+check('the Frozen Bottle series is its brand target and achieved for October', fbSeries[11].t === 1175000 && fbSeries[11].a === 1337249);
+run("FB_TARGET.TG.view = 'region'");
+html = run('FB_TARGET.tgRender({})');
+check('the region view shows brand achieved (KA Frozen Bottle achieved 7,71,043)', html.includes('7,71,043') && html.includes('Frozen Bottle Achieved'));
+check('the monthly performance section and its selector are on the page', html.includes('Monthly performance') && html.includes('data-tg="series"'));
 run("FB_TARGET.TG.rows = null; FB_TARGET.TG.error = 'The TGT vs ACHD file could not be read (404).'");
 check('a missing file says so', run('FB_TARGET.tgRender({})').includes('could not be read (404)'));
 check('the tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'target')"));

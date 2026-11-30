@@ -93,6 +93,12 @@ check('a product opens to its categories', html.includes('ins-st') && html.inclu
 check('a click opens the product (state)', run('FB_PRODUCT.PL.open.has("Cookie")'));
 (handlers.change || []).forEach(f => f({ target: { dataset: { pl: 'metric' }, value: 'orders' } }));
 check('a change of the measure sets it', run('FB_PRODUCT.PL.metric') === 'orders');
+// 10b. the filters on one row; a period with no earlier data says so, with the range of the data
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-01'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-03')");
+html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
+check('a period with no earlier data says so, and the data range is shown', html.includes('No sales in the previous period') && html.includes('Product data covers 2026-11-01 to 2026-11-20'));
+check('the filters sit on one row', html.includes('display:flex') && html.includes('data-pl="brand"') && html.includes('data-pl="metric"'));
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20')");
 // 11. no file: a message
 run("FB_PRODUCT.PL.rows = null; FB_PRODUCT.PL.error = 'The product sales could not be read (404).'");
 check('a missing file says so', run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('could not be read (404)'));
