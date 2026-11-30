@@ -3,7 +3,7 @@
    Ach % = achieved over target. Offline % and Online % are achieved over the offline and online targets. */
 (function () {
   "use strict";
-  const TG = { rows: null, loading: false, error: null, month: null, type: "all", view: "brand", open: new Set() };
+  const TG = { rows: null, loading: false, error: null, month: null, type: "all", view: "brand", open: new Set(), series: "total" };
   const TG_VIEWS = [["brand", "Brand"], ["region", "Region"], ["channel", "Offline and Online"], ["am", "Area manager"]];
   const TG_BRANDS = ["Frozen Bottle", "Madno", "Lubov", "Boba Bar"];
   const tgEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -62,6 +62,59 @@
   const tgRow = (label, t, a, extra) => `<tr><td>${tgEsc(label)}</td><td>${tgNum(t)}</td><td>${tgNum(a)}</td>` +
     `<td>${tgTxt(tgPct(a, t))}</td>${extra || ""}</tr>`;
 
+  const TG_SERIES = [["total", "Total"], ["off", "Offline"], ["on", "Online"], ["fb", "Frozen Bottle"], ["madno", "Madno"], ["bb", "Boba Bar"]];
+  const TG_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const tgLabel = mo => TG_MON[Number(mo.slice(5, 7)) - 1] + "-" + mo.slice(2, 4);
+  const brandAch = x => TG_BRANDS.map(b => `<td>${tgNum((x.b[b] || { a: 0 }).a)}</td>`).join("");
+  const brandHead = TG_BRANDS.map(b => `<th>${tgEsc(b)} Achieved</th>`).join("");
+  // One series of a sum: the total, Offline, Online, or one brand (target and achieved).
+  function tgSeriesOf(x, key) {
+    if (key === "off") return { t: x.ot, a: x.oa };
+    if (key === "on") return { t: x.nt, a: x.na };
+    if (key === "fb") return x.b["Frozen Bottle"] || { t: 0, a: 0 };
+    if (key === "madno") return x.b["Madno"] || { t: 0, a: 0 };
+    if (key === "bb") return x.b["Boba Bar"] || { t: 0, a: 0 };
+    return { t: x.t, a: x.a };
+  }
+  // The 12 months that end with endMonth, for one series and store type.
+  function tgMonthly(rows, series, endMonth, type) {
+    let y = Number(endMonth.slice(0, 4)), m = Number(endMonth.slice(5, 7));
+    const months = [];
+    for (let i = 11; i >= 0; i--) {
+      let yy = y, mm = m - i;
+      while (mm <= 0) { mm += 12; yy -= 1; }
+      months.push(`${yy}-${String(mm).padStart(2, "0")}`);
+    }
+    return months.map(mo => {
+      const x = tgZero();
+      for (const r of rows) if (r.month === mo && (type === "all" || r.type === type)) tgAdd(x, r);
+      const v = tgSeriesOf(x, series);
+      return { month: mo, t: v.t, a: v.a };
+    });
+  }
+  // The chart: achieved (solid, with its value in lakhs) and target (dashed), by month.
+  function tgChart(points) {
+    const W = 720, H = 230, L = 56, R = 16, T = 22, B = 30;
+    const max = Math.max(1, ...points.map(p => Math.max(p.t, p.a))) * 1.1;
+    const x = i => L + (points.length <= 1 ? 0 : (i / (points.length - 1)) * (W - L - R));
+    const y = v => T + (1 - v / max) * (H - T - B);
+    const path = key => points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
+    let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">`;
+    for (let g = 0; g <= 4; g++) {
+      const yy = T + (g / 4) * (H - T - B);
+      svg += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--line)" stroke-width="1"/>`;
+    }
+    svg += `<path d="${path("t")}" fill="none" stroke="#8fa0b8" stroke-width="2" stroke-dasharray="6 4"/>`;
+    svg += `<path d="${path("a")}" fill="none" stroke="#3b82f6" stroke-width="2"/>`;
+    points.forEach((p, i) => {
+      const px = x(i).toFixed(1);
+      svg += `<text x="${px}" y="${H - 10}" text-anchor="middle" font-size="10" style="fill:var(--ink-2)">${tgLabel(p.month)}</text>`;
+      svg += `<circle cx="${px}" cy="${y(p.a).toFixed(1)}" r="3" fill="#3b82f6"><title>${tgLabel(p.month)}: achieved ${tgNum(p.a)}, target ${tgNum(p.t)}</title></circle>`;
+      svg += `<text x="${px}" y="${(y(p.a) - 8).toFixed(1)}" text-anchor="middle" font-size="10" style="fill:#3b82f6">${(p.a / 100000).toFixed(1)} L</text>`;
+    });
+    return svg + "</svg>";
+  }
+
   function tgRender(s) {
     if (TG.error) return `<section class="block"><h2>TGT vs ACHD</h2><p class="muted">${tgEsc(TG.error)}</p></section>`;
     if (!TG.rows) return `<section class="block"><h2>TGT vs ACHD</h2><p class="muted">Loading the targets.</p></section>`;
@@ -77,38 +130,48 @@
       for (const name of TG_BRANDS) { const b = t.b[name] || { t: 0, a: 0 }; if (b.t || b.a) body += tgRow(name, b.t, b.a); }
       body += tgRow("All stores", t.t, t.a).replace("<tr>", "<tr class=\"tot\">");
     } else if (TG.view === "region") {
-      head = "<th>Region</th><th>Target</th><th>Achieved</th><th>Ach %</th><th>Offline %</th><th>Online %</th>";
-      for (const g of m.byRegion) body += tgRow(g.name, g.x.t, g.x.a, `<td>${off(g.x)}</td><td>${on(g.x)}</td>`);
-      body += tgRow("All regions", t.t, t.a, `<td>${off(t)}</td><td>${on(t)}</td>`).replace("<tr>", "<tr class=\"tot\">");
+      head = "<th>Region</th><th>Target</th><th>Achieved</th><th>Ach %</th><th>Offline %</th><th>Online %</th>" + brandHead;
+      for (const g of m.byRegion) body += tgRow(g.name, g.x.t, g.x.a, `<td>${off(g.x)}</td><td>${on(g.x)}</td>${brandAch(g.x)}`);
+      body += tgRow("All regions", t.t, t.a, `<td>${off(t)}</td><td>${on(t)}</td>${brandAch(t)}`).replace("<tr>", "<tr class=\"tot\">");
     } else if (TG.view === "channel") {
       head = "<th>Channel</th><th>Target</th><th>Achieved</th><th>Ach %</th>";
       body += tgRow("Offline (In Store)", t.ot, t.oa) + tgRow("Online (every other source)", t.nt, t.na) +
               tgRow("Total", t.t, t.a).replace("<tr>", "<tr class=\"tot\">");
     } else {
-      head = "<th>Area manager / Store</th><th>Target</th><th>Achieved</th><th>Ach %</th><th>Offline %</th><th>Online %</th>";
+      head = "<th>Area manager / Store</th><th>Target</th><th>Achieved</th><th>Ach %</th><th>Offline %</th><th>Online %</th>" + brandHead;
       for (const g of m.byAm) {
         const open = TG.open.has(g.name);
-        body += tgRow(`${open ? "▾" : "▸"} ${g.name}`, g.x.t, g.x.a, `<td>${off(g.x)}</td><td>${on(g.x)}</td>`)
-          .replace(`<td>${tgEsc(`${open ? "▾" : "▸"} ${g.name}`)}</td>`, `<td><button data-tg-am="${tgEsc(g.name)}">${open ? "▾" : "▸"} ${tgEsc(g.name)}</button></td>`);
+        body += `<tr><td><button data-tg-am="${tgEsc(g.name)}">${open ? "▾" : "▸"} ${tgEsc(g.name)}</button></td>` +
+                `<td>${tgNum(g.x.t)}</td><td>${tgNum(g.x.a)}</td><td>${tgTxt(tgPct(g.x.a, g.x.t))}</td>` +
+                `<td>${off(g.x)}</td><td>${on(g.x)}</td>${brandAch(g.x)}</tr>`;
         if (open) {
           for (const r of m.cur.filter(x => x.am === g.name).sort((p, q) => q.t - p.t)) {
             body += `<tr class="ins-st"><td>${tgEsc(r.store)}</td><td>${tgNum(r.t)}</td><td>${tgNum(r.a)}</td>` +
-                    `<td>${tgTxt(tgPct(r.a, r.t))}</td><td>${tgTxt(tgPct(r.oa, r.ot))}</td><td>${tgTxt(tgPct(r.na, r.nt))}</td></tr>`;
+                    `<td>${tgTxt(tgPct(r.a, r.t))}</td><td>${tgTxt(tgPct(r.oa, r.ot))}</td><td>${tgTxt(tgPct(r.na, r.nt))}</td>${brandAch(r)}</tr>`;
           }
         }
       }
-      body += tgRow("All areas", t.t, t.a, `<td>${off(t)}</td><td>${on(t)}</td>`).replace("<tr>", "<tr class=\"tot\">");
+      body += `<tr class="tot"><td>All areas</td><td>${tgNum(t.t)}</td><td>${tgNum(t.a)}</td><td>${tgTxt(tgPct(t.a, t.t))}</td>` +
+              `<td>${off(t)}</td><td>${on(t)}</td>${brandAch(t)}</tr>`;
     }
     const chips = TG_VIEWS.map(([v, l]) => `<button type="button" class="mt-chip${TG.view === v ? " on" : ""}" data-tg-view="${v}">${l}</button>`).join("");
     const monthSel = `<label class="mt-f"><span class="muted">Month</span><select data-tg="month">` +
       months.map(x => `<option value="${x}"${x === TG.month ? " selected" : ""}>${x}</option>`).join("") + `</select></label>`;
     const typeSel = `<label class="mt-f"><span class="muted">Store type</span><select data-tg="type"><option value="all">All</option>` +
       types.map(x => `<option value="${tgEsc(x)}"${TG.type === x ? " selected" : ""}>${tgEsc(x)}</option>`).join("") + `</select></label>`;
+    const pts = tgMonthly(TG.rows, TG.series, TG.month, TG.type);
+    const seriesSel = `<label class="mt-f"><span class="muted">Show</span><select data-tg="series">` +
+      TG_SERIES.map(([v, l]) => `<option value="${v}"${TG.series === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>`;
+    const monthly = `<section class="block"><h2>Monthly performance</h2>` +
+      `<p class="sub">The 12 months to ${tgLabel(TG.month)}. Achieved is the solid line (in lakhs); target is dashed.</p>` +
+      `<div class="mt-bar">${seriesSel}</div>${tgChart(pts)}` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Month</th><th>Target</th><th>Achieved</th><th>Ach %</th></tr></thead>` +
+      `<tbody>${pts.map(p => tgRow(tgLabel(p.month), p.t, p.a)).join("")}</tbody></table></div></section>`;
     return `<section class="block"><h2>TGT vs ACHD</h2>` +
       `<p class="sub">Monthly target and achieved sales. Ach % is achieved over target.</p>` +
       `<p class="muted">Month ${tgEsc(TG.month)}: target ${tgNum(t.t)} · achieved ${tgNum(t.a)} · ${tgTxt(tgPct(t.a, t.t))}</p>` +
       `<div class="mt-bar">${monthSel}${typeSel}</div><div class="mt-chips">${chips}</div>` +
-      `<div class="scroll"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></section>`;
+      `<div class="scroll"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></section>` + monthly;
   }
 
   async function tgFetch(url) {
@@ -153,5 +216,5 @@
   if (typeof SUBS !== "undefined" && SUBS.sales && !SUBS.sales.some(x => x[0] === "target")) SUBS.sales.push(["target", "TGT vs ACHD"]);
   const salesPeriodViewTg = salesPeriodView;
   salesPeriodView = function (kind) { return kind === "target" ? tgView() : salesPeriodViewTg(kind); };
-  window.FB_TARGET = { TG, tgRowsFrom, tgParseCsv, tgModel, tgRender, tgLoad };
+  window.FB_TARGET = { TG, tgRowsFrom, tgParseCsv, tgModel, tgRender, tgLoad, tgMonthly, tgSeriesOf };
 })();

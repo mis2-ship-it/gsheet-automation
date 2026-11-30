@@ -129,6 +129,11 @@
     const pivotSel = `<label class="mt-f"><span class="muted">Columns</span><select data-pl="pivot">` +
       PL_PIVOTS.map(([v, l]) => `<option value="${v}"${s.pivot === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>`;
     const m = plModel(PL.rows, s);
+    const len = s.to - s.from + 1;
+    let dmin = Infinity, dmax = -Infinity;
+    for (const r of PL.rows) { if (r.day < dmin) dmin = r.day; if (r.day > dmax) dmax = r.day; }
+    const cover = PL.rows.length ? `<p class="muted">Product data covers ${plIsoOf(dmin)} to ${plIsoOf(dmax)}.</p>` : "";
+    const prevNote = m.prev.net === 0 ? `<p class="muted">No sales in the previous period (${plIsoOf(s.from - len)} to ${plIsoOf(s.from - 1)}), so the growth shows a dash.</p>` : "";
     const val = x => plValue(x, s.metric);
     const cell = (x, c) => `<td>${plFmt(s.metric, val((c && x.cols.get(c)) || plZero()))}</td>`;
     const head = `<tr><th>Product</th><th>${PL_METRICS.find(x => x[0] === s.metric)[1]}</th><th>Growth %</th>` +
@@ -148,7 +153,8 @@
     }
     return `<section class="block"><h2>Product Level</h2>` +
       `<p class="sub">Closed sales of the last 62 days, by product. Click a product for its categories. Growth is against the previous period of the same length.</p>` +
-      `<div class="mt-bar">${bar}</div><div class="mt-bar">${dates}${metricSel}${pivotSel}</div>` +
+      `${cover}${prevNote}` +
+      `<div style="display:flex;gap:12px;align-items:flex-end;overflow-x:auto;white-space:nowrap">${bar}${dates}${metricSel}${pivotSel}</div>` +
       `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 3}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
   }
 

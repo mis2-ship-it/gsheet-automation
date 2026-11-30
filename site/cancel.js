@@ -166,6 +166,11 @@
     }
     const loaded = STORE_ROWS.size, all = (M.stores || []).length;
     const note = loaded < all ? `<p class="muted">Loading the store sales: ${loaded} of ${all} stores.</p>` : "";
+    const maxDate = (CX.rows || []).reduce((mx, x) => (x.Date && x.Date > mx ? x.Date : mx), "");
+    const isoDay = cxIso(key);
+    const cover = !maxDate ? `<p class="muted">No cancelled orders are loaded yet.</p>`
+      : isoDay > maxDate ? `<p class="muted">There are no cancelled orders for ${isoDay} yet: they are loaded up to ${maxDate}. Pick an earlier day.</p>`
+      : `<p class="muted">Cancelled orders are loaded up to ${maxDate}.</p>`;
     const recs = cxRecords(key);
     const groups = cxGroups(recs, CX.dim);
     const total = cxSum(recs, "All");
@@ -183,7 +188,7 @@
     }
     return `<section class="block"><h2>Cancellation: by ${label.toLowerCase()}</h2>` +
       `<p class="sub">The day of the Daily tab. Overall orders = closed + cancelled. Cancel orders (RDC) = cancelled with a listed reason. ` +
-      `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall.</p>${note}` +
+      `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall.</p>${note}${cover}` +
       `<div class="cx-chips">${chans}</div><div class="cx-chips">${chips}</div>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>${label}</th><th>Overall orders</th><th>Cancel orders (RDC)</th>` +
       `<th>Other orders</th><th>Cancel orders %</th></tr></thead><tbody>${body}</tbody></table></div></section>` + cxProductsSection(key);
