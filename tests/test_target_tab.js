@@ -1,0 +1,63 @@
+// The TGT vs ACHD tab: the month's totals against hand-worked figures, the store type, the four views, and the
+// area manager's stores opened by a click. Run from the repo root: node tests/test_target_tab.js
+const fs = require('fs'), vm = require('vm'), path = require('path');
+let pass = 0, fail = 0;
+const check = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  [' + x + ']' : '')); };
+const handlers = {};
+const ctx = {
+  console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error, Promise,
+  SUBS: { sales: [['daily', 'Daily']] }, render: () => {}, setPeriodBar: () => {}, salesPeriodView: () => 'BASE',
+  document: { addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); } }
+};
+ctx.window = ctx;
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'site', 'target.js'), 'utf8'), ctx);
+const run = s => vm.runInContext(s, ctx);
+const FB = ctx.window.FB_TARGET;
+const row = (month, store, type, region, am, t, a, ot, oa, nt, na, brands) => ({
+  Month: month, Store: store, 'Store Type': type, Region: region, AM: am, Target: t, Achieved: a,
+  'Off Target': ot, 'Off Achieved': oa, 'On Target': nt, 'On Achieved': na,
+  'Frozen Bottle Target': brands[0], 'Frozen Bottle Achieved': brands[1], 'Madno Target': brands[2], 'Madno Achieved': brands[3],
+  'Lubov Target': 0, 'Lubov Achieved': 0, 'Boba Bar Target': brands[4], 'Boba Bar Achieved': brands[5] });
+const objs = [
+  row('2026-10', 'Yelahanka', 'COCO', 'KA', 'Reazul', 300000, 232130, 0, 0, 300000, 232130, [0, 171166, 0, 59671, 0, 0]),
+  row('2026-10', 'Vellore', 'FOFO', 'TN', 'Akash', 642000, 566204, 225000, 264742, 417000, 391991, [546000, 566206, 67000, 70173, 29000, 20353]),
+  row('2026-10', 'Nagavara', 'COCO', 'KA', 'Reazul', 807000, 629877, 226000, 203321, 581000, 598423, [629000, 599877, 159000, 184005, 18000, 17862]),
+  row('2026-09', 'Yelahanka', 'COCO', 'KA', 'Reazul', 200000, 100000, 0, 0, 200000, 100000, [0, 0, 0, 0, 0, 0]),
+];
+run('FB_TARGET.TG.rows = ' + JSON.stringify(FB.tgRowsFrom(objs)) + '; FB_TARGET.TG.month = "2026-10"');
+const T = FB.TG.rows;
+const oct = { month: '2026-10', type: 'all' };
+const m = FB.tgModel(T, oct);
+check('October target is 1,749,000 (300,000 + 642,000 + 807,000)', m.total.t === 1749000, String(m.total.t));
+check('October achieved is 1,428,211', m.total.a === 1428211, String(m.total.a));
+check('October Ach % is achieved over target', Math.abs(m.total.a / m.total.t * 100 - 81.6) < 0.1);
+const sep = FB.tgModel(T, { month: '2026-09', type: 'all' });
+check('September target and achieved are the September rows only', sep.total.t === 200000 && sep.total.a === 100000);
+const fofo = FB.tgModel(T, { month: '2026-10', type: 'FOFO' });
+check('the store type filter keeps only FOFO (Vellore)', fofo.total.t === 642000 && fofo.cur.length === 1);
+const fb = m.total.b['Frozen Bottle'];
+check('brand view: Frozen Bottle target 1,175,000, achieved 1,337,249', fb.t === 1175000 && fb.a === 1337249, JSON.stringify(fb));
+const ka = m.byRegion.find(g => g.name === 'KA');
+check('region view: KA target 1,107,000; Offline % is (0 + 203,321) over (0 + 226,000)', ka.x.t === 1107000 && Math.abs(ka.x.oa / ka.x.ot * 100 - 89.96) < 0.01,
+      ka && ka.x.t + ' ' + (ka.x.oa / ka.x.ot * 100).toFixed(2));
+check('channel view: offline target 451,000 and online target 1,298,000', m.total.ot === 451000 && m.total.nt === 1298000);
+const reazul = m.byAm.find(g => g.name === 'Reazul');
+check('area manager view: Reazul target 1,107,000 (Yelahanka and Nagavara)', reazul && reazul.x.t === 1107000);
+// the views in the page
+run("FB_TARGET.TG.view = 'am'; FB_TARGET.TG.open = new Set()");
+let html = run('FB_TARGET.tgRender({})');
+check('area managers are shown; their stores are hidden until opened', html.includes('data-tg-am="Reazul"') && !html.includes('Nagavara'));
+(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-tg-am]' ? { dataset: { tgAm: 'Reazul' } } : null) } }));
+html = run('FB_TARGET.tgRender({})');
+check('a click opens the area manager to its stores (Yelahanka, Nagavara), not Vellore', html.includes('Yelahanka') && html.includes('Nagavara') && !html.includes('Vellore'));
+(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-tg-view]' ? { dataset: { tgView: 'channel' } } : null) } }));
+check('a click on a view changes the view', run('FB_TARGET.TG.view') === 'channel' && run('FB_TARGET.tgRender({})').includes('Offline (In Store)'));
+run("FB_TARGET.TG.view = 'brand'");
+html = run('FB_TARGET.tgRender({})');
+check('the month and the totals are on the page', html.includes('Month 2026-10') && html.includes('17,49,000') && html.includes('data-tg="month"'));
+run("FB_TARGET.TG.rows = null; FB_TARGET.TG.error = 'The TGT vs ACHD file could not be read (404).'");
+check('a missing file says so', run('FB_TARGET.tgRender({})').includes('could not be read (404)'));
+check('the tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'target')"));
+console.log(pass + ' passed, ' + fail + ' failed');
+process.exit(fail ? 1 : 0);
