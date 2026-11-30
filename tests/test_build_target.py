@@ -50,6 +50,16 @@ check("headers with line breaks are matched (Off_AC HD, Lubov ACHD)", t.loc[t["S
 check("the brand columns are kept (Frozen Bottle target and achieved)", t.loc[t["Store"] == "Yelahanka", "Frozen Bottle Achieved"].iloc[0] == 171166)
 check("the monthly totals add up: Target = Offline + Online target for Vellore", t.loc[t["Store"] == "Vellore", "Target"].iloc[0] == 642000)
 check("a date month works", bt.month_of(pd.Timestamp("2026-10-01")) == "2026-10" and bt.month_of("Oct 2026") == "2026-10")
+check("a date with a time, as text, is a month (2023-01-01 00:00:00 -> 2023-01)", bt.month_of("2023-01-01 00:00:00") == "2023-01")
+check("a month as 2026-10 and as Jan-23 are read", bt.month_of("2026-10") == "2026-10" and bt.month_of("Jan-23") == "2023-01")
+bad = sheet.copy()
+bad.loc[0, "Month"] = "Octobr twenty"
+try:
+    bt.normalise(bad)
+    msg = ""
+except SystemExit as e:
+    msg = str(e)
+check("an unrecognised month stops with the value, not a crash", "Octobr twenty" in msg and "not recognised" in msg, msg[:90])
 # a missing column stops with the headers found
 try:
     bt.normalise(sheet.drop(columns=["Region"]))
