@@ -43,7 +43,8 @@ const HOURLY = [
   [1000, 1, 0, 0, 0, 0, 0, 0, 8000, 8800, 800, 8], [1000, 2, 1, 0, 0, 0, 0, 1, 4000, 4400, 400, 4],
   [993, 0, 0, 0, 0, 0, 0, 0, 8000, 8800, 800, 8], [993, 0, 0, 0, 0, 0, 0, 1, 4000, 4400, 400, 4],
   [993, 0, 1, 0, 0, 1, 0, 2, 3000, 3300, 300, 3], [993, 1, 0, 0, 0, 0, 0, 0, 9000, 9900, 900, 9],
-  [993, 2, 1, 0, 0, 0, 0, 1, 2000, 2200, 200, 2]
+  [993, 2, 1, 0, 0, 0, 0, 1, 2000, 2200, 200, 2],
+  [986, 0, 0, 0, 0, 0, 0, 0, 6000, 6600, 600, 6], [986, 1, 0, 0, 0, 0, 0, 0, 4000, 4400, 400, 4]
 ];
 run(`HOURLY = ${JSON.stringify(HOURLY)}`);
 const clickOn = (sel, id) => (handlers.click || []).forEach(f => f({ target: { closest: s => (s === sel ? { getAttribute: () => id } : null) } }));
@@ -51,6 +52,7 @@ const clickOn = (sel, id) => (handlers.click || []).forEach(f => f({ target: { c
 // 1. collapsed: the area managers only
 let html = run('amLiveBlock()');
 check('the area managers are listed, collapsed', html.includes('data-live-am="1"') && html.includes('Reazul') && !html.includes('data-live-store'));
+check('the area manager table has L2W columns, and Reazul L2W is 100 with +160.0%', (run('amLiveBlock()').includes('<th>L2W net</th>') && run('amLiveBlock()').includes('<th>L2W %</th>') && run('amLiveBlock()').includes('160.0%')));
 check('the total today is the complete hours only (300, not 1,300)', html.includes('<td>300</td>') && !html.includes('1,300'));
 // 2. click an area manager: its stores appear
 ctx.scrollY = 1240;
