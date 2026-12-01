@@ -144,7 +144,7 @@ current_month_file = (
 # REFRESH LAST 7 COMPLETED BUSINESS DAYS
 # =========================================================
 
-REFRESH_DAYS = 7
+REFRESH_DAYS = 30
 
 end_date = latest_completed_business_date
 
