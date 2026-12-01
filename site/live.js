@@ -94,8 +94,9 @@ function salesLiveView() {
   }
 
   const day = M.live_day, cut = clock.cut, frac = clock.frac;
-  const today = hourTotals(day), lw = hourTotals(day - 7);
+  const today = hourTotals(day), lw = hourTotals(day - 7), l2 = hourTotals(day - 14);
   const tC = sumHours(today, 0, cut), lC = sumHours(lw, 0, cut), lDay = sumHours(lw, 0, DAY_HOURS);
+  const l2C = sumHours(l2, 0, cut), l2Day = sumHours(l2, 0, DAY_HOURS);
   const inProg = cut < DAY_HOURS ? today[cut] : blankA();
 
   // Forecast: last week's same hours, scaled by today's complete hours against last week's.
@@ -133,11 +134,13 @@ function salesLiveView() {
       <td>${act === null ? "—" : num(act / 100)}</td>
       <td>${num(lw[h].net / 100)}</td>
       <td>${g === null ? "—" : dlt(g, "%", true)}</td>
+      <td>${num(l2[h].net / 100)}</td>
+      <td>${done && l2[h].net ? dlt(rel(today[h].net, l2[h].net), "%", true) : "—"}</td>
       <td>${h >= cut ? num(fNet[h] / 100) + (now ? ' <span class="muted">rest of hour</span>' : "") : "—"}</td></tr>`);
   }
-  rows.push(`<tr class="tot"><td>Total</td><td>${num((tC.net + inProg.net) / 100)}</td><td>${num(lDay.net / 100)}</td><td></td><td>${num(fNetSum / 100)}</td></tr>`);
+  rows.push(`<tr class="tot"><td>Total</td><td>${num((tC.net + inProg.net) / 100)}</td><td>${num(lDay.net / 100)}</td><td></td><td>${num(l2Day.net / 100)}</td><td></td><td>${num(fNetSum / 100)}</td></tr>`);
   const table = `<div class="scroll"><table class="tbl">
-    <thead><tr><th>Hour</th><th>Today</th><th>Last week</th><th>Growth</th><th>Forecast</th></tr></thead>
+    <thead><tr><th>Hour</th><th>Today</th><th>Last week</th><th>Growth</th><th>L2W</th><th>L2W %</th><th>Forecast</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table></div>`;
 
   // Chart: today (solid), in-progress hour (lighter), forecast (pale), last week (dashed line)
@@ -173,19 +176,21 @@ function salesLiveView() {
   const dimTable = (title, pos) => {
     if (cut === 0) return `<section class="block"><h2>By ${title}</h2><p class="muted">No complete hour yet.</p></section>`;
     const cur = hourlyDim(day, cut, pos), prev = hourlyDim(day - 7, cut, pos);
-    const keysD = [...new Set([...cur.keys(), ...prev.keys()])]
-      .filter(k => (cur.get(k) || blankA()).net || (prev.get(k) || blankA()).net)
+    const l2 = hourlyDim(day - 14, cut, pos);
+    const keysD = [...new Set([...cur.keys(), ...prev.keys(), ...l2.keys()])]
+      .filter(k => (cur.get(k) || blankA()).net || (prev.get(k) || blankA()).net || (l2.get(k) || blankA()).net)
       .sort((a, b) => (cur.get(b) || blankA()).net - (cur.get(a) || blankA()).net);
-    const line = (name, c, p, cls) => {
-      const cm = metrics(c), pm = metrics(p);
+    const line = (name, c, p, q, cls) => {
+      const cm = metrics(c), pm = metrics(p), qm = metrics(q);
       return `<tr class="${cls || ""}"><td>${name}</td><td>${num(cm.net)}</td><td>${num(pm.net)}</td>
-        <td>${dlt(rel(cm.net, pm.net), "%", true)}</td><td>${cm.discPct.toFixed(1)}%</td><td>${pm.discPct.toFixed(1)}%</td>
+        <td>${dlt(rel(cm.net, pm.net), "%", true)}</td>
+        <td>${num(qm.net)}</td><td>${qm.net ? dlt(rel(cm.net, qm.net), "%", true) : "—"}</td><td>${cm.discPct.toFixed(1)}%</td><td>${pm.discPct.toFixed(1)}%</td>
         <td>${dlt(pts(cm.discPct, pm.discPct), " pts", false)}</td></tr>`;
     };
-    const body = line("Total", tC, lC, "tot") + keysD.map(k => line(nameOf(pos, k), cur.get(k) || blankA(), prev.get(k) || blankA())).join("");
+    const body = line("Total", tC, lC, l2C, "tot") + keysD.map(k => line(nameOf(pos, k), cur.get(k) || blankA(), prev.get(k) || blankA(), l2.get(k) || blankA())).join("");
     return `<section class="block"><h2>By ${title}</h2>
       <p class="sub">Revenue in ₹, 9 AM to ${hourName(cut)}. Brackets show change against last week, same hours.</p>
-      <div class="scroll"><table class="tbl"><thead><tr><th></th><th>Today Rev</th><th>LW Rev</th><th>Growth %</th><th>Today Dis %</th><th>LW Dis %</th><th>Dis Change %</th></tr></thead>
+      <div class="scroll"><table class="tbl"><thead><tr><th></th><th>Today Rev</th><th>LW Rev</th><th>Growth %</th><th>L2W Rev</th><th>L2W %</th><th>Today Dis %</th><th>LW Dis %</th><th>Dis Change %</th></tr></thead>
       <tbody>${body}</tbody></table></div></section>`;
   };
 

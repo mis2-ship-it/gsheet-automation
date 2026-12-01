@@ -92,32 +92,32 @@ function amFromStoreMap(m) {
 // right under that store, in place. The page keeps its scroll position when a table opens or closes.
 const AM_LIVE = { open: new Set(), stores: new Set() };
 const amGrowth = (x, y) => (y ? dlt(rel(x, y), "%", true) : "—");
-function amLiveLine(labelHtml, a, b, cls) {
-  const am = metrics(a), bm = metrics(b);
-  return `<tr class="${cls || ""}"><td>${labelHtml}</td><td>${num(am.net)}</td><td>${num(bm.net)}</td><td>${amGrowth(am.net, bm.net)}</td>` +
+function amLiveLine(labelHtml, a, b, q, cls) {
+  const am = metrics(a), bm = metrics(b), qm = metrics(q);
+  return `<tr class="${cls || ""}"><td>${labelHtml}</td><td>${num(am.net)}</td><td>${num(bm.net)}</td><td>${amGrowth(am.net, bm.net)}</td><td>${num(qm.net)}</td><td>${amGrowth(am.net, qm.net)}</td>` +
     `<td>${num(am.txn)}</td><td>${num(bm.txn)}</td><td>${amGrowth(am.txn, bm.txn)}</td>` +
     `<td>${am.discPct.toFixed(1)}%</td><td>${bm.discPct.toFixed(1)}%</td><td>${dlt(pts(am.discPct, bm.discPct), " pts", false)}</td></tr>`;
 }
 // sa, sb: store index -> sums for today and for last week, the same complete hours. detail(st): the table under an open store.
-function amLiveTable(sa, sb, detail) {
-  const ca = amFromStoreMap(sa), cb = amFromStoreMap(sb);
+function amLiveTable(sa, sb, s2, detail) {
+  const ca = amFromStoreMap(sa), cb = amFromStoreMap(sb), cq = amFromStoreMap(s2);
   const sumAll = m => [...m.values()].reduce((acc, x) => amAdd(acc, x), Object.assign({}, EMPTY_A));
   const keys = [...new Set([...ca.keys(), ...cb.keys()])]
     .filter(k => (ca.get(k) || EMPTY_A).net || (cb.get(k) || EMPTY_A).net)
     .sort((x, y) => (ca.get(y) || EMPTY_A).net - (ca.get(x) || EMPTY_A).net);
-  let body = amLiveLine("Total", sumAll(ca), sumAll(cb), "tot");
+  let body = amLiveLine("Total", sumAll(ca), sumAll(cb), sumAll(cq), "tot");
   for (const k of keys) {
     const open = AM_LIVE.open.has(String(k));
     body += amLiveLine(`<button data-live-am="${escA(k)}">${open ? "▾" : "▸"} ${escA(amName(k))}</button>`,
-      ca.get(k) || EMPTY_A, cb.get(k) || EMPTY_A, "");
+      ca.get(k) || EMPTY_A, cb.get(k) || EMPTY_A, cq.get(k) || EMPTY_A, "");
     if (!open) continue;
     const stores = [...new Set([...sa.keys(), ...sb.keys()])]
       .filter(st => amOfStore(st) === k && ((sa.get(st) || EMPTY_A).net || (sb.get(st) || EMPTY_A).net))
       .sort((x, y) => (sa.get(y) || EMPTY_A).net - (sa.get(x) || EMPTY_A).net);
     for (const st of stores) {
       const nm = (M.stores.find(x => x.i === st) || { name: "Store " + st }).name;
-      body += amLiveLine(`<button data-live-store="${st}">${escA(nm)}</button>`, sa.get(st) || EMPTY_A, sb.get(st) || EMPTY_A, "ins-st");
-      if (AM_LIVE.stores.has(st)) body += `<tr class="live-detail"><td colspan="10">${detail(st)}</td></tr>`;
+      body += amLiveLine(`<button data-live-store="${st}">${escA(nm)}</button>`, sa.get(st) || EMPTY_A, sb.get(st) || EMPTY_A, s2.get(st) || EMPTY_A, "ins-st");
+      if (AM_LIVE.stores.has(st)) body += `<tr class="live-detail"><td colspan="12">${detail(st)}</td></tr>`;
     }
   }
   return body;
@@ -131,9 +131,9 @@ function amLiveBlock() {
   return `<section class="block"><h2>By area manager</h2>` +
     `<p class="sub">Complete hours, 9 AM to ${hourName(cut)}. Brackets compare with last week, same hours. ` +
     `Click an area manager to see its stores, and a store to see it by brand and source.</p>` +
-    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>Today net</th><th>Last week net</th><th>Growth</th>` +
+    `<div class="scroll"><table class="tbl"><thead><tr><th>Area manager</th><th>Today net</th><th>Last week net</th><th>Growth</th><th>L2W net</th><th>L2W %</th>` +
     `<th>Today orders</th><th>Last week orders</th><th>Growth</th><th>Today Dis %</th><th>Last week Dis %</th><th>Dis change</th></tr></thead>` +
-    `<tbody>${amLiveTable(hourlyDim(day, cut, 1), hourlyDim(day - 7, cut, 1), st => liveStoreDetail(st, cut, day))}</tbody></table></div></section>`;
+    `<tbody>${amLiveTable(hourlyDim(day, cut, 1), hourlyDim(day - 7, cut, 1), hourlyDim(day - 14, cut, 1), st => liveStoreDetail(st, cut, day))}</tbody></table></div></section>`;
 }
 // One store's table: net by brand and source for today's complete hours, growth against last week's same hours.
 function liveStoreDetail(i, cut, day) {
@@ -206,7 +206,7 @@ document.addEventListener("click", e => {
 // loads them, so the tabs appear without a change to the page. Each script is loaded once.
 (function loadExtraTabs() {
   if (typeof document === "undefined" || !document.head || typeof document.getElementsByTagName !== "function") return;
-  const names = ["cancel.js", "product.js", "target.js"];
+  const names = ["cancel.js", "product.js", "target.js", "live-insights.js"];
   const listed = [...document.getElementsByTagName("script")].map(s => s.getAttribute("src") || "");
   for (const name of names) {
     if (listed.some(src => src.endsWith(name))) continue;
