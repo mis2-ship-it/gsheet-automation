@@ -14,6 +14,30 @@
   const tbl = (heads, body) => `<div class="scroll"><table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table></div>`;
   const sec = (title, sub, inner) => `<section class="block"><h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ""}${inner}</section>`;
 
+  // The live stores: those with sales since the 1st of last month, from the page's own store history (STORE_ROWS). A store
+  // with no sales since then is closed, and is left out of the zero-sales list. The 1st of the months comes from the page's
+  // date label (fmtLong), so it stays right across month ends.
+  const liDom = key => { const n = parseInt(String(fmtLong(key)).split(/[ ,]+/)[1], 10); return isNaN(n) ? null : n; };
+  function liSince(day) {
+    try {
+      if (liDom(day) === null) return day - 31;
+      let k = day;
+      while (liDom(k) !== 1 && k > day - 40) k--;      // the 1st of this month
+      k = k - 1;                                        // the last day of last month
+      while (liDom(k) !== 1 && k > day - 80) k--;      // the 1st of last month
+      return liDom(k) === 1 ? k : day - 31;
+    } catch (e) {
+      return day - 31;
+    }
+  }
+  const liDate = key => { try { return fmtLong(key); } catch (e) { return "day " + key; } };
+  function liLive(day) {
+    if (typeof STORE_ROWS === "undefined" || !STORE_ROWS || STORE_ROWS.size === 0) return null;
+    const since = liSince(day), live = new Set();
+    for (const [i, rows] of STORE_ROWS) if (rows.some(r => r[0] >= since && r[0] <= day && r[7] > 0)) live.add(i);
+    return { live, since, loaded: STORE_ROWS.size, total: M.stores.length };
+  }
+
   // One row per store (pos 1), brand, region, source or session: today's net and last week's, in the same complete hours.
   function liRows(pos, sa, sb) {
     const out = [];
@@ -34,9 +58,10 @@
       : g >= 0 ? `up ${g.toFixed(1)}% on last week's same hours` : `down ${Math.abs(g).toFixed(1)}% on last week's same hours`;
     const sa = hourlyDim(day, cut, 1), sb = hourlyDim(day - 7, cut, 1);
     const dims = LI_DIMS.map(([pos, label]) => ({ label, rows: liRows(pos, hourlyDim(day, cut, pos), hourlyDim(day - 7, cut, pos)) }));
-    const zero = M.stores.filter(st => !((sa.get(st.i) || blankA()).net))
+    const live = liLive(day);
+    const zero = live ? M.stores.filter(st => live.live.has(st.i) && !((sa.get(st.i) || blankA()).net))
       .map(st => ({ name: st.name, am: storeAm(st.i), lw: (sb.get(st.i) || blankA()).net }))
-      .sort((x, y) => y.lw - x.lw);
+      .sort((x, y) => y.lw - x.lw) : [];
     const less = liRows(1, sa, sb).filter(r => r.net > 0 && r.lw > 0 && r.growth < 0).sort(byGrowthAsc);
     const gb = dims.map(d => {
       const ranked = d.rows.filter(r => r.growth !== null && r.net > 0 && r.lw > 0).sort((a, b) => b.growth - a.growth);
@@ -46,7 +71,7 @@
 
     const focus = [];
     if (g !== null && t.net < l.net) focus.push(`The day is ${liRs(l.net - t.net)} behind last week so far.`);
-    if (zero.length) focus.push(`${zero.length} store${zero.length === 1 ? "" : "s"} with no sales in these hours: ${zero.slice(0, 3).map(z => escA(z.name)).join(", ")}${zero.length > 3 ? " and more" : ""}. Check whether they are open.`);
+    if (zero.length) focus.push(`${zero.length} live store${zero.length === 1 ? "" : "s"} with no sales in these hours: ${zero.slice(0, 3).map(z => escA(z.name)).join(", ")}${zero.length > 3 ? " and more" : ""}. Check why they have no sales.`);
     if (less.length) focus.push(`Biggest store drop: ${escA(less[0].name)}, ${liRs(-less[0].gap)} behind last week (${liG(less[0].growth)}).`);
     for (const x of gb) {
       const b = x.bad[0];
@@ -60,11 +85,15 @@
 
     const dayPart = sec("How the day went", `Complete hours, 9 AM to ${hourName(cut)}, against last week's same hours.`,
       headline + `<p><b>Where to focus</b></p>` + focusList + `<p><b>Doing well and badly</b></p>` + goodBad);
+    const zeroSub = live
+      ? `Live stores (sales since ${liDate(live.since)}) with no net sales in these hours. Last week's figure is what they did in the same hours.` +
+        (live.loaded < live.total ? ` History is loaded for ${live.loaded} of ${live.total} stores; the rest are left out until it loads.` : "")
+      : "Loading the store history, so live stores can be told apart from closed ones.";
     const zeroPart = sec(`Zero sales stores: ${zero.length}`,
-      "Stores with no net sales in these hours. Last week's figure is what they did in the same hours.",
+      zeroSub,
       zero.length ? tbl(["Store", "Area manager", "Last week net"],
         zero.map(z => `<tr><td>${escA(z.name)}</td><td>${escA(z.am)}</td><td>${liRs(z.lw)}</td></tr>`).join(""))
-        : `<p class="muted">Every store has sales in these hours.</p>`);
+        : `<p class="muted">${live ? "Every live store has sales in these hours." : "Store history is still loading."}</p>`);
     const lessPart = sec(`Stores doing less: ${less.length}`,
       "Stores with sales in both periods whose net is below last week's same hours. Worst first.",
       less.length ? tbl(["Store", "Area manager", "Today net", "Last week net", "Growth", "Gap"],
