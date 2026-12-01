@@ -30,6 +30,21 @@
       return day - 31;
     }
   }
+  // A store's type and region, from its latest sales row, in the page's index numbers (the same as the sales rows).
+  function liStoreAttr(i) {
+    const rows = typeof STORE_ROWS !== "undefined" && STORE_ROWS ? STORE_ROWS.get(i) : null;
+    if (!rows || !rows.length) return null;
+    const last = rows.reduce((a, r) => (r[0] > a[0] ? r : a), rows[0]);
+    return { type: last[3], region: last[4] };
+  }
+  // The store type and region filters apply to stores as they apply to sales: a store of another type or region is
+  // not in the zero-sales list. Brand, source and session are sales filters, so a store with no sales of that brand is a zero.
+  function liStoreOk(i) {
+    if (S.type === "all" && S.region === "all") return true;
+    const a = liStoreAttr(i);
+    if (!a) return false;
+    return (S.type === "all" || a.type === +S.type) && (S.region === "all" || a.region === +S.region);
+  }
   const liDate = key => { try { return fmtLong(key); } catch (e) { return "day " + key; } };
   function liLive(day) {
     if (typeof STORE_ROWS === "undefined" || !STORE_ROWS || STORE_ROWS.size === 0) return null;
@@ -59,7 +74,7 @@
     const sa = hourlyDim(day, cut, 1), sb = hourlyDim(day - 7, cut, 1);
     const dims = LI_DIMS.map(([pos, label]) => ({ label, rows: liRows(pos, hourlyDim(day, cut, pos), hourlyDim(day - 7, cut, pos)) }));
     const live = liLive(day);
-    const zero = live ? M.stores.filter(st => live.live.has(st.i) && !((sa.get(st.i) || blankA()).net))
+    const zero = live ? M.stores.filter(st => live.live.has(st.i) && liStoreOk(st.i) && !((sa.get(st.i) || blankA()).net))
       .map(st => ({ name: st.name, am: storeAm(st.i), lw: (sb.get(st.i) || blankA()).net }))
       .sort((x, y) => y.lw - x.lw) : [];
     const less = liRows(1, sa, sb).filter(r => r.net > 0 && r.lw > 0 && r.growth < 0).sort(byGrowthAsc);
@@ -85,8 +100,10 @@
 
     const dayPart = sec("How the day went", `Complete hours, 9 AM to ${hourName(cut)}, against last week's same hours.`,
       headline + `<p><b>Where to focus</b></p>` + focusList + `<p><b>Doing well and badly</b></p>` + goodBad);
+    const typeName = S.type === "all" ? "" : ((M.storeTypes || [])[+S.type] || "");
+    const scope = typeName ? `Live ${typeName} stores` : "Live stores";
     const zeroSub = live
-      ? `Live stores (sales since ${liDate(live.since)}) with no net sales in these hours. Last week's figure is what they did in the same hours.` +
+      ? `${scope} (sales since ${liDate(live.since)}) with no net sales in these hours. Last week's figure is what they did in the same hours.` +
         (live.loaded < live.total ? ` History is loaded for ${live.loaded} of ${live.total} stores; the rest are left out until it loads.` : "")
       : "Loading the store history, so live stores can be told apart from closed ones.";
     const zeroPart = sec(`Zero sales stores: ${zero.length}`,
