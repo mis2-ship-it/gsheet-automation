@@ -3,7 +3,7 @@
    Ach % = achieved over target. Offline % and Online % are achieved over the offline and online targets. */
 (function () {
   "use strict";
-  const TG = { rows: null, loading: false, error: null, month: null, type: "all", view: "brand", open: new Set(), series: "total" };
+  const TG = { rows: null, loading: false, error: null, month: null, type: "all", view: "brand", open: new Set(), series: "total", am: "all", store: "all" };
   const TG_VIEWS = [["brand", "Brand"], ["region", "Region"], ["channel", "Offline and Online"], ["am", "Area manager"]];
   const TG_BRANDS = ["Frozen Bottle", "Madno", "Lubov", "Boba Bar"];
   const tgEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -76,8 +76,22 @@
     if (key === "bb") return x.b["Boba Bar"] || { t: 0, a: 0 };
     return { t: x.t, a: x.a };
   }
+  // The AM and store filters of the monthly table (all, or one value).
+  function tgOk(r, f) {
+    return !f || ((f.am === undefined || f.am === "all" || r.am === f.am) && (f.store === undefined || f.store === "all" || r.store === f.store));
+  }
+  function tgMonthsTo(endMonth) {
+    let y = Number(endMonth.slice(0, 4)), m = Number(endMonth.slice(5, 7));
+    const months = [];
+    for (let i = 11; i >= 0; i--) {
+      let yy = y, mm = m - i;
+      while (mm <= 0) { mm += 12; yy -= 1; }
+      months.push(`${yy}-${String(mm).padStart(2, "0")}`);
+    }
+    return months;
+  }
   // The 12 months that end with endMonth, for one series and store type.
-  function tgMonthly(rows, series, endMonth, type) {
+  function tgMonthly(rows, series, endMonth, type, filt) {
     let y = Number(endMonth.slice(0, 4)), m = Number(endMonth.slice(5, 7));
     const months = [];
     for (let i = 11; i >= 0; i--) {
@@ -87,7 +101,7 @@
     }
     return months.map(mo => {
       const x = tgZero();
-      for (const r of rows) if (r.month === mo && (type === "all" || r.type === type)) tgAdd(x, r);
+      for (const r of rows) if (r.month === mo && (type === "all" || r.type === type) && tgOk(r, filt)) tgAdd(x, r);
       const v = tgSeriesOf(x, series);
       return { month: mo, t: v.t, a: v.a };
     });
@@ -159,14 +173,42 @@
       months.map(x => `<option value="${x}"${x === TG.month ? " selected" : ""}>${x}</option>`).join("") + `</select></label>`;
     const typeSel = `<label class="mt-f"><span class="muted">Store type</span><select data-tg="type"><option value="all">All</option>` +
       types.map(x => `<option value="${tgEsc(x)}"${TG.type === x ? " selected" : ""}>${tgEsc(x)}</option>`).join("") + `</select></label>`;
-    const pts = tgMonthly(TG.rows, TG.series, TG.month, TG.type);
+    const filt = { am: TG.am, store: TG.store };
+    const pts = tgMonthly(TG.rows, TG.series, TG.month, TG.type, filt);
+    const full = tgMonthsTo(TG.month).map(mo => {
+      const x = tgZero();
+      for (const r of TG.rows) if (r.month === mo && (TG.type === "all" || r.type === TG.type) && tgOk(r, filt)) tgAdd(x, r);
+      return { month: mo, x };
+    });
+    const lk = v => (v / 100000).toFixed(2);
+    const pct = (a, t) => tgTxt(tgPct(a, t));
+    const ams = [...new Set(TG.rows.map(r => r.am))].filter(Boolean).sort();
+    const stores = [...new Set(TG.rows.map(r => r.store))].sort();
+    const opt = (list, cur) => list.map(x => `<option value="${tgEsc(x)}"${cur === x ? " selected" : ""}>${tgEsc(x)}</option>`).join("");
+    const amSel = `<label class="mt-f"><span class="muted">AM</span><select data-tg="am"><option value="all">All</option>${opt(ams, TG.am)}</select></label>`;
+    const storeSel = `<label class="mt-f"><span class="muted">Store name</span><select data-tg="store"><option value="all">All</option>${opt(stores, TG.store)}</select></label>`;
     const seriesSel = `<label class="mt-f"><span class="muted">Show</span><select data-tg="series">` +
       TG_SERIES.map(([v, l]) => `<option value="${v}"${TG.series === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>`;
+    const strip = pts.map(p => `${tgLabel(p.month)} ${pct(p.a, p.t)}`).join(" · ");
+    const monthHead = ["Month", "Target", "Achieved", "Ach %", "Offline target", "Offline achieved", "Offline %",
+                  "Online target", "Online achieved", "Online %",
+                  ...TG_BRANDS.flatMap(b => [`${b} target`, `${b} achieved`, `${b} %`])].map(h => `<th>${tgEsc(h)}</th>`).join("");
+    const rowOf = (label, x, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td>${tgEsc(label)}</td>` +
+      `<td>${lk(x.t)}</td><td>${lk(x.a)}</td><td>${pct(x.a, x.t)}</td>` +
+      `<td>${lk(x.ot)}</td><td>${lk(x.oa)}</td><td>${pct(x.oa, x.ot)}</td>` +
+      `<td>${lk(x.nt)}</td><td>${lk(x.na)}</td><td>${pct(x.na, x.nt)}</td>` +
+      TG_BRANDS.map(b => { const v = x.b[b] || { t: 0, a: 0 }; return `<td>${lk(v.t)}</td><td>${lk(v.a)}</td><td>${pct(v.a, v.t)}</td>`; }).join("") +
+      `</tr>`;
+    const tableBody = full.map(f => rowOf(tgLabel(f.month), f.x)).join("");
+    const total12 = tgZero();
+    for (const f of full) tgAdd(total12, f.x);
     const monthly = `<section class="block"><h2>Monthly performance</h2>` +
-      `<p class="sub">The 12 months to ${tgLabel(TG.month)}. Achieved is the solid line (in lakhs); target is dashed.</p>` +
-      `<div class="mt-bar">${seriesSel}</div>${tgChart(pts)}` +
-      `<div class="scroll"><table class="tbl"><thead><tr><th>Month</th><th>Target</th><th>Achieved</th><th>Ach %</th></tr></thead>` +
-      `<tbody>${pts.map(p => tgRow(tgLabel(p.month), p.t, p.a)).join("")}</tbody></table></div></section>`;
+      `<p class="sub">The 12 months to ${tgLabel(TG.month)}. Values in lakhs. Achieved is the solid line; target is dashed.</p>` +
+      `<div class="mt-bar">${seriesSel}${amSel}${storeSel}</div>` +
+      tgChart(pts) +
+      `<p class="muted">Achieved % by month: ${strip}</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr>${monthHead}</tr></thead>` +
+      `<tbody>${tableBody}${rowOf("12 months", total12, "tot")}</tbody></table></div></section>`;
     return `<section class="block"><h2>TGT vs ACHD</h2>` +
       `<p class="sub">Monthly target and achieved sales. Ach % is achieved over target.</p>` +
       `<p class="muted">Month ${tgEsc(TG.month)}: target ${tgNum(t.t)} · achieved ${tgNum(t.a)} · ${tgTxt(tgPct(t.a, t.t))}</p>` +

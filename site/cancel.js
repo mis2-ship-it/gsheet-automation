@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const CX = { dim: "brand", chan: "all", open: new Set(), rows: null, loading: false, error: null,
-               items: null, itemsError: null, openCat: new Set() };
+               items: null, itemsError: null, openCat: new Set(), period: "ftd" };
   const CX_EPOCH = Date.UTC(2025, 0, 1);
   const CX_DIMS = [["brand", "Brand"], ["region", "Region"], ["source", "Source"], ["am", "Area manager"]];
   const cxEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -51,11 +51,18 @@
     render();
   }
 
-  // A cancelled order as a sales row, with the same indexes, so the page's filters apply to it the same way.
+  // A cancelled order as a sales row, with the same indexes as a sale. The store's type and region come from the store's
+  // own sales rows, so the page's filters (store type, region, brand, source) apply to a cancelled order as to a sale.
+  function cxStoreAttr(i) {
+    const rows = STORE_ROWS.get(i);
+    return rows && rows.length ? { type: rows[0][3], region: rows[0][4] } : null;
+  }
   function cxAsRow(c, key) {
     const st = (M.stores || []).find(s => cxNorm(s.name) === cxNorm(c.Branch));
-    return [key, st ? st.i : -1, cxIdx(M.brands, c["Brand Name"]), cxIdx(M.storeTypes, c["Store Type"]),
-            cxIdx(M.regions, c.Region), cxIdx(M.sources, c.Source), -1, 0, 0, 0, 1];
+    const attr = st ? cxStoreAttr(st.i) : null;
+    return [key, st ? st.i : -1, cxIdx(M.brands, c["Brand Name"]),
+            attr ? attr.type : cxIdx(M.storeTypes, c["Store Type"]),
+            attr ? attr.region : cxIdx(M.regions, c.Region), cxIdx(M.sources, c.Source), -1, 0, 0, 0, 1];
   }
   function cxChanOk(r) {
     if (CX.chan === "all") return true;
@@ -65,24 +72,31 @@
   const cxPass = r => salesPass(r) && cxChanOk(r);
   const amOf = st => (st && M.ams && M.ams[st.a] !== undefined ? M.ams[st.a] : "Unassigned");
 
-  // Every order of the day, through the page's filters, as one record each.
-  function cxRecords(key) {
+  // The day range (FTD: the chosen day; MTD: from the 1st of its month to it). Orders through the page's filters, one record
+  // each. A cancelled order carries its bucket.
+  function cxMonthStart(key) {
+    const d = new Date(CX_EPOCH + key * 86400000);
+    return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - CX_EPOCH) / 86400000);
+  }
+  function cxRange(key) { return CX.period === "mtd" ? [cxMonthStart(key), key] : [key, key]; }
+  function cxRecords(from, to) {
+    if (to === undefined) to = from;
     const recs = [];
     const byI = new Map((M.stores || []).map(s => [s.i, s]));
     const byName = new Map((M.stores || []).map(s => [cxNorm(s.name), s]));
     for (const [i, rows] of STORE_ROWS) {
       const st = byI.get(i);
       for (const r of rows) {
-        if (r[0] !== key || !cxPass(r)) continue;
+        if (r[0] < from || r[0] > to || !cxPass(r)) continue;
         recs.push({ brand: cxName(M.brands, r[2], "Unmatched"), region: cxName(M.regions, r[4], "Unmatched"),
                     source: cxName(M.sources, r[5], "Unmatched"), store: st ? st.name : "Store " + i, am: amOf(st),
-                    closed: r[10], rdc: 0, other: 0 });
+                    closed: r[10], rdc: 0, other: 0, bucket: "", cancelled: false });
       }
     }
-    const iso = cxIso(key);
+    const isoFrom = cxIso(from), isoTo = cxIso(to);
     for (const c of CX.rows || []) {
-      if (c.Date !== iso) continue;
-      const r = cxAsRow(c, key);
+      if (c.Date < isoFrom || c.Date > isoTo) continue;
+      const r = cxAsRow(c, from);
       if (!cxPass(r)) continue;
       const st = byName.get(cxNorm(c.Branch));
       const listed = c.Listed === "Yes";
@@ -90,9 +104,25 @@
                   region: cxName(M.regions, r[4], c.Region || "Unmatched"),
                   source: cxName(M.sources, r[5], c.Source || "Unmatched"),
                   store: st ? st.name : (c.Branch || "Unmatched"), am: amOf(st),
-                  closed: 0, rdc: listed ? 1 : 0, other: listed ? 0 : 1 });
+                  closed: 0, rdc: listed ? 1 : 0, other: listed ? 0 : 1,
+                  bucket: c.Bucket || (listed ? "(listed)" : "Others"), cancelled: true });
     }
     return recs;
+  }
+  // The cancelled orders by bucket (reason), each counted once.
+  const CX_BUCKET_LABEL = { "Item OOS": "Out of stock", "Closed in hours": "Restaurant closed",
+                            "Auto-disabled": "Auto-disabled (high rejections)", "Device/Power": "Device or power",
+                            "Others": "Other reasons", "(listed)": "Listed reason" };
+  function cxBuckets(recs) {
+    const m = new Map();
+    for (const x of recs) {
+      if (!x.cancelled) continue;
+      const k = x.bucket || "Others";
+      const g = m.get(k) || { bucket: k, label: CX_BUCKET_LABEL[k] || k, n: 0 };
+      g.n += x.rdc + x.other;
+      m.set(k, g);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n);
   }
   function cxSum(list, label) {
     const g = { label, closed: 0, rdc: 0, other: 0 };
@@ -112,10 +142,10 @@
 
   // The products on cancellation: the day's cancelled item lines, by category, then by item. Orders are the distinct
   // cancelled orders that have the item. The page's filters and channel apply.
-  function cxProducts(key) {
-    const iso = cxIso(key), cats = new Map();
+  function cxProducts(key, to) {
+    const isoFrom = cxIso(key), isoTo = cxIso(to === undefined ? key : to), cats = new Map();
     for (const it of CX.items || []) {
-      if (it.Date !== iso || !cxPass(cxAsRow(it, key))) continue;
+      if (it.Date < isoFrom || it.Date > isoTo || !cxPass(cxAsRow(it, key))) continue;
       const cat = it.Category || "(no category)", name = it["Item Name"] || "(no item)";
       if (!cats.has(cat)) cats.set(cat, { label: cat, items: new Map(), inv: new Set(), rdc: new Set(), other: new Set(), net: 0 });
       const g = cats.get(cat);
@@ -132,14 +162,14 @@
     return [...cats.values()].map(g => ({ ...shape(g), items: [...g.items.values()].map(shape) }))
       .sort((a, b) => b.orders - a.orders);
   }
-  function cxProductsSection(key) {
+  function cxProductsSection(key, to) {
     if (!CX.items) {
       return `<section class="block"><h2>Products on cancellation</h2><p class="muted">${cxEsc(CX.itemsError || "Loading the products.")}</p></section>`;
     }
     const row = (label, o, attr, cls) => `<tr class="${cls || ""}"><td>${attr || ""}${cxEsc(label)}${attr ? "</button>" : ""}</td>` +
       `<td>${cxNum(o.orders)}</td><td>${cxNum(o.rdcN)}</td><td>${cxNum(o.otherN)}</td><td>${cxNum(o.net)}</td></tr>`;
     let body = "";
-    for (const g of cxProducts(key)) {
+    for (const g of cxProducts(key, to)) {
       const open = CX.openCat.has(g.label);
       body += row(`${open ? "▾" : "▸"} ${g.label}`, g, `<button data-cx-cat="${cxEsc(g.label)}">`);
       if (open) for (const x of g.items) body += row(x.label, x, "", "ins-st");
@@ -159,22 +189,22 @@
   function cxView() {
     const key = PERIOD.key != null ? PERIOD.key : M.last_day;
     setPeriodBar("daily", key, null);
+    const [from, to] = cxRange(key);
     if (CX.error) return `<section class="block"><h2>Cancellation</h2><p class="muted">${cxEsc(CX.error)}</p></section>`;
-    if (!CX.rows) {
-      cxLoad();
-      return `<section class="block"><h2>Cancellation</h2><p class="muted">Loading the cancelled orders.</p></section>`;
-    }
+    if (!CX.rows) { cxLoad(); return `<section class="block"><h2>Cancellation</h2><p class="muted">Loading the cancelled orders.</p></section>`; }
     const loaded = STORE_ROWS.size, all = (M.stores || []).length;
     const note = loaded < all ? `<p class="muted">Loading the store sales: ${loaded} of ${all} stores.</p>` : "";
     const maxDate = (CX.rows || []).reduce((mx, x) => (x.Date && x.Date > mx ? x.Date : mx), "");
-    const isoDay = cxIso(key);
     const cover = !maxDate ? `<p class="muted">No cancelled orders are loaded yet.</p>`
-      : isoDay > maxDate ? `<p class="muted">There are no cancelled orders for ${isoDay} yet: they are loaded up to ${maxDate}. Pick an earlier day.</p>`
+      : cxIso(to) > maxDate ? `<p class="muted">There are no cancelled orders up to ${cxIso(to)} yet: they are loaded up to ${maxDate}.</p>`
       : `<p class="muted">Cancelled orders are loaded up to ${maxDate}.</p>`;
-    const recs = cxRecords(key);
+    const recs = cxRecords(from, to);
     const groups = cxGroups(recs, CX.dim);
     const total = cxSum(recs, "All");
     const label = (CX_DIMS.find(x => x[0] === CX.dim) || CX_DIMS[0])[1];
+    const periodText = CX.period === "mtd" ? `MTD: ${cxIso(from)} to ${cxIso(to)}` : `FTD: ${cxIso(to)}`;
+    const periods = [["ftd", "FTD (yesterday)"], ["mtd", "MTD (month to date)"]]
+      .map(([v, l]) => `<button type="button" class="cx-chip${CX.period === v ? " on" : ""}" data-cx-period="${v}">${l}</button>`).join("");
     const chips = CX_DIMS.map(([v, l]) => `<button type="button" class="cx-chip${CX.dim === v ? " on" : ""}" data-cx-dim="${v}">${l}</button>`).join("");
     const chans = [["all", "All"], ["offline", "Offline (In Store)"], ["online", "Online"]]
       .map(([v, l]) => `<button type="button" class="cx-chip${CX.chan === v ? " on" : ""}" data-cx-chan="${v}">${l}</button>`).join("");
@@ -186,12 +216,22 @@
         if (open) for (const s of cxStoresOf(recs, g.label)) body += cxRow(s.label, s, "", "ins-st");
       } else body += cxRow(g.label, g, "");
     }
+    const buckets = cxBuckets(recs);
+    const bucketTotal = buckets.reduce((t, b) => t + b.n, 0);
+    const bucketRows = buckets.map(b => `<tr><td>${cxEsc(b.label)}</td><td>${cxNum(b.n)}</td>` +
+      `<td>${bucketTotal ? ((b.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`).join("") ||
+      `<tr><td colspan="4" class="muted">No cancelled orders for these filters.</td></tr>`;
+    const bucketSec = `<section class="block"><h2>Cancelled orders by reason</h2>` +
+      `<p class="sub">Each cancelled order is counted once, under its bucket.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Reason</th><th>Cancelled orders</th><th>Share of cancels</th>` +
+      `<th>Bucket</th></tr></thead><tbody>${bucketRows}</tbody></table></div></section>`;
     return `<section class="block"><h2>Cancellation: by ${label.toLowerCase()}</h2>` +
-      `<p class="sub">The day of the Daily tab. Overall orders = closed + cancelled. Cancel orders (RDC) = cancelled with a listed reason. ` +
-      `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall.</p>${note}${cover}` +
-      `<div class="cx-chips">${chans}</div><div class="cx-chips">${chips}</div>` +
+      `<p class="sub">Overall orders = closed + cancelled. Cancel orders (RDC) = cancelled with a listed reason. ` +
+      `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall. ${periodText}.</p>${note}${cover}` +
+      `<div class="cx-chips">${periods}</div><div class="cx-chips">${chans}</div><div class="cx-chips">${chips}</div>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>${label}</th><th>Overall orders</th><th>Cancel orders (RDC)</th>` +
-      `<th>Other orders</th><th>Cancel orders %</th></tr></thead><tbody>${body}</tbody></table></div></section>` + cxProductsSection(key);
+      `<th>Other orders</th><th>Cancel orders %</th></tr></thead><tbody>${body}</tbody></table></div></section>` +
+      bucketSec + cxProductsSection(from, to);
   }
 
   // Clicks: the dimension, the channel, an area manager (its stores).
@@ -199,6 +239,8 @@
     const t = e.target;
     const d = t && t.closest ? t.closest("[data-cx-dim]") : null;
     if (d) { CX.dim = d.dataset.cxDim; CX.open.clear(); render(); return; }
+    const p = t && t.closest ? t.closest("[data-cx-period]") : null;
+    if (p) { CX.period = p.dataset.cxPeriod; render(); return; }
     const c = t && t.closest ? t.closest("[data-cx-chan]") : null;
     if (c) { CX.chan = c.dataset.cxChan; render(); return; }
     const cat = t && t.closest ? t.closest("[data-cx-cat]") : null;
@@ -224,7 +266,7 @@
   salesPeriodView = function (kind) {
     return kind === "cancel" ? cxView() : salesPeriodViewCx(kind);
   };
-  window.FB_CANCEL = { CX, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection,
+  window.FB_CANCEL = { CX, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection, cxRange, cxMonthStart, cxBuckets,
                        setRows(rows) { CX.rows = rows; CX.error = null; },
                        setItems(rows) { CX.items = rows; CX.itemsError = null; } };
 })();

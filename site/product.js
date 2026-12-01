@@ -83,35 +83,44 @@
   const pivotValue = pivot => r => (pivot === "brand" ? r.brand : pivot === "src" ? r.src : pivot === "region" ? r.region : r.branch);
 
   // The table: products (sorted by the measure), each with its categories and the columns of the pivot.
+  // The table: categories (sorted by the measure), each with its products, and the columns of the pivot.
   function plModel(rows, s) {
     const len = s.to - s.from + 1, pfrom = s.from - len, pto = s.from - 1;
     const pv = pivotValue(s.pivot);
-    const total = plZero(), prev = plZero(), colTot = new Map(), byItem = new Map(), prevItem = new Map();
+    const total = plZero(), prev = plZero(), colTot = new Map(), cats = new Map();
+    const prevCat = new Map(), prevCI = new Map();
     for (const r of rows) {
-      if (plPass(r, s, pfrom, pto)) { plAdd(prev, r); prevItem.set(r.item, plAdd(prevItem.get(r.item) || plZero(), r)); }
+      if (plPass(r, s, pfrom, pto)) {
+        plAdd(prev, r);
+        prevCat.set(r.cat, plAdd(prevCat.get(r.cat) || plZero(), r));
+        const ck = r.cat + "\u0001" + r.item;
+        prevCI.set(ck, plAdd(prevCI.get(ck) || plZero(), r));
+      }
       if (!plPass(r, s, s.from, s.to)) continue;
       plAdd(total, r);
       const v = pv(r);
       colTot.set(v, plAdd(colTot.get(v) || plZero(), r));
-      let p = byItem.get(r.item);
-      if (!p) { p = { name: r.item, x: plZero(), cols: new Map(), cats: new Map() }; byItem.set(r.item, p); }
-      plAdd(p.x, r);
-      p.cols.set(v, plAdd(p.cols.get(v) || plZero(), r));
-      let c = p.cats.get(r.cat);
-      if (!c) { c = { name: r.cat, x: plZero(), cols: new Map() }; p.cats.set(r.cat, c); }
+      let c = cats.get(r.cat);
+      if (!c) { c = { name: r.cat, x: plZero(), cols: new Map(), items: new Map() }; cats.set(r.cat, c); }
       plAdd(c.x, r);
       c.cols.set(v, plAdd(c.cols.get(v) || plZero(), r));
+      let it = c.items.get(r.item);
+      if (!it) { it = { name: r.item, x: plZero(), cols: new Map() }; c.items.set(r.item, it); }
+      plAdd(it.x, r);
+      it.cols.set(v, plAdd(it.cols.get(v) || plZero(), r));
     }
     const ordered = [...colTot.entries()].sort((a, b) => b[1].net - a[1].net).map(e => e[0]);
     const shown = ordered.slice(0, PL_MAX_COLS);
     const colOf = v => (shown.includes(v) ? v : "Others");
     const columns = ordered.length > PL_MAX_COLS ? [...shown, "Others"] : shown;
     const fold = m => { const out = new Map(); for (const [v, x] of m) { const k = colOf(v); out.set(k, plAdd(out.get(k) || plZero(), x)); } return out; };
-    const products = [...byItem.values()].map(p => ({
-      name: p.name, x: p.x, prev: prevItem.get(p.name) || plZero(), cols: fold(p.cols),
-      cats: [...p.cats.values()].map(c => ({ name: c.name, x: c.x, cols: fold(c.cols) })).sort((a, b) => b.x.net - a.x.net)
-    })).sort((a, b) => (plValue(b.x, s.metric) ?? -Infinity) - (plValue(a.x, s.metric) ?? -Infinity));
-    return { columns, products, total, prev, colTotals: fold(colTot) };
+    const byMeasure = (a, b) => (plValue(b.x, s.metric) ?? -Infinity) - (plValue(a.x, s.metric) ?? -Infinity);
+    const categories = [...cats.values()].map(c => ({
+      name: c.name, x: c.x, prev: prevCat.get(c.name) || plZero(), cols: fold(c.cols),
+      items: [...c.items.values()].map(it => ({ name: it.name, x: it.x, cols: fold(it.cols),
+                                               prev: prevCI.get(c.name + "\u0001" + it.name) || plZero() })).sort(byMeasure)
+    })).sort(byMeasure);
+    return { columns, categories, total, prev, colTotals: fold(colTot) };
   }
 
   function plRender(s) {
@@ -136,24 +145,24 @@
     const prevNote = m.prev.net === 0 ? `<p class="muted">No sales in the previous period (${plIsoOf(s.from - len)} to ${plIsoOf(s.from - 1)}), so the growth shows a dash.</p>` : "";
     const val = x => plValue(x, s.metric);
     const cell = (x, c) => `<td>${plFmt(s.metric, val((c && x.cols.get(c)) || plZero()))}</td>`;
-    const head = `<tr><th>Product</th><th>${PL_METRICS.find(x => x[0] === s.metric)[1]}</th><th>Growth %</th>` +
+    const head = `<tr><th>Category / product</th><th>${PL_METRICS.find(x => x[0] === s.metric)[1]}</th><th>Growth %</th>` +
                  m.columns.map(c => `<th>${plEsc(c)}</th>`).join("") + `</tr>`;
-    const totalRow = `<tr class="tot"><td>All products</td><td>${plFmt(s.metric, val(m.total))}</td>` +
-                     `<td>${plGrowthText(s.metric, val(m.total), val(m.prev))}</td>` + m.columns.map(c => `<td>${plFmt(s.metric, val(m.colTotals.get(c) || plZero()))}</td>`).join("") + `</tr>`;
+    const totalRow = `<tr class="tot"><td>All categories</td><td>${plFmt(s.metric, val(m.total))}</td>` +
+                     `<td>${plGrowthText(s.metric, val(m.total), val(m.prev))}</td>` +
+                     m.columns.map(c => `<td>${plFmt(s.metric, val(m.colTotals.get(c) || plZero()))}</td>`).join("") + `</tr>`;
     let body = "";
-    for (const p of m.products) {
-      const open = PL.open.has(p.name);
-      body += `<tr><td><button data-pl-open="${plEsc(p.name)}">${open ? "▾" : "▸"} ${plEsc(p.name)}</button></td>` +
-              `<td>${plFmt(s.metric, val(p.x))}</td><td>${plGrowthText(s.metric, val(p.x), val(p.prev))}</td>` +
-              m.columns.map(c => cell(p, c)).join("") + `</tr>`;
-      if (open) for (const c of p.cats) {
-        body += `<tr class="ins-st"><td>${plEsc(c.name || "(no category)")}</td><td>${plFmt(s.metric, val(c.x))}</td><td></td>` +
-                m.columns.map(k => cell(c, k)).join("") + `</tr>`;
+    for (const c of m.categories) {
+      const open = PL.open.has(c.name);
+      body += `<tr><td><button data-pl-open="${plEsc(c.name)}">${open ? "▾" : "▸"} ${plEsc(c.name || "(no category)")}</button></td>` +
+              `<td>${plFmt(s.metric, val(c.x))}</td><td>${plGrowthText(s.metric, val(c.x), val(c.prev))}</td>` +
+              m.columns.map(k => cell(c, k)).join("") + `</tr>`;
+      if (open) for (const it of c.items) {
+        body += `<tr class="ins-st"><td>${plEsc(it.name)}</td><td>${plFmt(s.metric, val(it.x))}</td>` +
+                `<td>${plGrowthText(s.metric, val(it.x), val(it.prev))}</td>` + m.columns.map(k => cell(it, k)).join("") + `</tr>`;
       }
     }
     return `<section class="block"><h2>Product Level</h2>` +
-      `<p class="sub">Closed sales of the last 62 days, by product. Click a product for its categories. Growth is against the previous period of the same length.</p>` +
-      `${cover}${prevNote}` +
+      `<p class="sub">Closed sales by category. Click a category to see its products. Growth is against the previous period of the same length.</p>${cover}${prevNote}` +
       `<div style="display:flex;gap:12px;align-items:flex-end;overflow-x:auto;white-space:nowrap">${bar}${dates}${metricSel}${pivotSel}</div>` +
       `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 3}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
   }
