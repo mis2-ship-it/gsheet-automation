@@ -8,7 +8,7 @@ const ctx = {
   console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error,
   M: { has_live: true, live_day: 1000, brands: ['Frozen Bottle', 'Boba Bar'], regions: ['KA'], sources: ['Swiggy', 'In Store'],
        sessions: ['Breakfast', 'Lunch'],
-       stores: [{ i: 0, name: 'Yelahanka', a: 1 }, { i: 1, name: 'Nagavara', a: 1 }, { i: 2, name: 'Vellore', a: 2 }],
+       stores: [{ i: 0, name: 'Yelahanka', a: 1 }, { i: 1, name: 'Nagavara', a: 1 }, { i: 2, name: 'Vellore', a: 2 }, { i: 3, name: 'Old Closed', a: 2 }, { i: 4, name: 'Hosur', a: 1 }],
        ams: { 1: 'Reazul', 2: 'Akash' } },
   S: { type: 'all', brand: 'all', region: 'all', source: 'all', session: 'all', store: 'all' },
   num: v => Math.round(v).toLocaleString('en-IN'),
@@ -19,13 +19,17 @@ const ctx = {
   inr: v => '₹' + Math.round(v).toLocaleString('en-IN'),
   EMPTY_A: { net: 0, gross: 0, disc: 0, orders: 0, netIn: 0 },
   card: (title, value, sub) => `<div class="card">${title} ${value} ${sub}</div>`,
-  fmtLong: () => 'Mon, 30 Nov, 2026',
+  fmtLong: k => { const WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], MO = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']; const d = new Date(Date.UTC(2026, 11, 1) + (k - 1000) * 86400000); return `${WD[d.getUTCDay()]}, ${d.getUTCDate()} ${MO[d.getUTCMonth()]}, ${d.getUTCFullYear()}`; },
   setPeriodBar() {}, render() {}, salesPeriodView: () => '', spikeBlock: () => '', ratingView: () => '', kptView: () => '',
   document: { addEventListener() {}, getElementById: () => null, createElement: () => ({}), getElementsByTagName: () => [],
               head: { appendChild() {} }, body: { appendChild() {} } }
 };
 ctx.nameOf = (pos, k) => ({ 2: ctx.M.brands, 4: ctx.M.regions, 5: ctx.M.sources, 6: ctx.M.sessions })[pos][k];
 ctx.window = ctx;
+// store history (all days, all hours): Old Closed had its last sale on 22 Oct, before the 1st of last month, so it is closed;
+// Hosur sold on 6 Nov, so it is live, and has no sales today.
+ctx.STORE_ROWS = new Map([[0, [[993, 0, 0, 0, 0, 0, 0, 8000, 8800, 800, 8]]], [1, [[993, 1, 0, 0, 0, 0, 1, 9000, 9900, 900, 9]]],
+  [2, [[990, 2, 1, 0, 0, 0, 0, 4000, 4400, 400, 4]]], [3, [[950, 3, 0, 0, 0, 0, 0, 500, 550, 50, 1]]], [4, [[975, 4, 0, 0, 0, 0, 0, 700, 770, 70, 2]]]]);
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(SITE, 'live.js'), 'utf8'), ctx);
 vm.runInContext("liveClock = () => ({ active: true, cut: 3, frac: 0.5, label: '2:30 PM' })", ctx);
@@ -43,11 +47,13 @@ run(`HOURLY = ${JSON.stringify([
 const html = run('salesLiveView()');
 check('the insights are on top, before the hour table', html.indexOf('How the day went') > -1 && html.indexOf('How the day went') < html.indexOf('<th>Hour</th>'));
 check('the headline: net ₹260, down 7.1% on last week, orders 26 against 28', html.includes('Net ₹260') && html.includes('down 7.1% on last week') && html.includes('Orders 26 against 28'));
-check('zero sales: Vellore (Akash), with ₹40 last week', html.includes('Zero sales stores: 1') && html.includes('Vellore') && html.includes('Akash') && html.includes('₹40'));
+check('zero sales: Vellore (Akash), with ₹40 last week', html.includes('Zero sales stores: 2') && html.includes('Vellore') && html.includes('Akash') && html.includes('₹40'));
 check('stores doing less: Nagavara, −11.1%', html.includes('Stores doing less: 1') && html.includes('Nagavara') && html.includes('11.1%'));
 check('good and bad: Frozen Bottle well (+9.5%), Boba Bar badly (−57.1%)', html.includes('Frozen Bottle') && html.includes('9.5%') && html.includes('Boba Bar') && html.includes('57.1%'));
 check('sources and sessions are listed, with their growth', html.includes('Swiggy') && html.includes('In Store') && html.includes('Breakfast') && html.includes('Lunch'));
-check('where to focus names the biggest drop and the zero-sales store', html.includes('Biggest store drop: Nagavara') && html.includes('no sales in these hours: Vellore'));
+check('where to focus names the biggest drop and the zero-sales store', html.includes('Biggest store drop: Nagavara') && html.includes('live stores with no sales in these hours: Vellore'));
+check('closed stores are left out: Old Closed (no sales since October) is not a zero-sales store', !html.includes('Old Closed'));
+check('a live store with no sales today is a zero-sales store: Hosur, since 1 Nov', html.includes('Hosur') && html.includes('Live stores (sales since Sun, 1 Nov, 2026)'));
 check('the existing tables are still there, after the insights', html.includes('<th>L2W</th>') && html.indexOf('How the day went') < html.indexOf('By area manager'));
 run("S.store = 0");
 check('with a store chosen, the insights are not shown (the store view is)', !run('salesLiveView()').includes('How the day went'));
