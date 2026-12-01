@@ -76,6 +76,10 @@ check('the monthly table is in lakhs: October target 17.49 and achieved 14.28', 
 check('the monthly table has Offline, Online and brand columns', html.includes('Offline achieved') && html.includes('Online achieved') && html.includes('Frozen Bottle target') && html.includes('Boba Bar achieved'));
 check('Achieved % is shown at the bottom (81.7% for October)', html.includes('81.7%'));
 check('the AM and store filters are on the monthly table', html.includes('data-tg="am"') && html.includes('data-tg="store"'));
+run("FB_TARGET.TG.am = 'Akash'; FB_TARGET.TG.store = 'Nagavara'");
+html = run('FB_TARGET.tgRender({})');
+check('AM Akash: the store list has only Akash\'s stores (Vellore), and Nagavara is cleared', html.includes('<option value="Vellore"') && !html.includes('<option value="Nagavara"') && run('FB_TARGET.TG.store') === 'all');
+run("FB_TARGET.TG.am = 'all'");
 run("FB_TARGET.TG.rows = null; FB_TARGET.TG.error = 'The TGT vs ACHD file could not be read (404).'");
 check('a missing file says so', run('FB_TARGET.tgRender({})').includes('could not be read (404)'));
 check('the tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'target')"));

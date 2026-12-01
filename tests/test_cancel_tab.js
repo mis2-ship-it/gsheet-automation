@@ -92,9 +92,9 @@ check('a click on an area manager shows its stores', view.includes('Yelahanka') 
 (handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-cx-dim]' ? { dataset: { cxDim: 'source' } } : null) } }));
 check('a click on Source changes the grouping', vm.runInContext("FB_CANCEL.CX.dim", ctx) === 'source' && run('FB_CANCEL.cxView()').includes('Swiggy'));
 // 8b. the coverage: the day after the loaded cancel orders says so; a loaded day says how far the data goes
-run("PERIOD.key = " + (K + 1));
+run("FB_CANCEL.CX.ftd = " + (K + 1));
 check("a day after the cancel data says so", run('FB_CANCEL.cxView()').includes('There are no cancelled orders up to 2026-11-21'));
-run("PERIOD.key = " + K);
+run("FB_CANCEL.CX.ftd = " + K);
 check("a loaded day says how far the cancel data goes", run('FB_CANCEL.cxView()').includes('Cancelled orders are loaded up to 2026-11-20'));
 // 8c. the store type, region and brand filters apply to the cancelled orders too
 run("S.type = 1");
@@ -111,6 +111,17 @@ const fm = FB.cxGroups(FB.cxRecords(FB.cxMonthStart(K), K), 'brand').find(g => g
 check('MTD (1 Nov to the day) adds the 19 Nov cancel: Frozen Bottle RDC 6', fm && fm.rdc === 6, fm && String(fm.rdc));
 const bk = FB.cxBuckets(FB.cxRecords(K));
 check('the reason buckets: Item OOS 6, Others 2', bk.find(b => b.bucket === 'Item OOS') && bk.find(b => b.bucket === 'Item OOS').n === 6 && bk.find(b => b.bucket === 'Others') && bk.find(b => b.bucket === 'Others').n === 2, JSON.stringify(bk));
+// 8d. the FTD date and the MTD month
+check('the FTD date converts to its day', FB.cxKeyOf('2026-11-20') === K);
+run("FB_CANCEL.CX.ftd = " + K + "; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.month = null");
+check('FTD shows the date of the day', run('FB_CANCEL.cxView()').includes('FTD: Fri, 20 Nov 2026'));
+run("FB_CANCEL.CX.period = 'mtd'");
+check('MTD by default is the month of the FTD, from its 1st to the FTD day', run('FB_CANCEL.cxView()').includes('MTD: Nov 2026, 2026-11-01 to 2026-11-20'));
+run("FB_CANCEL.CX.month = '2026-10'");
+check('MTD for a chosen earlier month runs to its last day', run('FB_CANCEL.cxView()').includes('MTD: Oct 2026, 2026-10-01 to 2026-10-31'));
+(handlers.change || []).forEach(f => f({ target: { dataset: { cxFtd: '1' }, value: '2026-11-19' } }));
+check('a change of the FTD date sets it', run('FB_CANCEL.CX.ftd') === K - 1);
+run("FB_CANCEL.CX.ftd = " + K + "; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.month = null");
 // 9. the file cannot be read: the message, not a blank tab
 vm.runInContext("FB_CANCEL.CX.rows = null; FB_CANCEL.CX.error = 'The cancelled orders could not be read (404).'", ctx);
 check('a missing file shows the reason', run('FB_CANCEL.cxView()').includes('could not be read (404)'));

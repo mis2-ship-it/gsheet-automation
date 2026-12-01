@@ -90,6 +90,15 @@ html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
 check('a period with no earlier data says so, and the data range is shown', html.includes('No sales in the previous period') && html.includes('Product data covers 2026-11-01 to 2026-11-20'));
 check('the filters sit on one row', html.includes('display:flex') && html.includes('data-pl="brand"'));
 run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.metric = 'net'");
+// 10c. the source-wise table: under a product, and on click
+const pan = FB.plSourcePanel(st({}), m, 'Shakes', 'Belgian Shake', 'all');
+check('the source table lists the sources', pan.includes('Swiggy') && pan.includes('In Store') && pan.includes('by source'));
+check('the Swiggy net for Belgian Shake is the raw sum', pan.includes(FB.plFmt('net', sumOf(belgianRaw.filter(o => o.Source === 'Swiggy'), 'Net'))));
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.open = new Set(['Shakes']); FB_PRODUCT.PL.src = new Set()");
+(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-pl-cat]' ? { dataset: { plCat: 'Shakes', plItem: 'Belgian Shake', plCol: 'all' } } : null) } }));
+check('a click on a product opens its source table', run('FB_PRODUCT.PL.src.size') === 1 && run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('by source'));
+(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-pl-cat]' ? { dataset: { plCat: 'Shakes', plItem: 'Belgian Shake', plCol: 'all' } } : null) } }));
+check('a second click closes it', run('FB_PRODUCT.PL.src.size') === 0);
 run("FB_PRODUCT.PL.rows = null; FB_PRODUCT.PL.error = 'The product sales could not be read (404).'");
 check('a missing file says so', run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('could not be read (404)'));
 check('the Product Level tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'product')"));
