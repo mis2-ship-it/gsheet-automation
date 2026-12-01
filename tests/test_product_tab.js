@@ -1,5 +1,5 @@
-// The Product Level tab: totals against the raw rows, categories under products, the pivot columns, filters, growth,
-// the measures, the top 12 columns with Others, and the view. Run from the repo root: node tests/test_product_tab.js
+// Product Level: categories first, the products under each category; totals against the raw rows; the pivot; the filters;
+// growth; the view. Run from the repo root.
 const fs = require('fs'), vm = require('vm'), path = require('path');
 let pass = 0, fail = 0;
 const check = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  [' + x + ']' : '')); };
@@ -13,10 +13,9 @@ const iso = d => new Date(Date.UTC(2026, 10, 1) + d * 86400000).toISOString().sl
 function makeRows(brs, days) {
   const out = [];
   for (let d = 0; d < days; d++) brs.forEach((br, bi) => items.forEach(([it, cat], ii) => srcs.forEach((src, si) => {
-    if ((d + bi + ii + si) % 3 === 0) return;
-    const orders = ((d * 7 + bi * 3 + ii * 5 + si) % 4) + 1, gross = orders * 200, disc = (orders % 2) * 20 * orders;
+    const net = 100 + d * 3 + bi * 17 + ii * 11 + si * 5;
     out.push({ Date: iso(d), Branch: br.n, Brand: br.b, Region: br.r, 'Store Type': br.t, Source: src, Category: cat, Item: it,
-               Orders: orders, Qty: orders, Gross: gross, Discount: disc, Net: gross - disc });
+                Orders: 2 + ((d + ii) % 3), Qty: 3 + (d % 4), Gross: net + 20, Discount: 20 + si, Net: net, _am: br.am });
   })));
   return out;
 }
@@ -24,11 +23,11 @@ const many = [...branches];
 for (let k = 1; k <= 14; k++) many.push({ n: 'S' + String(k).padStart(2, '0'), b: 'Frozen Bottle', r: 'KA', t: 'COCO', am: 1 });
 const stores = many.map((br, i) => ({ i, name: br.n, a: br.am }));
 const ctx = {
-  console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error, Promise,
-  SUBS: { sales: [['daily', 'Daily']] }, render: () => {}, setPeriodBar: () => {}, salesPeriodView: () => 'BASE',
-  M: { brands: ['Frozen Bottle', 'Boba Bar'], regions: ['KA', 'TN'], storeTypes: ['COCO', 'FOFO'], sources: srcs,
-       stores, ams: { 1: 'Reazul', 2: 'Akash' } },
-  document: { addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); } }
+  console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error,
+  document: { addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); }, getElementById: () => null },
+  M: { stores, ams: { 1: 'Akash', 2: 'Reazul' }, brands: ['Frozen Bottle', 'Boba Bar'], regions: ['KA', 'TN'], storeTypes: ['COCO', 'FOFO'] },
+  SUBS: { sales: [['daily', 'Daily'], ['product', 'Product Level']] },
+  salesPeriodView: () => '', render: () => {}, setPeriodBar: () => {}, fetch: () => Promise.reject(new Error('no network in tests')), S: {}, PERIOD: { key: 0 }
 };
 ctx.window = ctx;
 vm.createContext(ctx);
@@ -39,67 +38,58 @@ const objs = makeRows(branches, 20);
 const rows = FB.plRowsFrom(objs);
 const dayOf = s => FB.plDayOf(s);
 const st = over => ({ brand: 'all', region: 'all', type: 'all', store: 'all', am: 'all', metric: 'net', pivot: 'brand',
-                      from: dayOf('2026-11-14'), to: dayOf('2026-11-20'), ...over });
+                     from: dayOf('2026-11-14'), to: dayOf('2026-11-20'), ...over });
 const inWin = (o, a, b) => o.Date >= a && o.Date <= b;
 const sumOf = (list, f) => list.reduce((t, o) => t + o[f], 0);
 const W = objs.filter(o => inWin(o, '2026-11-14', '2026-11-20'));
+const shakesRaw = W.filter(o => o.Category === 'Shakes');
 const belgianRaw = W.filter(o => o.Item === 'Belgian Shake');
 
-// 1. the totals against the raw rows, for the window
-let m = FB.plModel(rows, st({}));
-check('the total net is the raw sum of the window', m.total.net === sumOf(W, 'Net'), `${m.total.net} vs ${sumOf(W, 'Net')}`);
-check('the total orders is the raw sum of the window', m.total.orders === sumOf(W, 'Orders'));
-// 2. a product: its net against the raw rows
-const belgian = m.products.find(p => p.name === 'Belgian Shake');
-check('Belgian Shake net is the raw sum for its rows', belgian && belgian.x.net === sumOf(belgianRaw, 'Net'));
-// 3. the categories under a product add up to the product
-check('the categories under each product add up to the product (net)', m.products.every(p => p.cats.reduce((t, c) => t + c.x.net, 0) === p.x.net));
-// 4. the pivot columns add up to the product
-check('the brand columns add up to each product', m.products.every(p => [...p.cols.values()].reduce((t, x) => t + x.net, 0) === p.x.net));
+const m = FB.plModel(rows, st({}));
+check('the total net is the raw sum of the window', m.total.net === sumOf(W, 'Net'));
+check('the categories come first: Bakery and Shakes', m.categories.map(c => c.name).sort().join(',') === 'Bakery,Shakes');
+const shakes = m.categories.find(c => c.name === 'Shakes');
+check('Shakes net is the raw sum of its rows', shakes && shakes.x.net === sumOf(shakesRaw, 'Net'));
+check('the products under each category add up to it', m.categories.every(c => c.items.reduce((t, it) => t + it.x.net, 0) === c.x.net));
+check('the brand columns add up to each category', m.categories.every(c => [...c.cols.values()].reduce((t, x) => t + x.net, 0) === c.x.net));
 check('the column totals add up to the total', [...m.colTotals.values()].reduce((t, x) => t + x.net, 0) === m.total.net);
-// 5. filters: brand, area manager
+const belgian = shakes.items.find(it => it.name === 'Belgian Shake');
+check('Belgian Shake under Shakes: net is the raw sum', belgian && belgian.x.net === sumOf(belgianRaw, 'Net'));
 const mb = FB.plModel(rows, st({ brand: 'Boba Bar' }));
 check('the brand filter keeps only that brand', mb.total.net === sumOf(W.filter(o => o.Brand === 'Boba Bar'), 'Net'));
 const ma = FB.plModel(rows, st({ am: 'Akash' }));
-check('the area manager filter keeps only the stores of that manager (Vellore)', ma.total.orders === sumOf(W.filter(o => o.Branch === 'Vellore'), 'Orders'));
-// 6. growth: the previous period is the same number of days before the window
+check('the area manager filter keeps only Akash\'s store (Yelahanka and Nagavara)', ma.total.net === sumOf(W.filter(o => o.Branch !== 'Vellore'), 'Net'));
 check('the previous period is the 7 days before the window', m.prev.net === sumOf(objs.filter(o => inWin(o, '2026-11-07', '2026-11-13')), 'Net'));
+check('the category has its previous period too', shakes.prev.net === sumOf(objs.filter(o => o.Category === 'Shakes' && inWin(o, '2026-11-07', '2026-11-13')), 'Net'));
 check('growth text: +10.0% from 110 to 100, and points for Dis %', FB.plGrowthText('net', 110, 100) === '+10.0%' && FB.plGrowthText('dispct', 12, 10) === '+2.00 pts');
-// 7. the measures
 const bd = belgianRaw.reduce((t, o) => ({ g: t.g + o.Gross, d: t.d + o.Discount, n: t.n + o.Net, o: t.o + o.Orders }), { g: 0, d: 0, n: 0, o: 0 });
 check('Dis % is discount over gross', Math.abs(FB.plValue(belgian.x, 'dispct') - (bd.d / bd.g) * 100) < 1e-9);
 check('AOV is net over orders', Math.abs(FB.plValue(belgian.x, 'aov') - bd.n / bd.o) < 1e-9);
 check('the discount measure is the discount total', FB.plValue(belgian.x, 'discount') === bd.d);
-// 8. a single day
 const day = dayOf('2026-11-18');
 const one = FB.plModel(rows, st({ from: day, to: day }));
 check('a one-day window gives that day', one.total.net === sumOf(objs.filter(o => o.Date === '2026-11-18'), 'Net'));
-// 9. more than 12 stores: the top 12 stay, the rest is Others, and the columns still add up
-const rowsMany = FB.plRowsFrom(makeRows(many, 20));
-const mm = FB.plModel(rowsMany, st({ pivot: 'branch' }));
-check('the store columns show the top 12 and Others', mm.columns.length === 13 && mm.columns[12] === 'Others', String(mm.columns.length));
+const mm = FB.plModel(FB.plRowsFrom(makeRows(many, 20)), st({ pivot: 'branch' }));
+check('the store columns show the top 12 and Others', mm.columns.length === 13 && mm.columns[12] === 'Others');
 check('the store columns still add up to the total', [...mm.colTotals.values()].reduce((t, x) => t + x.net, 0) === mm.total.net);
-// 10. the view: products closed, then open shows the categories; filters and the measure are on the page
+
 run('FB_PRODUCT.PL.rows = ' + JSON.stringify(rows));
 run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.open = new Set()");
 let html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
 check('the view has the filters and the measure', html.includes('data-pl="brand"') && html.includes('data-pl="am"') && html.includes('data-pl="metric"') && html.includes('data-pl="pivot"'));
-check('the products are shown, categories hidden', html.includes('data-pl-open="Belgian Shake"') && !html.includes('ins-st'));
-run("FB_PRODUCT.PL.open = new Set(['Belgian Shake'])");
+check('the categories are shown first, the products hidden', html.includes('data-pl-open="Shakes"') && !html.includes('Belgian Shake'));
+run("FB_PRODUCT.PL.open = new Set(['Shakes'])");
 html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
-check('a product opens to its categories', html.includes('ins-st') && html.includes('Shakes'));
-// the click on a product, and the change of a filter, through the page's handlers
-(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-pl-open]' ? { dataset: { plOpen: 'Cookie' } } : null) } }));
-check('a click opens the product (state)', run('FB_PRODUCT.PL.open.has("Cookie")'));
+check('a category opens to its products', html.includes('Belgian Shake') && html.includes('Mango Shake') && html.includes('ins-st'));
+(handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-pl-open]' ? { dataset: { plOpen: 'Bakery' } } : null) } }));
+check('a click opens the category (state)', run('FB_PRODUCT.PL.open.has("Bakery")'));
 (handlers.change || []).forEach(f => f({ target: { dataset: { pl: 'metric' }, value: 'orders' } }));
 check('a change of the measure sets it', run('FB_PRODUCT.PL.metric') === 'orders');
-// 10b. the filters on one row; a period with no earlier data says so, with the range of the data
 run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-01'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-03')");
 html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
 check('a period with no earlier data says so, and the data range is shown', html.includes('No sales in the previous period') && html.includes('Product data covers 2026-11-01 to 2026-11-20'));
-check('the filters sit on one row', html.includes('display:flex') && html.includes('data-pl="brand"') && html.includes('data-pl="metric"'));
-run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20')");
-// 11. no file: a message
+check('the filters sit on one row', html.includes('display:flex') && html.includes('data-pl="brand"'));
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.metric = 'net'");
 run("FB_PRODUCT.PL.rows = null; FB_PRODUCT.PL.error = 'The product sales could not be read (404).'");
 check('a missing file says so', run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('could not be read (404)'));
 check('the Product Level tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'product')"));

@@ -30,10 +30,10 @@ check('the Cancellation tab is in the Sales tabs', vm.runInContext("SUBS.sales.s
 const sale = (store, brand, type, region, source, orders) => [K, store, brand, type, region, source, 0, orders * 100, orders * 110, 0, orders];
 ctx.STORE_ROWS.set(0, [sale(0, 0, 0, 0, 0, 10)]);          // Yelahanka: Frozen Bottle, COCO, KA, Swiggy, 10 closed
 ctx.STORE_ROWS.set(1, [sale(1, 1, 0, 0, 1, 4)]);           // Nagavara: Boba Bar, COCO, KA, In Store, 4 closed
-ctx.STORE_ROWS.set(2, [sale(2, 0, 0, 1, 0, 6)]);           // Vellore: Frozen Bottle, COCO, TN, Swiggy, 6 closed
+ctx.STORE_ROWS.set(2, [sale(2, 0, 1, 1, 0, 6)]);           // Vellore: Frozen Bottle, COCO, TN, Swiggy, 6 closed
 // cancelled orders (the rows of the stored file)
 const c = (date, branch, brand, region, source, listed, id) => ({ Date: date, Branch: branch, 'Brand Name': brand, Region: region,
-  Source: source, 'Store Type': 'COCO', Session: 'Lunch', Listed: listed, 'Invoice No': id });
+  Source: source, 'Store Type': 'COCO', Session: 'Lunch', Listed: listed, 'Invoice No': id, Bucket: listed === 'Yes' ? 'Item OOS' : 'Others' });
 const d = '2026-11-20', dprev = '2026-11-19';
 FB.setRows([
   c(d, 'Yelahanka', 'Frozen Bottle', 'KA', 'Swiggy', 'Yes', '1'), c(d, 'Yelahanka', 'Frozen Bottle', 'KA', 'Swiggy', 'Yes', '2'),
@@ -93,9 +93,24 @@ check('a click on an area manager shows its stores', view.includes('Yelahanka') 
 check('a click on Source changes the grouping', vm.runInContext("FB_CANCEL.CX.dim", ctx) === 'source' && run('FB_CANCEL.cxView()').includes('Swiggy'));
 // 8b. the coverage: the day after the loaded cancel orders says so; a loaded day says how far the data goes
 run("PERIOD.key = " + (K + 1));
-check("a day after the cancel data says so", run('FB_CANCEL.cxView()').includes('There are no cancelled orders for 2026-11-21'));
+check("a day after the cancel data says so", run('FB_CANCEL.cxView()').includes('There are no cancelled orders up to 2026-11-21'));
 run("PERIOD.key = " + K);
 check("a loaded day says how far the cancel data goes", run('FB_CANCEL.cxView()').includes('Cancelled orders are loaded up to 2026-11-20'));
+// 8c. the store type, region and brand filters apply to the cancelled orders too
+run("S.type = 1");
+const ft = FB.cxGroups(FB.cxRecords(K), 'brand').find(g => g.label === 'Frozen Bottle');
+check('the store type filter (FOFO) keeps its cancelled orders: Frozen Bottle 9 orders, 3 RDC', ft && ft.closed + ft.rdc + ft.other === 9 && ft.rdc === 3, ft && JSON.stringify(ft));
+run("S.type = 'all'; S.region = 1");
+const fr = FB.cxGroups(FB.cxRecords(K), 'brand').find(g => g.label === 'Frozen Bottle');
+check('the region filter (TN) keeps its cancelled orders: Frozen Bottle 9 orders', fr && fr.closed + fr.rdc + fr.other === 9);
+run("S.region = 'all'; S.brand = 1");
+const bo = FB.cxGroups(FB.cxRecords(K), 'brand');
+check('the brand filter (Boba Bar) keeps its cancelled orders: 5 orders, 1 RDC', bo.length === 1 && bo[0].rdc === 1 && bo[0].closed + bo[0].rdc + bo[0].other === 5);
+run("S.brand = 'all'");
+const fm = FB.cxGroups(FB.cxRecords(FB.cxMonthStart(K), K), 'brand').find(g => g.label === 'Frozen Bottle');
+check('MTD (1 Nov to the day) adds the 19 Nov cancel: Frozen Bottle RDC 6', fm && fm.rdc === 6, fm && String(fm.rdc));
+const bk = FB.cxBuckets(FB.cxRecords(K));
+check('the reason buckets: Item OOS 6, Others 2', bk.find(b => b.bucket === 'Item OOS') && bk.find(b => b.bucket === 'Item OOS').n === 6 && bk.find(b => b.bucket === 'Others') && bk.find(b => b.bucket === 'Others').n === 2, JSON.stringify(bk));
 // 9. the file cannot be read: the message, not a blank tab
 vm.runInContext("FB_CANCEL.CX.rows = null; FB_CANCEL.CX.error = 'The cancelled orders could not be read (404).'", ctx);
 check('a missing file shows the reason', run('FB_CANCEL.cxView()').includes('could not be read (404)'));
