@@ -6,7 +6,7 @@ const check = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' 
 const SITE = path.join(__dirname, '..', 'site');
 const ctx = {
   console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error,
-  M: { has_live: true, live_day: 1000, brands: ['Frozen Bottle', 'Boba Bar'], regions: ['KA'], sources: ['Swiggy', 'In Store'],
+  M: { has_live: true, live_day: 1000, brands: ['Frozen Bottle', 'Boba Bar'], regions: ['KA', 'TN'], storeTypes: ['COCO', 'FOFO'], sources: ['Swiggy', 'In Store'],
        sessions: ['Breakfast', 'Lunch'],
        stores: [{ i: 0, name: 'Yelahanka', a: 1 }, { i: 1, name: 'Nagavara', a: 1 }, { i: 2, name: 'Vellore', a: 2 }, { i: 3, name: 'Old Closed', a: 2 }, { i: 4, name: 'Hosur', a: 1 }],
        ams: { 1: 'Reazul', 2: 'Akash' } },
@@ -29,7 +29,7 @@ ctx.window = ctx;
 // store history (all days, all hours): Old Closed had its last sale on 22 Oct, before the 1st of last month, so it is closed;
 // Hosur sold on 6 Nov, so it is live, and has no sales today.
 ctx.STORE_ROWS = new Map([[0, [[993, 0, 0, 0, 0, 0, 0, 8000, 8800, 800, 8]]], [1, [[993, 1, 0, 0, 0, 0, 1, 9000, 9900, 900, 9]]],
-  [2, [[990, 2, 1, 0, 0, 0, 0, 4000, 4400, 400, 4]]], [3, [[950, 3, 0, 0, 0, 0, 0, 500, 550, 50, 1]]], [4, [[975, 4, 0, 0, 0, 0, 0, 700, 770, 70, 2]]]]);
+  [2, [[990, 2, 1, 1, 1, 0, 0, 4000, 4400, 400, 4]]], [3, [[950, 3, 0, 0, 0, 0, 0, 500, 550, 50, 1]]], [4, [[975, 4, 0, 1, 0, 0, 0, 700, 770, 70, 2]]]]);
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(SITE, 'live.js'), 'utf8'), ctx);
 vm.runInContext("liveClock = () => ({ active: true, cut: 3, frac: 0.5, label: '2:30 PM' })", ctx);
@@ -43,7 +43,7 @@ run(`HOURLY = ${JSON.stringify([
   [1000, 0, 1, 0, 0, 1, 0, 2, 3000, 3300, 300, 3], [1000, 1, 0, 0, 0, 0, 1, 0, 8000, 8800, 800, 8],
   [993, 0, 0, 0, 0, 0, 0, 0, 8000, 8800, 800, 8], [993, 0, 0, 0, 0, 0, 0, 1, 4000, 4400, 400, 4],
   [993, 0, 1, 0, 0, 1, 0, 2, 3000, 3300, 300, 3], [993, 1, 0, 0, 0, 0, 1, 0, 9000, 9900, 900, 9],
-  [993, 2, 1, 0, 0, 0, 0, 1, 4000, 4400, 400, 4]])}`);
+  [993, 2, 1, 1, 1, 0, 0, 1, 4000, 4400, 400, 4]])}`);
 const html = run('salesLiveView()');
 check('the insights are on top, before the hour table', html.indexOf('How the day went') > -1 && html.indexOf('How the day went') < html.indexOf('<th>Hour</th>'));
 check('the headline: net ₹260, down 7.1% on last week, orders 26 against 28', html.includes('Net ₹260') && html.includes('down 7.1% on last week') && html.includes('Orders 26 against 28'));
@@ -55,6 +55,16 @@ check('where to focus names the biggest drop and the zero-sales store', html.inc
 check('closed stores are left out: Old Closed (no sales since October) is not a zero-sales store', !html.includes('Old Closed'));
 check('a live store with no sales today is a zero-sales store: Hosur, since 1 Nov', html.includes('Hosur') && html.includes('Live stores (sales since Sun, 1 Nov, 2026)'));
 check('the existing tables are still there, after the insights', html.includes('<th>L2W</th>') && html.indexOf('How the day went') < html.indexOf('By area manager'));
+run("S.type = 0");
+const coco = run('salesLiveView()');
+check('COCO: the zero-sales list has no FOFO store (Vellore and Hosur are FOFO)', coco.includes('Zero sales stores: 0') && !coco.includes('Hosur') && !coco.includes('<td>Vellore</td>'));
+run("S.type = 1");
+const fofo = run('salesLiveView()');
+check('FOFO: the zero-sales list has the FOFO stores (Vellore, Hosur), and no COCO store', fofo.includes('Zero sales stores: 2') && fofo.includes('Hosur') && fofo.includes('Vellore') && !fofo.includes('<td>Yelahanka</td>') && fofo.includes('Live FOFO stores'));
+run("S.type = 'all'; S.region = 1");
+const tn = run('salesLiveView()');
+check('region TN: the zero-sales list has only the TN store (Vellore)', tn.includes('Zero sales stores: 1') && tn.includes('Vellore') && !tn.includes('Hosur'));
+run("S.region = 'all'");
 run("S.store = 0");
 check('with a store chosen, the insights are not shown (the store view is)', !run('salesLiveView()').includes('How the day went'));
 run("S.store = 'all'");
