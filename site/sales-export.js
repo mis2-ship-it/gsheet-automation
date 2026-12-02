@@ -6,8 +6,8 @@
 (function () {
   if (typeof document === "undefined") return;
   const SX_STYLE = ".sx-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 12px}" +
-    ".sx-bar button,.sx-one{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px;cursor:pointer}" +
-    ".sx-one{float:right;margin-left:8px}" +
+    ".sx-bar button,.sx-one,.sx-ppt{padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:13px;cursor:pointer}" +
+    ".sx-one,.sx-ppt{float:right;margin-left:8px}" +
     "@media print{.sx-no-print{display:none!important}}";
   const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -98,6 +98,13 @@
   }
 
   const sxDay = () => new Date().toISOString().slice(0, 10);
+  function sxReport(err) {
+    const bar = document.getElementById("sx-bar");
+    const msg = document.createElement("span");
+    msg.className = "muted";
+    msg.textContent = " PowerPoint could not be made: " + ((err && err.message) || err);
+    if (bar) bar.appendChild(msg);
+  }
   function sxDownload(fileName, xml) {
     const blob = new Blob([xml], { type: "application/vnd.ms-excel" });
     const a = document.createElement("a");
@@ -121,6 +128,84 @@
     sxDownload(`${sheets[0].name}-${sxDay()}.xls`, sxXml(sheets));
     return sheets[0].name;
   }
+  // The PowerPoint: a slide for each table (a table of more than 14 rows runs on to more slides); the section heading is the
+  // slide title, a sub-heading under it is the table's caption, and the notes sit on the first slide of the section.
+  function sxSlidePlan(sheets) {
+    const slides = [];
+    for (const sh of sheets) {
+      let title = sh.name, first = true, caption = null, notes = [];
+      const tables = [];
+      let t = null;
+      for (const r of sh.rows) {
+        if (r.blank) { t = null; continue; }
+        const cells = r.cells || [];
+        if (!cells.length) continue;
+        if (cells.every(c => c.header)) { t = { caption, head: cells.map(c => c.text), rows: [] }; tables.push(t); caption = null; continue; }
+        if (cells.length === 1 && cells[0].bold) {
+          if (first) { title = cells[0].text; first = false; } else { caption = cells[0].text; }
+          t = null;
+          continue;
+        }
+        if (cells.length === 1 && !t) { notes.push(cells[0].text); continue; }
+        if (t) t.rows.push(cells.map(c => c.text));
+        else { t = { caption, head: null, rows: [cells.map(c => c.text)] }; tables.push(t); caption = null; }
+      }
+      if (!tables.length) { slides.push({ title, notes, head: null, rows: [] }); continue; }
+      tables.forEach((tb, ti) => {
+        const base = tb.caption ? title + ": " + tb.caption : title;
+        for (let k = 0, ci = 0; k < Math.max(tb.rows.length, 1); k += 14, ci++) {
+          slides.push({ title: ci ? base + " (continued)" : base, notes: ti === 0 && ci === 0 ? notes : [], head: tb.head, rows: tb.rows.slice(k, k + 14) });
+        }
+      });
+    }
+    return slides;
+  }
+  // Writes the plan into a presentation (any pptxgenjs instance). Returns the number of slides.
+  function sxBuildDeck(pres, plan) {
+    for (const s of plan) {
+      const sl = pres.addSlide();
+      sl.addText(s.title, { x: 0.4, y: 0.25, w: 9.2, h: 0.5, fontFace: "Calibri", fontSize: 20, bold: true, color: "1F3A5F", margin: 0 });
+      let y = 0.85;
+      if (s.notes && s.notes.length) {
+        sl.addText(s.notes.join("  ·  "), { x: 0.4, y, w: 9.2, h: 0.5, fontFace: "Calibri", fontSize: 11, color: "4A5563", margin: 0, valign: "top" });
+        y += 0.6;
+      }
+      if (s.head) {
+        const cols = s.head.length, fs = cols > 8 ? 8 : cols > 5 ? 9 : 11;
+        const data = [s.head.map(h => ({ text: h, options: { bold: true, color: "FFFFFF", fill: { color: "1F3A5F" }, fontSize: fs } })),
+                      ...s.rows.map(r => r.map(c => ({ text: c, options: { fontSize: fs } })))];
+        sl.addTable(data, { x: 0.4, y, w: 9.2, fontFace: "Calibri", border: { type: "solid", color: "D0D7E1", pt: 0.5 }, margin: 0.03, rowH: 0.28 });
+      }
+    }
+    return plan.length;
+  }
+  const SX_PPTX_URL = "https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js";
+  function sxLoadPptx() {
+    if (typeof window !== "undefined" && window.PptxGenJS) return Promise.resolve(window.PptxGenJS);
+    return new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = SX_PPTX_URL;
+      s.onload = () => (window.PptxGenJS ? res(window.PptxGenJS) : rej(new Error("the PowerPoint library did not load")));
+      s.onerror = () => rej(new Error("the PowerPoint library could not be reached"));
+      document.head.appendChild(s);
+    });
+  }
+  function sxPptx(sheets, fileName) {
+    if (!sheets.length) return Promise.resolve(null);
+    return sxLoadPptx().then(P => {
+      const pres = new P();
+      pres.layout = "LAYOUT_WIDE";
+      const n = sxBuildDeck(pres, sxSlidePlan(sheets));
+      pres.writeFile({ fileName });
+      return n;
+    });
+  }
+  function sxPptxAll() { return sxPptx(sxSheets(document), `sales-all-sections-${sxDay()}.pptx`); }
+  function sxPptxOne(idx) {
+    const sheets = sxSheets(document).filter(s => s.idx === idx);
+    return sxPptx(sheets, `${sheets.length ? sheets[0].name : "section"}-${sxDay()}.pptx`);
+  }
+
   function sxPrint() {
     document.body.classList.add("sx-printing");
     if (typeof window.print === "function") window.print();
@@ -128,6 +213,12 @@
   }
 
   // The buttons: one Excel button on each section, and the toolbar above the first section.
+  function sxNeedsDecorate() {
+    const secs = [...document.querySelectorAll("section.block")].filter(s => !(s.closest && s.closest("#ins-overlay")));
+    if (!secs.length) return false;
+    if (!document.getElementById("sx-bar")) return true;
+    return secs.some(s => !(s.firstElementChild && s.firstElementChild.classList && s.firstElementChild.classList.contains("sx-one")));
+  }
   function sxDecorate() {
     if (!document.getElementById("sx-style")) {
       const st = document.createElement("style");
@@ -145,6 +236,12 @@
         b.className = "sx-one sx-no-print";
         b.setAttribute("data-sx-one", String(i));
         b.textContent = "Excel";
+        const p = document.createElement("button");
+        p.type = "button";
+        p.className = "sx-ppt sx-no-print";
+        p.setAttribute("data-sx-ppt", String(i));
+        p.textContent = "PPT";
+        s.insertBefore(p, s.firstChild);
         s.insertBefore(b, s.firstChild);
       }
     });
@@ -157,6 +254,7 @@
       bar.className = "sx-bar sx-no-print";
       bar.innerHTML = '<span class="muted">Download the sections on this page</span>' +
         '<button type="button" data-sx="all">Excel: all sections</button>' +
+        '<button type="button" data-sx="pptx">PowerPoint: all sections</button>' +
         '<button type="button" data-sx="print">Print / PDF</button>';
       first.parentElement.insertBefore(bar, first);
     }
@@ -177,12 +275,26 @@
     if (bar) {
       const act = bar.getAttribute("data-sx");
       if (act === "all") sxExportAll();
+      if (act === "pptx") sxPptxAll().catch(err => sxReport(err));
       if (act === "print") sxPrint();
       return;
     }
     const one = t && t.closest ? t.closest("[data-sx-one]") : null;
-    if (one) sxExportOne(+one.getAttribute("data-sx-one"));
+    if (one) { sxExportOne(+one.getAttribute("data-sx-one")); return; }
+    const ppt = t && t.closest ? t.closest("[data-sx-ppt]") : null;
+    if (ppt) sxPptxOne(+ppt.getAttribute("data-sx-ppt")).catch(err => sxReport(err));
   });
-  if (typeof window !== "undefined") window.FB_SX = { sxNumber, sxXml, sxSheets, sxDecorate, sxExportAll, sxExportOne };
+  let sxTimer = null;
+  const sxSchedule = () => {
+    if (sxTimer) return;
+    sxTimer = setTimeout(() => {
+      sxTimer = null;
+      if (sxNeedsDecorate()) sxDecorate();
+    }, 60);
+  };
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    new MutationObserver(sxSchedule).observe(document.body, { childList: true, subtree: true });
+  }
+  if (typeof window !== "undefined") window.FB_SX = { sxNumber, sxXml, sxSheets, sxSlidePlan, sxBuildDeck, sxPptxAll, sxPptxOne, sxDecorate, sxExportAll, sxExportOne };
   sxDecorate();
 })();

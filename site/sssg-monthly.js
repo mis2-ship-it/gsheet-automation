@@ -1,29 +1,30 @@
-/* SSSG% and the Monthly Presentation (Sales tab). Filters: brand, region, store type, AM, source (offline and online),
-   store, and two months (A and B). They read the store files (STORE_ROWS) through the page's helpers.
+/* SSSG% and the Monthly Presentation (Sales tab). Filters on two rows: months, then brand, region, store type, AM, source
+   (offline, online, and each source), store name. They read the store files (STORE_ROWS) and the rating rows (RAT) through
+   the page's helpers, and the monthly food cost file (data/food_cost_monthly.json.gz).
 
    SSSG%: the same stores. A store is in the base when it has sales in both months under the filters. The growth is the
-   sales of those stores in Month A against Month B. The count column is the number of stores with sales in Month B in
-   the row. The chart's base is the stores live in Month B.
-
-   Sarjapura 3 (converted from FOFO to COCO) counts in the overall view only: it is left out of COCO and FOFO views.
-
-   The Monthly Presentation compares Month A with the previous month, the last 12 months, the same month last year
-   (YoY, and SSSG against last year), offline and online, and session. Rating and food cost wait for their data. */
+   sales of those stores in Month A against Month B. The count column is the number of stores with sales in Month B in the
+   row. The chart's base is the stores live in Month B. The chart has a growth metric: net sales, orders, Dis %, offline
+   sales or online sales.
+   Sarjapura 3 (converted from FOFO to COCO) counts in the overall view only: it is left out of COCO and FOFO views. */
 (function () {
   if (typeof salesPeriodView !== "function") return;
   const SMM_TABS = [["sssg", "SSSG%"], ["monthlypres", "Monthly Presentation"]];
   const OVERALL_ONLY = ["sarjapura 3"];
+  const SMM_METRICS = [["net", "Net sales"], ["orders", "Orders"], ["dis", "Dis %"], ["off", "Offline sales"], ["on", "Online sales"]];
   const SMM = {
-    a: null, b: null, from: null, to: null,
+    a: null, b: null, from: null, to: null, metric: "net",
     f: { brand: "all", region: "all", type: "all", am: "all", channel: "all", store: "all" },
     amOpen: new Set(), storeOpen: new Set()
   };
+  const SMM_FC = { loaded: false, loading: false, error: null, data: null };
   const SMM_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const smmEsc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const smmLabel = mi => SMM_MON[((mi % 12) + 12) % 12] + " " + (2025 + Math.floor(mi / 12));
   const smmShort = mi => SMM_MON[((mi % 12) + 12) % 12] + "-" + String(2025 + Math.floor(mi / 12)).slice(2);
   const smmPct = (x, y) => (y ? (x / y - 1) * 100 : null);
   const smmP = v => (v === null || v === undefined || !isFinite(v) ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1) + "%");
+  const smmPts = v => (v === null || v === undefined || !isFinite(v) ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1) + " pts");
   const smmC = v => (v === null || v === undefined || !isFinite(v) ? "var(--ink-2)" : v >= 0 ? "var(--up)" : "var(--down)");
   const smmRs = v => (v === null || v === undefined || !isFinite(v) ? "—" : "₹" + Math.round(v).toLocaleString("en-IN"));
   const smmLk = v => (v === null || v === undefined || !isFinite(v) ? "—" : "₹" + (v / 1e5).toFixed(2) + " L");
@@ -33,8 +34,18 @@
   const smmOff = () => M.sources.indexOf("In Store");
   const smmSess = idx => String((M.sessions || [])[idx] || "Unknown").trim() || "Unknown";
   const smmBrand = idx => String((M.brands || [])[idx] || "").trim() || "(blank)";
+  const smmTypes = () => M.types || M.storeTypes || [];
+  const smmStoreById = i => M.stores.find(s => s.i === i) || { i, name: "Store " + i, a: -1, region: "", type: "" };
+  const smmStyle = () => {
+    if (document.getElementById("smm-style")) return;
+    const st = document.createElement("style");
+    st.id = "smm-style";
+    st.textContent = ".smm-bar{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}" +
+      ".smm-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}";
+    document.head.appendChild(st);
+  };
 
-  // Day key -> month index (January 2025 is 0). Built once for all the days of the data.
+  // Day key -> month index (January 2025 is 0), built once for all the days of the data.
   let SMM_DAY_MON = null;
   function smmMonOf(day) {
     if (day < 0) return -1;
@@ -60,13 +71,22 @@
     SMM.to = SMM.a;
   }
 
+  // The source choice: offline (In Store), online (every other source), or one source (src:N).
+  function smmSourceOpts() {
+    const off = smmOff();
+    const opts = [["offline", "Offline (In Store)"], ["online", "Online (all other sources)"]];
+    M.sources.forEach((name, i) => { if (i !== off) opts.push(["src:" + i, name]); });
+    return opts;
+  }
   function smmRowOk(r, f) {
     if (f.brand !== "all" && r[2] !== +f.brand) return false;
     if (f.type !== "all" && r[3] !== +f.type) return false;
     if (f.region !== "all" && r[4] !== +f.region) return false;
     if (f.channel !== "all") {
-      const off = smmOff();
-      if (f.channel === "offline" ? r[5] !== off : r[5] === off) return false;
+      const off = smmOff(), ch = String(f.channel);
+      if (ch === "offline" && r[5] !== off) return false;
+      if (ch === "online" && r[5] === off) return false;
+      if (ch.startsWith("src:") && r[5] !== +ch.slice(4)) return false;
     }
     return true;
   }
@@ -77,10 +97,11 @@
     return true;
   }
 
-  // One pass over the store files. keyOf(row, store) gives the group of a row (null leaves it out). For each group:
-  // the net sales and orders by month, and each store's net sales by month inside the group.
-  function smmPass(f, keyOf) {
-    const out = new Map(), nm = smmMax() + 1;
+  // One pass over the store files. keyOf(row, store) gives the group of a row (null leaves it out). For each group: the net
+  // sales and orders by month, and each store's net sales by month. With withExtra, also each store's orders, gross, discount,
+  // offline and online sales by month (the chart's metrics).
+  function smmPass(f, keyOf, withExtra) {
+    const out = new Map(), nm = smmMax() + 1, off = smmOff();
     for (const s of M.stores) {
       if (!smmStoreOk(s, f)) continue;
       const rows = STORE_ROWS.get(s.i);
@@ -93,7 +114,7 @@
         if (k === null || k === undefined) continue;
         let g = out.get(k);
         if (!g) {
-          g = { net: new Float64Array(nm), ord: new Float64Array(nm), stores: new Map() };
+          g = { net: new Float64Array(nm), ord: new Float64Array(nm), stores: new Map(), extra: withExtra ? new Map() : null };
           out.set(k, g);
         }
         const v = r[7] / 100;
@@ -102,13 +123,25 @@
         let sm = g.stores.get(s.i);
         if (!sm) { sm = new Float64Array(nm); g.stores.set(s.i, sm); }
         sm[mi] += v;
+        if (withExtra) {
+          let x = g.extra.get(s.i);
+          if (!x) {
+            x = { ord: new Float64Array(nm), gross: new Float64Array(nm), disc: new Float64Array(nm), off: new Float64Array(nm), on: new Float64Array(nm) };
+            g.extra.set(s.i, x);
+          }
+          x.ord[mi] += r[10];
+          x.gross[mi] += r[8] / 100;
+          x.disc[mi] += r[9] / 100;
+          if (r[5] === off) x.off[mi] += v; else x.on[mi] += v;
+        }
       }
     }
     return out;
   }
-  // All stores under the filters, as one group.
+  // All stores under the filters, as one group (with the chart's extra figures).
   function smmAll(f) {
-    return smmPass(f, () => "all").get("all") || { net: new Float64Array(smmMax() + 1), ord: new Float64Array(smmMax() + 1), stores: new Map() };
+    const nm = smmMax() + 1;
+    return smmPass(f, () => "all", true).get("all") || { net: new Float64Array(nm), ord: new Float64Array(nm), stores: new Map(), extra: new Map() };
   }
   // The stores with sales in both months X and Y (the same stores), and the stores with sales in Y (the live base).
   function smmSame(all, X, Y) {
@@ -130,6 +163,21 @@
       }
     }
     return { count, x: sx, y: sy, growth: smmPct(sx, sy) };
+  }
+  // The chart's value for one metric in month m, over the stores given.
+  function smmSeries(all, stores, metric, m) {
+    let num = 0, den = 0;
+    for (const i of stores) {
+      const sm = all.stores.get(i), x = all.extra ? all.extra.get(i) : null;
+      if (!sm) continue;
+      if (metric === "net") num += sm[m];
+      else if (metric === "orders") num += x ? x.ord[m] : 0;
+      else if (metric === "off") num += x ? x.off[m] : 0;
+      else if (metric === "on") num += x ? x.on[m] : 0;
+      else if (metric === "dis") { num += x ? x.disc[m] : 0; den += x ? x.gross[m] : 0; }
+    }
+    if (metric === "dis") return den ? (num / den) * 100 : null;
+    return num;
   }
   // A store's brand-by-channel figures for Month X and Month Y, under the filters.
   function smmStoreDetail(i, X, Y, f) {
@@ -155,44 +203,51 @@
   }
 
   function smmTable(heads, rows) {
-    return `<div class="scroll"><table class="tbl"><thead><tr>${heads.map((h, i) => `<th${i === 0 ? "" : ""}>${h}</th>`).join("")}</tr></thead>` +
+    return `<div class="scroll"><table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead>` +
       `<tbody>${rows.join("")}</tbody></table></div>`;
   }
 
-  // The filter bar. kind: "sssg" (months A and B, chart range, and the filters) or "monthlypres" (month A and the filters).
+  // The filter bar, on two rows. kind: "sssg" (months A and B, the chart's range and metric, and the filters) or
+  // "monthlypres" (the current month, and the filters).
   function smmBar(kind) {
+    smmStyle();
     const f = SMM.f;
     const months = [...Array(smmMax() + 1).keys()].map(mi => [mi, smmLabel(mi)]);
     const sel = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
       `<option value="all"${cur === "all" ? " selected" : ""}>All</option>` +
       opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${smmEsc(l)}</option>`).join("") + `</select></label>`;
-    const mon = (key, label, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
-      months.map(([v, l]) => `<option value="${v}"${cur === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>`;
-    const parts = [mon("a", kind === "sssg" ? "Month A" : "Current month", SMM.a)];
-    if (kind === "sssg") parts.push(mon("b", "Month B (base)", SMM.b), mon("from", "Chart from", SMM.from), mon("to", "Chart to", SMM.to));
-    parts.push(
+    const plain = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
+      opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${smmEsc(l)}</option>`).join("") + `</select></label>`;
+    const mon = (key, label, cur) => plain(key, label, months, cur);
+    const row1 = [mon("a", kind === "sssg" ? "Month A" : "Current month", SMM.a)];
+    if (kind === "sssg") row1.push(mon("b", "Month B (base)", SMM.b), mon("from", "Chart from", SMM.from), mon("to", "Chart to", SMM.to),
+      plain("metric", "Chart metric", SMM_METRICS, SMM.metric));
+    const row2 = [
       sel("brand", "Brand", M.brands.map((b, i) => [i, smmBrand(i)]), f.brand),
       sel("region", "Region", M.regions.map((r, i) => [i, r]), f.region),
-      sel("type", "Store type", (M.storeTypes || []).map((t, i) => [i, t]), f.type),
+      sel("type", "Store type", smmTypes().map((t, i) => [i, t]), f.type),
       sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), f.am),
-      sel("channel", "Source", [["offline", "Offline (In Store)"], ["online", "Online (other sources)"]], f.channel),
-      sel("store", "Store name", M.stores.map(s => [s.i, s.name]), f.store));
-    return `<div class="mt-bar">${parts.join("")}</div>`;
+      sel("channel", "Source", smmSourceOpts(), f.channel),
+      sel("store", "Store name", M.stores.map(s => [s.i, s.name]), f.store)];
+    return `<div class="smm-bar"><div class="smm-row">${row1.join("")}</div><div class="smm-row">${row2.join("")}</div></div>`;
   }
 
-  // The chart: sales of the live base (stores with sales in Month B), by month, and the growth on the same month last year.
-  function smmChart(points) {
+  // The chart: the live base (stores with sales in Month B) over the chosen months, for the chosen metric, with the growth on
+  // the same month last year (in % for the money, the orders and the channel sales; in points for Dis %).
+  function smmChart(points, metric) {
     const W = 720, H = 200, L = 56, R = 16, T = 18, B = 26, ROW = H + 24;
-    const max = Math.max(1, ...points.map(p => p.value)) * 1.1;
+    const max = Math.max(1, ...points.map(p => (p.value || 0))) * 1.1;
     const bw = (W - L - R) / Math.max(1, points.length);
+    const fmt = v => (v === null || v === undefined ? "—" : metric === "dis" ? v.toFixed(1) + "%" : metric === "orders" ? Math.round(v).toLocaleString("en-IN") : (v / 1e5).toFixed(1));
     let svg = `<svg viewBox="0 0 ${W} ${ROW + 10}" width="100%" role="img">`;
     points.forEach((p, i) => {
-      const x0 = L + i * bw + bw * 0.15, w = bw * 0.7, h = (p.value / max) * (H - T - B), y0 = H - B - h;
+      const x0 = L + i * bw + bw * 0.15, w = bw * 0.7, h = ((p.value || 0) / max) * (H - T - B), y0 = H - B - h;
       const cx = (x0 + w / 2).toFixed(1);
       svg += `<rect x="${x0.toFixed(1)}" y="${y0.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#3b82f6"/>`;
-      svg += `<text x="${cx}" y="${(y0 - 4).toFixed(1)}" text-anchor="middle" font-size="10" style="fill:var(--ink)">${(p.value / 1e5).toFixed(1)}</text>`;
+      svg += `<text x="${cx}" y="${(y0 - 4).toFixed(1)}" text-anchor="middle" font-size="10" style="fill:var(--ink)">${fmt(p.value)}</text>`;
       svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" style="fill:var(--ink-2)">${p.label}</text>`;
-      svg += `<text x="${cx}" y="${ROW}" text-anchor="middle" font-size="11" font-weight="600" style="fill:${p.growth === null ? "var(--ink-2)" : p.growth >= 0 ? "#22c55e" : "#f87171"}">${smmP(p.growth)}</text>`;
+      const g = p.growth;
+      svg += `<text x="${cx}" y="${ROW}" text-anchor="middle" font-size="11" font-weight="600" style="fill:${g === null || g === undefined ? "var(--ink-2)" : g >= 0 ? "#22c55e" : "#f87171"}">${metric === "dis" ? smmPts(g) : smmP(g)}</text>`;
     });
     svg += `<text x="${L - 6}" y="${ROW}" text-anchor="end" font-size="11" style="fill:var(--ink-2)">Growth</text>`;
     return svg + "</svg>";
@@ -212,7 +267,7 @@
       `<tr><td><b>SSSG% (${smmLabel(A)} against ${smmLabel(B)})</b></td><td style="color:${smmC(total.growth)}"><b>${smmP(total.growth)}</b></td></tr>`
     ]);
     const groupTable = (title, keyOf, nameOf) => {
-      const g = smmPass(f, keyOf);
+      const g = smmPass(f, keyOf, false);
       const rows = [...g.keys()].map(k => ({ k, name: nameOf(k), r: smmGroupRow(g.get(k), same, A, B) }))
         .sort((p, q) => q.r.y - p.r.y)
         .map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmNum(x.r.count)}</td><td>${smmRs(x.r.y)}</td><td>${smmRs(x.r.x)}</td>${smmGc(x.r.growth)}</tr>`);
@@ -223,8 +278,9 @@
     const regionT = groupTable("By region", r => r[4], k => M.regions[k]);
     const sourceT = groupTable("By source", r => (r[5] === off ? "offline" : "online"),
       k => (k === "offline" ? "Offline (In Store)" : "Online (other sources)"));
+    const sessionT = groupTable("Session-wise performance", r => smmSess(r[6]), k => k);
     // AM: each manager opens to its stores; each store opens to its brand-by-source figures.
-    const amG = smmPass(f, (r, s) => s.a);
+    const amG = smmPass(f, (r, s) => s.a, false);
     const amRows = [];
     for (const [a, g] of [...amG.entries()].sort((p, q) => q[1].net[A] - p[1].net[A])) {
       const r = smmGroupRow(g, same, A, B);
@@ -232,9 +288,9 @@
       amRows.push(`<tr class="ins-am"><td><button data-smm-am="${a}">${open ? "▾" : "▸"} ${smmEsc(M.ams[a] || "Unassigned")}</button></td>` +
         `<td>${smmNum(r.count)}</td><td>${smmRs(r.y)}</td><td>${smmRs(r.x)}</td>${smmGc(r.growth)}</tr>`);
       if (open) {
-        for (const [i, sm] of [...all.stores.entries()].filter(([i]) => M.stores.find(s => s.i === i).a === a)) {
+        for (const [i, sm] of [...all.stores.entries()].filter(([i]) => smmStoreById(i).a === a)) {
           if (sm[B] <= 0 && sm[A] <= 0) continue;
-          const name = M.stores.find(s => s.i === i).name;
+          const name = smmStoreById(i).name;
           const sOpen = SMM.storeOpen.has(i);
           amRows.push(`<tr class="ins-st"><td><button data-smm-store="${i}">${sOpen ? "▾" : "▸"} ${smmEsc(name)}</button></td>` +
             `<td>${sm[B] > 0 ? "1" : "0"}</td><td>${smmRs(sm[B])}</td><td>${smmRs(sm[A])}</td>${smmGc(sm[B] > 0 && sm[A] > 0 ? smmPct(sm[A], sm[B]) : null)}</tr>`);
@@ -244,27 +300,134 @@
     }
     const amT = `<h2>By area manager</h2><p class="sub">Click a manager to see its stores. Click a store to see its brand and source figures.</p>` +
       smmTable(["Area manager / store", "Stores", smmLabel(B), smmLabel(A), "SSSG %"], amRows);
-    // Chart: the live base (stores with sales in Month B) over the chosen months, with the growth on the same month last year.
+    // Chart: the live base over the chosen months, for the chosen metric, with the growth on the same month last year.
+    const metric = SMM.metric || "net";
+    const metricName = (SMM_METRICS.find(x => x[0] === metric) || SMM_METRICS[0])[1];
     const pts = [];
     for (let m = SMM.from; m <= SMM.to; m++) {
-      let v = 0, ly = 0;
+      const v = smmSeries(all, liveY, metric, m);
       const hasLY = m - 12 >= 0;
-      for (const i of liveY) {
-        const sm = all.stores.get(i);
-        if (!sm) continue;
-        v += sm[m];
-        if (hasLY) ly += sm[m - 12];
-      }
-      pts.push({ label: smmShort(m), value: v, growth: hasLY ? smmPct(v, ly) : null });
+      const ly = hasLY ? smmSeries(all, liveY, metric, m - 12) : null;
+      const growth = !hasLY || v === null || ly === null ? null : metric === "dis" ? v - ly : smmPct(v, ly);
+      pts.push({ label: smmShort(m), value: v, growth });
     }
-    const chart = `<h2>Live stores: monthly sales (₹ lakh) and growth</h2>` +
-      `<p class="sub">The stores live in ${smmLabel(B)}. Growth is against the same month last year.</p>` + smmChart(pts);
+    const chart = `<h2>Live stores: ${smmEsc(metricName)} and growth</h2>` +
+      `<p class="sub">The stores live in ${smmLabel(B)}. Growth is against the same month last year${metric === "dis" ? " (in points for Dis %)" : ""}.</p>` +
+      smmChart(pts, metric);
+    // Store-wise performance, after the chart.
+    const storeRows = [...all.stores.entries()].map(([i, sm]) => {
+      const s = smmStoreById(i), b = sm[B], a = sm[A];
+      return { name: s.name, region: M.regions[s.region] || s.region || "", am: (M.ams || [])[s.a] || "Unassigned", b, a,
+               g: b > 0 && a > 0 ? smmPct(a, b) : null, status: b > 0 && a <= 0 ? "Closed in " + smmShort(A) : b <= 0 && a > 0 ? "New in " + smmShort(A) : "Live" };
+    }).filter(x => x.b > 0 || x.a > 0).sort((p, q) => (q.g === null ? -1e9 : q.g) - (p.g === null ? -1e9 : p.g));
+    const storeT = `<h2>Store-wise performance</h2><p class="sub">Every store with sales in either month, under the filters. Ranked by SSSG%.</p>` +
+      smmTable(["Store", "Region", "AM", smmLabel(B), smmLabel(A), "SSSG %", "Status"],
+        storeRows.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.region)}</td><td>${smmEsc(x.am)}</td><td>${smmRs(x.b)}</td><td>${smmRs(x.a)}</td>${smmGc(x.g)}<td>${smmEsc(x.status)}</td></tr>`));
     return `<section class="block"><h2>SSSG%: ${smmLabel(A)} against ${smmLabel(B)}</h2>` +
       `<p class="sub">Same stores: stores with sales in both months, under the filters. Sarjapura 3 counts in the overall view only.</p>` +
       summary + `</section>` +
       `<section class="block">${brandT}</section><section class="block">${regionT}</section>` +
-      `<section class="block">${sourceT}</section><section class="block">${amT}</section>` +
-      `<section class="block">${chart}</section>`;
+      `<section class="block">${sourceT}</section><section class="block">${sessionT}</section>` +
+      `<section class="block">${amT}</section>` +
+      `<section class="block">${chart}</section>` +
+      `<section class="block">${storeT}</section>`;
+  }
+
+  // Ratings: Swiggy and Zomato combined. A rating row: day, store, brand, type, region, platform, rated orders, rating
+  // sum (x100), orders, the 1 to 5 star counts (s1..s5), issues, and the issue counts.
+  function smmRatingOk(r, f) {
+    if (f.brand !== "all" && r[2] !== +f.brand) return false;
+    if (f.type !== "all" && r[3] !== +f.type) return false;
+    if (f.region !== "all" && r[4] !== +f.region) return false;
+    if (f.store !== "all" && r[1] !== +f.store) return false;
+    if (f.am !== "all" && smmStoreById(r[1]).a !== +f.am) return false;
+    return true;
+  }
+  function smmRate(f, from, to) {
+    const plats = new Set(["Swiggy", "Zomato"].map(p => (M.platforms || []).indexOf(p)).filter(x => x >= 0));
+    const t = { rated: 0, sum: 0, orders: 0, s1: 0, s2: 0, s5: 0 };
+    for (const r of RAT.rows) {
+      if (r[0] < from || r[0] > to || !plats.has(r[5]) || !smmRatingOk(r, f)) continue;
+      t.rated += r[6]; t.sum += r[7]; t.orders += r[8]; t.s1 += r[9]; t.s2 += r[10]; t.s5 += r[13];
+    }
+    return { rated: t.rated, orders: t.orders, avg: t.rated ? t.sum / 100 / t.rated : null,
+             bt: t.rated ? ((t.s1 + t.s2) / t.rated) * 100 : null, awe: t.rated ? (t.s5 / t.rated) * 100 : null };
+  }
+  function smmRatingSection(f) {
+    if (typeof RAT === "undefined" || !RAT || !RAT.rows) return `<p class="muted">Rating data is loading.</p>`;
+    const A = SMM.a, P = A - 1, Y = A - 12;
+    const get = mi => (mi >= 0 ? smmRate(f, monStart(mi), monEnd(mi)) : null);
+    const ca = get(A), cp = get(P), cy = get(Y);
+    const row = (label, pick, fmt, diff) => {
+      const a = ca ? pick(ca) : null, p = cp ? pick(cp) : null, y = cy ? pick(cy) : null;
+      const g = a === null || p === null ? null : a - p;
+      const gy = a === null || y === null ? null : a - y;
+      const grow = diff === "pct" ? smmPct(a, p) : g;
+      const growy = diff === "pct" ? smmPct(a, y) : gy;
+      const txt = v => (v === null || v === undefined ? "—" : fmt(v));
+      const showG = diff === "pct" ? smmP(grow) : (grow === null ? "—" : (grow >= 0 ? "+" : "−") + Math.abs(grow).toFixed(diff === "avg" ? 2 : 1) + (diff === "pts" ? " pts" : ""));
+      const showY = diff === "pct" ? smmP(growy) : (growy === null ? "—" : (growy >= 0 ? "+" : "−") + Math.abs(growy).toFixed(diff === "avg" ? 2 : 1) + (diff === "pts" ? " pts" : ""));
+      return `<tr><td>${label}</td><td>${txt(a)}</td><td>${txt(p)}</td><td style="color:${smmC(diff === "pct" ? grow : g)}">${showG}</td>` +
+             `<td>${txt(y)}</td><td style="color:${smmC(diff === "pct" ? growy : gy)}">${showY}</td></tr>`;
+    };
+    const tbl = smmTable(["Swiggy + Zomato", smmLabel(A), smmLabel(P), "vs previous", smmLabel(Y), "YoY"], [
+      row("Rated orders", v => v.rated, v => smmNum(v), "pct"),
+      row("Average rating", v => v.avg, v => v.toFixed(2), "avg"),
+      row("BT (1 and 2 stars) %", v => v.bt, v => v.toFixed(1) + "%", "pts"),
+      row("Awesome (5 stars) %", v => v.awe, v => v.toFixed(1) + "%", "pts")]);
+    return `<p class="sub">Combined Swiggy and Zomato ratings. BT: the share of 1 and 2 star ratings. Awesome: the share of 5 star ratings.</p>${tbl}`;
+  }
+
+  // Food cost: the monthly file, read once. The months are in data.months as "YYYY-MM".
+  function smmFcLoad() {
+    if (SMM_FC.loaded || SMM_FC.loading) return;
+    SMM_FC.loading = true;
+    if (typeof loadGz !== "function") { SMM_FC.error = "the data reader is not available"; SMM_FC.loaded = true; SMM_FC.loading = false; return; }
+    loadGz("data/food_cost_monthly.json.gz").then(d => {
+      SMM_FC.data = d; SMM_FC.loaded = true; SMM_FC.loading = false; render();
+    }).catch(e => {
+      SMM_FC.error = String((e && e.message) || e); SMM_FC.loaded = true; SMM_FC.loading = false; render();
+    });
+  }
+  // One month's food cost under the filters: the stores of the file that are on the dashboard, and the store filters apply.
+  function smmFcMonth(f, mi) {
+    const data = SMM_FC.data || { months: {} };
+    const key = (2025 + Math.floor(mi / 12)) + "-" + String((mi % 12) + 1).padStart(2, "0");
+    const rows = (data.months || {})[key] || null;
+    if (!rows) return null;
+    const base = data.base || 35;
+    const byName = new Map(M.stores.map(s => [String(s.name).trim().toLowerCase(), s]));
+    const t = { sales: 0, ideal: 0, actual: 0, shrink: 0, variance: 0, stores: 0, above: 0 };
+    for (const r of rows.stores || []) {
+      const s = byName.get(String(r.name).trim().toLowerCase());
+      if (!s || !smmStoreOk(s, f)) continue;
+      if (f.region !== "all" && s.region !== M.regions[+f.region]) continue;
+      if (f.type !== "all" && s.type !== smmTypes()[+f.type]) continue;
+      if (!r.sales) continue;
+      t.stores++;
+      t.sales += r.sales; t.ideal += r.ideal; t.actual += r.actual; t.shrink += r.shrink; t.variance += r.variance;
+      if (r.actual / r.sales * 100 > base) t.above++;
+    }
+    const pc = v => (t.sales ? (v / t.sales) * 100 : null);
+    return { stores: t.stores, sales: t.sales, ideal: pc(t.ideal), actual: pc(t.actual), shrink: pc(t.shrink), variance: pc(t.variance), above: t.above, base };
+  }
+  function smmFoodSection(f) {
+    if (!SMM_FC.loaded) { smmFcLoad(); return `<p class="muted">Loading the food cost data.</p>`; }
+    if (SMM_FC.error || !SMM_FC.data) return `<p class="muted">Food cost is not loaded yet (${smmEsc(SMM_FC.error || "no food cost file")}). It shows here once the monthly food cost file is added.</p>`;
+    const A = SMM.a;
+    const rows = [];
+    for (let mi = A - 3; mi <= A; mi++) {
+      const m = smmFcMonth(f, mi);
+      rows.push(m
+        ? `<tr><td>${smmLabel(mi)}</td><td>${smmLk(m.sales)}</td><td>${smmNum(m.stores)}</td><td>${m.ideal.toFixed(1)}%</td>` +
+          `<td style="color:${m.actual > m.base ? "var(--down)" : "var(--up)"}">${m.actual.toFixed(1)}%</td><td>${m.shrink.toFixed(1)}%</td>` +
+          `<td>${m.variance.toFixed(1)}%</td><td>${smmNum(m.above)}</td></tr>`
+        : `<tr><td>${smmLabel(mi)}</td><td colspan="7" class="muted">No food cost file for this month yet.</td></tr>`);
+    }
+    const cur = smmFcMonth(f, A), prev = smmFcMonth(f, A - 1);
+    const cmp = cur && prev ? `<p class="sub">Current against previous month: actual ${smmPts(cur.actual - prev.actual)}, shrinkage ${smmPts(cur.shrink - prev.shrink)}, variance ${smmPts(cur.variance - prev.variance)}.</p>` : "";
+    return `<p class="sub">Actual, ideal, shrinkage and variance as a share of net sales. Base food cost is ${SMM_FC.data.base || 35}%. Stores above base are counted.</p>` +
+      smmTable(["Month", "Net sales", "Stores", "Ideal %", "Actual %", "Shrinkage %", "Variance %", "Stores above base"], rows) + cmp;
   }
 
   // The Monthly Presentation (Sales tab).
@@ -311,7 +474,7 @@
     ]);
     // 5. offline and online
     const off = smmOff();
-    const chanG = smmPass(f, r => (r[5] === off ? "Offline (In Store)" : "Online (other sources)"));
+    const chanG = smmPass(f, r => (r[5] === off ? "Offline (In Store)" : "Online (other sources)"), false);
     const chanRows = [...chanG.entries()].map(([k, g]) => {
       const sg = smmGroupRow(g, same, A, Y);
       return `<tr><td>${smmEsc(k)}</td><td>${smmLk(g.net[A])}</td><td>${smmLk(g.net[P])}</td><td>${smmLk(g.net[Y])}</td>` +
@@ -319,7 +482,7 @@
     });
     const s5 = smmTable(["Channel", smmLabel(A), smmLabel(P), smmLabel(Y), "vs previous", "YoY %", "SSSG %"], chanRows);
     // 6. session
-    const sessG = smmPass(f, r => smmSess(r[6]));
+    const sessG = smmPass(f, r => smmSess(r[6]), false);
     const sessRows = [...sessG.entries()].sort((p, q) => q[1].net[A] - p[1].net[A]).map(([k, g]) =>
       `<tr><td>${smmEsc(k)}</td><td>${smmLk(g.net[A])}</td><td>${smmLk(g.net[P])}</td>${smmGc(smmPct(g.net[A], g.net[P]))}` +
       `<td>${smmLk(g.net[Y])}</td>${smmGc(smmPct(g.net[A], g.net[Y]))}</tr>`);
@@ -331,8 +494,8 @@
       `<section class="block"><h2>YoY%: current month and year to date</h2>${s4}</section>` +
       `<section class="block"><h2>Offline and online performance</h2>${s5}</section>` +
       `<section class="block"><h2>Session performance</h2>${s6}</section>` +
-      `<section class="block"><h2>Rating</h2><p class="muted">Rating shows here with the same month filter once the monthly rating file is added.</p></section>` +
-      `<section class="block"><h2>Food cost (actual, variance, shrinkage)</h2><p class="muted">Food cost shows here once the monthly food cost files are added: current month against the previous month, and the last four months.</p></section>`;
+      `<section class="block"><h2>Rating</h2>${smmRatingSection(f)}</section>` +
+      `<section class="block"><h2>Food cost (actual, variance, shrinkage)</h2>${smmFoodSection(f)}</section>`;
   }
 
   function smmWrap(build) {
@@ -344,7 +507,6 @@
     return build();
   }
 
-  // The SSSG tab shows its bar and its tables; the Monthly Presentation shows its bar and its sections.
   const smmBase = salesPeriodView;
   salesPeriodView = function (kind) {
     if (kind === "sssg") return smmWrap(() => smmBar("sssg") + smmSSSGView());
@@ -370,6 +532,8 @@
     if (["a", "b", "from", "to"].includes(k)) {
       SMM[k] = +v;
       if (SMM.from > SMM.to) SMM.to = SMM.from;
+    } else if (k === "metric") {
+      SMM.metric = v;
     } else {
       SMM.f[k] = v;
     }
@@ -392,5 +556,6 @@
     }
   });
 
-  window.FB_SMM = { SMM, smmPass, smmAll, smmSame, smmGroupRow, smmStoreDetail, smmSSSGView, smmMPView, smmChart, smmSess, smmMonOf, smmInit, smmBar };
+  window.FB_SMM = { SMM, SMM_FC, smmPass, smmAll, smmSame, smmGroupRow, smmSeries, smmStoreDetail, smmSSSGView, smmMPView,
+                    smmChart, smmSess, smmMonOf, smmInit, smmBar, smmRate, smmFcMonth, smmFcLoad, smmSourceOpts, smmTypes };
 })();
