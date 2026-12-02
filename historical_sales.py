@@ -25,6 +25,7 @@ locally, normalizes column names, and exposes simple functions for:
     - seasonality
     - best / worst month
     - growth and trend summaries
+    - any date range (load_range, get_range_summary)
 
 It is designed to be imported by whatsapp_webhook.py.
 
@@ -33,6 +34,8 @@ Notes:
     2. The code deliberately detects column names instead of assuming one exact
        capitalization/spacing.
     3. If the historical CSV schema changes, update COLUMN_ALIASES below.
+    4. Dates: the consolidated history uses ISO dates (2026-10-31); the monthly
+       MTD files use day first (01-11-2026 = 1 Nov 2026). Both are read correctly.
 """
 
 from __future__ import annotations
@@ -54,7 +57,6 @@ import requests
 # =========================================================
 # CONFIGURATION
 # =========================================================
-
 
 
 HISTORICAL_DATA_URL = os.getenv(
@@ -84,6 +86,14 @@ HISTORICAL_REQUEST_TIMEOUT = int(
         "120"
     )
 )
+
+GITHUB_OWNER = os.getenv("GITHUB_OWNER", "mis2-ship-it")
+GITHUB_REPO = os.getenv("GITHUB_REPO", "gsheet-automation")
+GITHUB_BRANCH = os.getenv("GITHUB_BRANCH", "main")
+MONTHLY_ROOT = os.getenv("MONTHLY_ROOT", "monthly_data")
+REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", "120"))
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "86400"))
+CACHE_DIR = Path(os.getenv("HISTORICAL_MONTHLY_CACHE_DIR", ".historical_cache/monthly"))
 
 HTTP_SESSION = requests.Session()
 
@@ -126,7 +136,8 @@ def load_historical_data(
 
         return pd.read_csv(
             HISTORICAL_CACHE_FILE,
-            compression="gzip"
+            compression="gzip",
+            low_memory=False,
         )
 
     print(
@@ -157,7 +168,8 @@ def load_historical_data(
         io.BytesIO(
             response.content
         ),
-        compression="gzip"
+        compression="gzip",
+        low_memory=False,
     )
 
 # =========================================================
@@ -476,6 +488,18 @@ def resolve_column(
     return None
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_sales_dates(values: pd.Series) -> pd.Series:
+    """ISO dates (2026-10-31) and day-first dates (01-11-2026 = 1 Nov 2026), each read with its own format."""
+    text = values.astype(str).str.strip()
+    is_iso = text.str.match(_ISO_DATE)
+    iso = pd.to_datetime(text.where(is_iso), format="%Y-%m-%d", errors="coerce")
+    dmy = pd.to_datetime(text.where(~is_iso), format="%d-%m-%Y", errors="coerce")
+    return iso.fillna(dmy)
+
+
 def normalize_dataframe(
     df: pd.DataFrame,
 ) -> pd.DataFrame:
@@ -500,13 +524,9 @@ def normalize_dataframe(
             columns=rename_map
         )
 
-    # Date normalization.
+    # Date normalization: ISO (2026-10-31) from the history, day first (01-11-2026) from the monthly files.
     if "date" in result.columns:
-        result["date"] = pd.to_datetime(
-            result["date"],
-            errors="coerce",
-            dayfirst=False,
-        ).dt.date
+        result["date"] = parse_sales_dates(result["date"]).dt.date
 
     # Numeric normalization.
     for col in [
@@ -725,6 +745,107 @@ def load_months(
     print("=" * 60)
 
     return df
+
+
+# =========================================================
+# DATE RANGE (any start and end day)
+# =========================================================
+
+def _months_between(start: date, end: date) -> list[tuple[int, int]]:
+    result: list[tuple[int, int]] = []
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        result.append((year, month))
+        month += 1
+        if month == 13:
+            month = 1
+            year += 1
+    return result
+
+
+def load_range(
+    start: date,
+    end: date,
+    force_refresh: bool = False,
+) -> pd.DataFrame:
+    """
+    Sales rows dated from start to end, both days included.
+
+    A month that the consolidated history holds with ISO dates is read from the history.
+    Any other month (for example the current month) is read from its monthly MTD file,
+    so the latest correction in that file is the one used.
+    """
+    if end < start:
+        raise ValueError("end is before start")
+
+    raw = load_historical_data(force_refresh=force_refresh)
+
+    date_col = resolve_column(raw.columns, "date")
+    if date_col is None:
+        raise RuntimeError("Historical dataset does not contain a usable date column.")
+
+    text = raw[date_col].astype(str).str.strip()
+    iso_mask = text.str.match(_ISO_DATE)
+    closed = set(
+        pd.to_datetime(text[iso_mask], format="%Y-%m-%d", errors="coerce")
+        .dt.to_period("M")
+        .unique()
+    )
+
+    def in_window(frame: pd.DataFrame) -> pd.DataFrame:
+        if frame.empty:
+            return frame
+        d = pd.to_datetime(frame["date"], errors="coerce")
+        return frame.loc[(d >= pd.Timestamp(start)) & (d <= pd.Timestamp(end))].copy()
+
+    frames: list[pd.DataFrame] = []
+
+    history = normalize_dataframe(raw.loc[iso_mask])
+    frames.append(in_window(history))
+
+    for year, month in _months_between(start, end):
+        if pd.Period(year=year, month=month, freq="M") not in closed:
+            monthly = load_monthly_data(year, month, force_refresh=force_refresh)
+            frames.append(in_window(monthly))
+
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return pd.DataFrame()
+
+    return pd.concat(frames, ignore_index=True)
+
+
+def get_range_summary(
+    start: date,
+    end: date,
+    by: tuple[str, ...] = ("brand", "region", "store"),
+    force_refresh: bool = False,
+) -> dict:
+    """Totals for the range, and a table for each dimension in `by` (net sales, highest first)."""
+    df = load_range(start, end, force_refresh=force_refresh)
+
+    result: dict = {
+        "start": start,
+        "end": end,
+        "rows": int(len(df)),
+        "days_with_sales": 0,
+        "totals": {},
+        "tables": {},
+    }
+
+    if df.empty:
+        return result
+
+    result["days_with_sales"] = int(pd.to_datetime(df["date"]).dt.normalize().nunique())
+
+    totals = _aggregate(df)
+    result["totals"] = {col: float(totals.iloc[0][col]) for col in totals.columns}
+
+    for dimension in by:
+        table = _aggregate(df, group_by=dimension).sort_values("net", ascending=False)
+        result["tables"][dimension] = table.reset_index(drop=True)
+
+    return result
 
 
 # =========================================================
