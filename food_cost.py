@@ -15,10 +15,14 @@ Cost and sales must be for the same month. Use the same month's sales file for t
     python food_cost.py --cost Oct_26.xlsx --sales sales_oct26.csv --out food_cost_oct26.xlsx
     python food_cost.py --cost Oct_26.xlsx --history historical_sales.csv.gz --month 2026-10 --out food_cost_oct26.xlsx
     python food_cost.py --cost Oct_26.xlsx --sales sales.csv --stores store_master.csv --out food_cost.xlsx
+    python food_cost.py --cost Oct_26.xlsx --sales-sheet "Sales_Data.csv" --month "Nov-26" --out food_cost_nov26.xlsx
 
 Sales file (--sales): columns "Store Name" and "Net Sales" (rupees, for the month). Several rows for a store are added up.
 History (--history --month): the sales history file (the same as historical_sales.csv.gz). Dates may be ISO (2026-10-31)
 or day first (01-11-2026). Net sales of the month are added up by Branch.
+Sales Data sheet (--sales-sheet with --month "Nov-26"): the sheet with Month, Store Name, Outlet Type, Region, AM Name,
+Sales. It gives the sales, region and area manager of each store for the month. Stores in the cost file but not in the
+sheet show "Unassigned" and "No sales this month".
 Store master (--stores, optional): columns "Store Name", "Region", "AM Name". Without it, the Region in the cost file
 is used and the AM view shows "Unassigned".
 """
@@ -91,6 +95,25 @@ def read_sales_history(path, month: str) -> pd.DataFrame:
     part["key"] = part["Branch"].map(store_key)
     part["Net Sales"] = pd.to_numeric(part["Net Sales"], errors="coerce").fillna(0.0)
     return part.groupby("key", as_index=False)["Net Sales"].sum().rename(columns={"Net Sales": "Sales"})
+
+
+def read_sales_sheet(path, month: str):
+    """The Sales Data sheet (Month, Store Name, Outlet Type, Region, AM Name, Sales) for one month, e.g. "Nov-26".
+    Returns the sales by store, and the region and AM of each store for that month."""
+    df = pd.read_csv(path, dtype=str)
+    df.columns = [str(c).strip() for c in df.columns]
+    missing = [c for c in ("Month", "Store Name", "Region", "AM Name", "Sales") if c not in df.columns]
+    if missing:
+        raise ValueError(f"The sales sheet is missing: {', '.join(missing)}")
+    df = df[df["Month"].astype(str).str.strip().str.lower() == month.strip().lower()].copy()
+    if df.empty:
+        raise ValueError(f'No rows for "{month}" in the sales sheet')
+    df["key"] = df["Store Name"].map(store_key)
+    df["Sales"] = pd.to_numeric(df["Sales"].astype(str).str.replace(",", "", regex=False).str.strip(),
+                                errors="coerce").fillna(0.0)
+    sales = df.groupby("key", as_index=False)["Sales"].sum()
+    master = df.drop_duplicates("key", keep="last")[["key", "Region", "AM Name"]].copy()
+    return sales, master
 
 
 def read_store_master(path) -> pd.DataFrame:
@@ -197,20 +220,27 @@ def main() -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--sales", help="net sales by store for the month (csv)")
     src.add_argument("--history", help="sales history file; use with --month")
-    ap.add_argument("--month", help="YYYY-MM, with --history")
+    src.add_argument("--sales-sheet", help="the Sales Data sheet (Month, Store Name, Region, AM Name, Sales)")
+    ap.add_argument("--month", help="YYYY-MM, with --history; the sheet's label (e.g. Nov-26), with --sales-sheet")
     ap.add_argument("--stores", help="store master (csv): Store Name, Region, AM Name")
     ap.add_argument("--base", type=float, default=BASE_PCT, help="base food cost % (default 35)")
     ap.add_argument("--out", required=True, help="the Excel file to write")
     a = ap.parse_args()
 
     cost = read_cost(a.cost)
-    if a.sales:
+    master = None
+    if a.sales_sheet:
+        if not a.month:
+            raise SystemExit('--month is needed with --sales-sheet, e.g. --month "Nov-26"')
+        sales, master = read_sales_sheet(a.sales_sheet, a.month)
+    elif a.sales:
         sales = read_sales_file(a.sales)
     else:
         if not a.month:
             raise SystemExit("--month is needed with --history")
         sales = read_sales_history(a.history, a.month)
-    master = read_store_master(a.stores) if a.stores else None
+    if master is None and a.stores:
+        master = read_store_master(a.stores)
     table = build(cost, sales, master, a.base)
     regions = rollup(table.assign(Region=table["Region"].replace("", "Unmapped")), "Region", a.base)
     ams = rollup(table, "AM", a.base)
