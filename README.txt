@@ -1,29 +1,39 @@
-CANCELLATION FTD DEFAULT, PRODUCT LEVEL COMPARISONS, TGT ACH % ROW
+INSIGHTS: L3W ON WEEKLY, MONTHLY TRAILING PERIODS, NO WOW OR L2W ON MONTHLY
 
-CANCELLATION
-  - Why the numbers were zero: the FTD defaulted to 1 Dec, the day still open. Cancelled orders are loaded to 30 Nov,
-    so 1 Dec had none. The FTD now defaults to the latest day with cancelled orders loaded (30 Nov).
-  - The FTD date control stops at the latest loaded day. The MTD month selector is kept.
-  - The screenshot's labels ("FTD (yesterday)", "FTD: 2026-12-01") belong to an earlier cancel.js. Deploy this one.
+WEEKLY TAB
+  - L3W (three weeks back) is added to every table: Top stores, Bottom stores, By area manager (all three groups),
+    and Region and store performance (the All view and an L3W chip).
+  - L2W was already in those tables; it stays.
 
-PRODUCT LEVEL
-  - New columns after Growth %: DoD %, LW %, L2W %, MoM %.
-      DoD  the same days, one day back
-      LW   the same days, seven days back (same weekday last week)
-      L2W  the same days, fourteen days back
-      MoM  the same days, the previous month (the 15th becomes the 15th of the month before, clamped to month end)
-  - The comparisons apply to the selected measure, for categories, products and the total. A dash means no data.
-  - Growth % is unchanged (against the previous period of the same length).
+DAILY TAB
+  - WoW and L2W are in every table in this file: Top stores, Bottom stores, By area manager, and Region and store
+    performance (the All view, plus WoW and L2W chips).
+  - The "By brand" and "By region" tables (Today Net Rev, LW Net Rev) are built in a different file, not this one.
+    Send that file and L2W will be added there.
 
-TGT VS ACHD
-  - The Ach % of each month sits in its own row under the months in the chart: green at 100% or more, red below.
-    It is clear of the lines. The text line that repeated it has been removed.
+MONTHLY TAB
+  - WoW and L2W are removed from every table and from the region chips.
+  - Last Month, L2M, L4M and L6M are added to every table:
+      Last Month  the month before the selected month, against the month before that
+      L2M         the last 2 months, against the 2 months before them
+      L4M         the last 4 months, against the 4 months before them
+      L6M         the last 6 months, against the 6 months before them
+    Top and bottom stores and the area managers show the growth; the region table shows the period's own sales and the growth.
+  - MoM and YoY are kept.
+
+FIXES
+  - Monthly YoY compared 12 days back. It now compares the same month last year.
+  - Monthly store window compares with the previous month (it used the day before).
+  - Area manager totals (and the region totals) sum only the stores that have both figures of a comparison, so the growth
+    is like for like.
+
+NOT IN THIS PACKAGE
+  - The Monthly chart's growth metric filter (Net sales, Orders, Dis %, Offline, Online): the monthly chart is built in a
+    different file. Send it and the filter will be added there.
 
 FILES
-  site/cancel.js, site/product.js, site/target.js   replace these in site/
+  site/insights.js          replaces the current insights file
+  tests/test_insights.js    22 checks (the page helpers are stubbed)
 
-TESTS (run from the repo root, where site/index.html exists)
-  node tests/test_cancel_tab.js       (33)
-  node tests/test_cancel_products.js  (10)
-  node tests/test_product_tab.js      (38)
-  node tests/test_target_tab.js       (28)
+TESTS (run from the repo root)
+  node tests/test_insights.js   (22)
