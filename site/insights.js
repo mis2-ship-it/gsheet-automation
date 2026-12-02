@@ -87,11 +87,22 @@
     return monStart(tKey) + day - 1;
   }
 
-  // Comparison periods: last week (WoW), same day last month (MoM), same day last year (YoY). The Monthly tab has no week.
+  // Comparison periods. Daily: last week (WoW), two weeks back (L2W), the same weekday last month (MoM) and last year (YoY).
+  // Weekly: the same, and three weeks back (L3W). Monthly: last month (MoM) and the same month last year (YoY); the trailing
+  // periods (Last Month, L2M, L4M, L6M) are in insTrailing.
   function insKeys(kind, key) {
-    if (kind === "daily" || kind === "weekly") return { wow: key - 7, l2w: key - 14, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
-    return { wow: null, l2w: null, mom: key - 1, yoy: key - 12 };
+    if (kind === "daily") return { wow: key - 7, l2w: key - 14, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
+    if (kind === "weekly") return { wow: key - 7, l2w: key - 14, l3w: key - 21, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
+    return { wow: null, l2w: null, l3w: null, mom: insBack(key, 1), yoy: insBack(key, 12) };
   }
+  // The comparison columns of each tab, in order. The Monthly tab has no week.
+  const INS_IDS = {
+    daily: ["wow", "l2w", "mom", "yoy"],
+    weekly: ["wow", "l2w", "l3w", "mom", "yoy"],
+    monthly: ["mom", "yoy", "lm", "l2m", "l4m", "l6m"]
+  };
+  const REG_TRAIL = ["lm", "l2m", "l4m", "l6m"];
+  const REG_LABEL = { wow: "WoW", l2w: "L2W", l3w: "L3W", mom: "MoM", yoy: "YoY", lm: "LM", l2m: "L2M", l4m: "L4M", l6m: "L6M" };
 
   // Net sales (rupees) over a range of days, with the page filters and an optional extra test; null when there are no rows.
   function insNet(rows, from, to, extra) {
@@ -119,8 +130,22 @@
     return { cur: span(ref), mom: span(insBack(ref, 1)), yoy: span(insBack(ref, 12)) };
   }
 
-  // One line per store: the current period, its three comparisons, and the month-to-date figures.
-  // channel: "all", "offline" (the In Store source) or "online" (every other source).
+  // The Monthly tab's trailing periods, from the selected month. Each has the base period and the period it is compared
+  // with: Last Month is the month before the selected one, against the month before that; L2M, L4M and L6M are the last
+  // 2, 4 and 6 months, against the 2, 4 and 6 months before them.
+  function insTrailing(key) {
+    const mi = insMonthKey(key);
+    const span = (a, b) => [monStart(a), monEnd(b)];
+    return {
+      lm: { base: span(mi - 1, mi - 1), prev: span(mi - 2, mi - 2) },
+      l2m: { base: span(mi - 2, mi - 1), prev: span(mi - 4, mi - 3) },
+      l4m: { base: span(mi - 4, mi - 1), prev: span(mi - 8, mi - 5) },
+      l6m: { base: span(mi - 6, mi - 1), prev: span(mi - 12, mi - 7) }
+    };
+  }
+
+  // One line per store: the current period, its comparisons (the net sales and the previous figure of each), and the
+  // month-to-date figures. channel: "all", "offline" (the In Store source) or "online" (every other source).
   function insStores(kind, key, channel) {
     const ck = `${kind}|${key}|${channel}`;
     if (INS.cache && INS.cache.has(ck)) return INS.cache.get(ck);
@@ -133,83 +158,101 @@
     const pick = channel === "offline" ? (r => r[5] === off) : channel === "online" ? (r => r[5] !== off) : null;
     const chNet = (rows, from, to) => insNet(rows, from, to, pick);
     const K = insKeys(kind, key);
-    const win = k => (k === null ? null : windowOf(kind, k));
-    const cur = win(key), w = win(K.wow), w2 = win(K.l2w), m = win(K.mom), y = win(K.yoy);
+    const win = k => (k === null || k === undefined ? null : windowOf(kind, k));
+    const cur = win(key), w = win(K.wow), w2 = win(K.l2w), w3 = win(K.l3w), m = win(K.mom), y = win(K.yoy);
     const mt = insMtdWindows(kind, key);
+    const tr = kind === "monthly" ? insTrailing(key) : null;
     const out = [];
     for (const s of M.stores) {
       const rows = STORE_ROWS.get(s.i);
       if (!rows) continue;
       const c = chNet(rows, cur[0], cur[1]);
       if (c === null) continue;
+      const trail = {};
+      if (tr) for (const id of REG_TRAIL) {
+        trail[id] = { base: chNet(rows, tr[id].base[0], tr[id].base[1]), prev: chNet(rows, tr[id].prev[0], tr[id].prev[1]) };
+      }
       out.push({
         i: s.i, name: s.name, a: s.a, cur: c,
         wowN: w ? chNet(rows, w[0], w[1]) : null,
         l2wN: w2 ? chNet(rows, w2[0], w2[1]) : null,
+        l3wN: w3 ? chNet(rows, w3[0], w3[1]) : null,
         momN: m ? chNet(rows, m[0], m[1]) : null,
         yoyN: y ? chNet(rows, y[0], y[1]) : null,
         mtdCur: chNet(rows, mt.cur[0], mt.cur[1]),
         mtdMom: chNet(rows, mt.mom[0], mt.mom[1]),
-        mtdYoy: chNet(rows, mt.yoy[0], mt.yoy[1])
+        mtdYoy: chNet(rows, mt.yoy[0], mt.yoy[1]),
+        trail
       });
     }
     return out;
   }
 
-  // Best and worst stores by WoW (MoM on the Monthly tab). Bottom stores come from the stores not already in the top.
+  // The comparison of a store for the insights tables: the day (or the month) against its comparison period.
+  function tblCmp(s, id) {
+    if (REG_TRAIL.includes(id)) return s.trail[id];
+    return { base: s.cur, prev: s[id + "N"] };
+  }
+  const rowCmp = (s, ids) => Object.fromEntries(ids.map(id => [id, tblCmp(s, id)]));
+  // Sums for a list of stores, for each comparison: only the stores that have both figures, so the growth is like for like.
+  function insCmpSum(list, ids, cmpOf) {
+    const out = {};
+    for (const id of ids) {
+      const pairs = list.map(s => cmpOf(s, id)).filter(c => c && c.base !== null && c.prev !== null);
+      out[id] = pairs.length
+        ? { base: pairs.reduce((t, c) => t + c.base, 0), prev: pairs.reduce((t, c) => t + c.prev, 0) }
+        : { base: null, prev: null };
+    }
+    return out;
+  }
+  // Top and bottom stores, ranked by WoW growth on the Daily and Weekly tabs, and by MoM growth on the Monthly tab.
   function insTopBottom(list, kind) {
-    const key = kind === "monthly" ? "momN" : "wowN";
-    const g = s => insG(s.cur, s[key]);
+    const id = kind === "monthly" ? "mom" : "wow";
+    const g = s => { const c = tblCmp(s, id); return insG(c.base, c.prev); };
     const ranked = list.filter(s => s.cur > 0 && g(s) !== null).map(s => ({ s, g: g(s) })).sort((p, q) => q.g - p.g);
     return { cmp: kind === "monthly" ? "MoM" : "WoW", top: ranked.slice(0, 5), bottom: ranked.slice(5).slice(-5).reverse() };
   }
-
   // Totals per area manager, with its stores (largest first).
-  function insAmRows(list) {
+  function insAmRows(list, ids) {
     const out = [];
     (M.ams || []).forEach((name, a) => {
       const st = list.filter(s => s.a === a);
       if (!st.length) return;
-      const sum = f => st.reduce((t, s) => t + (s[f] || 0), 0);
-      out.push({ a, name, cur: sum("cur"), wowN: sum("wowN"), l2wN: sum("l2wN"), momN: sum("momN"), yoyN: sum("yoyN"),
-        stores: st.slice().sort((p, q) => q.cur - p.cur) });
+      out.push({ a, name, cur: st.reduce((t, s) => t + (s.cur || 0), 0), cmp: insCmpSum(st, ids, tblCmp), stores: st.slice().sort((p, q) => q.cur - p.cur) });
     });
     return out.filter(x => x.cur > 0).sort((p, q) => q.cur - p.cur);
   }
-
-  const insCells = (cur, wowN, l2wN, momN, yoyN) =>
-    `<td>${insRs(cur)}</td>` +
-    `<td style="color:${insC(insG(cur, wowN))}">${insP(insG(cur, wowN))}</td>` +
-    `<td style="color:${insC(insG(cur, l2wN))}">${insP(insG(cur, l2wN))}</td>` +
-    `<td style="color:${insC(insG(cur, momN))}">${insP(insG(cur, momN))}</td>` +
-    `<td style="color:${insC(insG(cur, yoyN))}">${insP(insG(cur, yoyN))}</td>`;
-  const insTable = (first, body) =>
-    `<div class="scroll"><table class="tbl"><thead><tr><th>${first}</th><th>Net ₹</th><th>WoW</th><th>L2W</th><th>MoM</th><th>YoY</th></tr></thead>` +
-    `<tbody>${body}</tbody></table></div>`;
-  const insStoreRow = x => {
-    const s = x.s;
-    return `<tr><td>${insEsc(s.name)}</td>${insCells(s.cur, s.wowN, s.l2wN, s.momN, s.yoyN)}</tr>`;
-  };
+  const insGrowthCell = g => `<td style="color:${insC(g)}">${insP(g)}</td>`;
+  // One row: the net sales, then the growth of each comparison of the tab.
+  function insCells(cur, cmp, ids) {
+    return `<td>${insRs(cur)}</td>` + ids.map(id => {
+      const c = cmp[id] || { base: null, prev: null };
+      return insGrowthCell(insG(c.base, c.prev));
+    }).join("");
+  }
+  function insTable(first, body, ids) {
+    const heads = ids.map(id => `<th>${REG_LABEL[id]}</th>`).join("");
+    return `<div class="scroll"><table class="tbl"><thead><tr><th>${first}</th><th>Net ₹</th>${heads}</tr></thead>` +
+      `<tbody>${body}</tbody></table></div>`;
+  }
+  const insStoreRow = (x, ids) => `<tr><td>${insEsc(x.s.name)}</td>${insCells(x.s.cur, rowCmp(x.s, ids), ids)}</tr>`;
 
   // Area managers, with three column groups side by side: All sales, Offline (In Store) and Online (other sources).
-  // Each group shows Net, WoW, L2W, MoM and YoY. Click a manager to see its stores.
-  function insAmTable(kind, key) {
+  // Each group shows Net and the comparisons of the tab. Click a manager to see its stores.
+  function insAmTable(kind, key, ids) {
     const groups = [["all", "All sales"], ["offline", "Offline (In Store)"], ["online", "Online (other sources)"]];
     const per = groups.map(([ch, label]) => {
       const list = insStores(kind, key, ch);
-      return { ch, label, list, ams: insAmRows(list) };
+      return { ch, label, list, ams: insAmRows(list, ids) };
     });
     if (!per[0].ams.length) return `<p class="muted">No sales by area manager for this period.</p>`;
-    const sumOf = list => {
-      const f = k => list.reduce((t2, s) => t2 + (s[k] || 0), 0);
-      const ok = list.length > 0;
-      return ok ? { cur: f("cur"), wowN: f("wowN"), l2wN: f("l2wN"), momN: f("momN"), yoyN: f("yoyN") } : null;
-    };
-    const blank = `<td class="muted">—</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td><td class="muted">—</td>`;
-    const cellsOf = x => (x ? insCells(x.cur, x.wowN, x.l2wN, x.momN, x.yoyN) : blank);
-    const head1 = `<tr><th rowspan="2">Area manager</th>${per.map(p => `<th colspan="5">${p.label}</th>`).join("")}</tr>`;
-    const head2 = `<tr>${per.map(() => "<th>Net ₹</th><th>WoW</th><th>L2W</th><th>MoM</th><th>YoY</th>").join("")}</tr>`;
-    const totals = per.map(p => sumOf(p.list));
+    const sumOf = list => ({ cur: list.reduce((t, s) => t + (s.cur || 0), 0), cmp: insCmpSum(list, ids, tblCmp) });
+    const blank = `<td class="muted">—</td>`.repeat(1 + ids.length);
+    const cellsOf = x => (x ? insCells(x.cur, x.cmp, ids) : blank);
+    const storeCell = (list, i) => { const st = list.find(s => s.i === i); return st ? { cur: st.cur, cmp: rowCmp(st, ids) } : null; };
+    const head1 = `<tr><th rowspan="2">Area manager</th>${per.map(p => `<th colspan="${1 + ids.length}">${p.label}</th>`).join("")}</tr>`;
+    const head2 = `<tr>${per.map(() => `<th>Net ₹</th>` + ids.map(id => `<th>${REG_LABEL[id]}</th>`).join("")).join("")}</tr>`;
+    const totals = per.map(p => (p.list.length ? sumOf(p.list) : null));
     let body = `<tr class="reg-total"><td>All areas</td>${totals.map(cellsOf).join("")}</tr>`;
     for (const x0 of per[0].ams) {
       const open = INS.amOpen.has(x0.a);
@@ -217,7 +260,7 @@
       body += `<tr class="ins-am"><td><button data-ins-am="${x0.a}">${open ? "▾" : "▸"} ${insEsc(x0.name)}</button></td>${perAm.map(cellsOf).join("")}</tr>`;
       if (open) {
         for (const s0 of x0.stores) {
-          const perSt = per.map(p => p.list.find(s => s.i === s0.i) || null);
+          const perSt = per.map(p => storeCell(p.list, s0.i));
           body += `<tr class="ins-st"><td><button data-ins-store="${s0.i}">${insEsc(s0.name)}</button></td>${perSt.map(cellsOf).join("")}</tr>`;
         }
       }
@@ -282,17 +325,18 @@
       insLoad();
       return `<section class="block"><h2>Top and bottom stores</h2><p class="muted">${insLoadingNote()}</p></section>`;
     }
+    const ids = INS_IDS[kind];
     const list = insStores(kind, key);
     const tb = insTopBottom(list, kind);
-    const topRows = tb.top.map(insStoreRow).join("");
-    const bottomRows = tb.bottom.map(insStoreRow).join("");
+    const topRows = tb.top.map(x => insStoreRow(x, ids)).join("");
+    const bottomRows = tb.bottom.map(x => insStoreRow(x, ids)).join("");
     return `<section class="block"><h2>Top stores</h2>` +
       `<p class="sub">Ranked by ${tb.cmp} growth in net sales. Based on ${list.length} store(s) with sales in this period.</p>` +
-      (topRows ? insTable("Store", topRows) : `<p class="muted">No stores with sales in this period.</p>`) + `</section>` +
+      (topRows ? insTable("Store", topRows, ids) : `<p class="muted">No stores with sales in this period.</p>`) + `</section>` +
       `<section class="block"><h2>Bottom stores</h2><p class="sub">Ranked by ${tb.cmp} growth in net sales.</p>` +
-      (bottomRows ? insTable("Store", bottomRows) : `<p class="muted">Fewer than six stores have sales in this period.</p>`) + `</section>` +
+      (bottomRows ? insTable("Store", bottomRows, ids) : `<p class="muted">Fewer than six stores have sales in this period.</p>`) + `</section>` +
       `<section class="block"><h2>By area manager</h2>` +
-      `<p class="sub">Click a manager to see its stores. Click a store to see it by brand and source.</p>${insAmTable(kind, key)}</section>`;
+      `<p class="sub">Click a manager to see its stores. Click a store to see it by brand and source.</p>${insAmTable(kind, key, ids)}</section>`;
   }
 
   // Removes an older "By area manager" table from the page, so there is one table (this one).
@@ -314,50 +358,48 @@
     return html.slice(0, end + 10) + block + html.slice(end + 10);
   }
 
-  // Region and store performance. WoW compares the selected day (or week, or month) with the same period a week earlier.
-  // MoM and YoY compare month to date (the 1st to the selected day) with the same days last month and last year.
+  // Region and store performance. Daily: WoW and L2W. Weekly: WoW, L2W and L3W. Daily and Weekly also show MoM and YoY,
+  // month to date (the 1st to the selected day) against the same days last month and last year. The Monthly tab has no
+  // week: MoM and YoY, then the last month and the last 2, 4 and 6 months, each against the periods before it.
   const REG = { metric: "all" };
-  const REG_LABEL = { wow: "WoW", mom: "MoM", yoy: "YoY" };
-  const REG_SPEC = { wow: { base: "cur", prev: "wowN" }, l2w: { base: "cur", prev: "l2wN" }, mom: { base: "mtdCur", prev: "mtdMom" }, yoy: { base: "mtdCur", prev: "mtdYoy" } };
-  const regSum = (rows, f) => rows.reduce((a, s) => a + (s[f] || 0), 0);
-  // Total for a set of stores: the current sales, the month to date, and for each comparison the base and the comparison
-  // sales of the stores that have both.
-  function regTotal(rows) {
-    const t = { cur: regSum(rows, "cur"), mtdCur: regSum(rows, "mtdCur") };
-    for (const c of Object.keys(REG_SPEC)) {
-      const { base, prev } = REG_SPEC[c];
-      const comp = rows.filter(s => s[base] !== null && s[prev] !== null);
-      t[c] = { base: comp.length ? regSum(comp, base) : null, prev: comp.length ? regSum(comp, prev) : null };
+  // The comparison of a store for the region table: MoM and YoY are month to date against the same days.
+  function regCmp(s, id) {
+    if (REG_TRAIL.includes(id)) return s.trail[id];
+    if (id === "mom" || id === "yoy") return { base: s.mtdCur, prev: id === "mom" ? s.mtdMom : s.mtdYoy };
+    return { base: s.cur, prev: s[id + "N"] };
+  }
+  const regRow = (s, ids) => ({ cur: s.cur, mtdCur: s.mtdCur, cmp: Object.fromEntries(ids.map(id => [id, regCmp(s, id)])) });
+  function regTotal(list, ids) {
+    return { cur: list.reduce((t, s) => t + (s.cur || 0), 0), mtdCur: list.reduce((t, s) => t + (s.mtdCur || 0), 0), cmp: insCmpSum(list, ids, regCmp) };
+  }
+  // The columns for a choice: sales, month to date, and pairs (a comparison: the sales it is measured against, then the
+  // growth). For the trailing periods the pair shows the period's own sales.
+  function regLayout(kind, metric) {
+    if (metric === "all") {
+      if (kind === "monthly") return [{ t: "sales" }, ...INS_IDS.monthly.map(id => ({ t: "pair", id }))];
+      const weeks = kind === "weekly" ? ["wow", "l2w", "l3w"] : ["wow", "l2w"];
+      return [{ t: "sales" }, ...weeks.map(id => ({ t: "pair", id })), { t: "mtd" }, { t: "pair", id: "mom" }, { t: "pair", id: "yoy" }];
     }
-    return t;
+    if (metric === "mom" || metric === "yoy") return kind === "monthly" ? [{ t: "sales" }, { t: "pair", id: metric }] : [{ t: "mtd" }, { t: "pair", id: metric }];
+    return [{ t: "sales" }, { t: "pair", id: metric }];
   }
-  const regCmpStore = s => {
-    const o = {};
-    for (const c of Object.keys(REG_SPEC)) o[c] = { prev: s[REG_SPEC[c].prev], g: insG(s[REG_SPEC[c].base], s[REG_SPEC[c].prev]) };
-    return o;
-  };
-  const regCmpTotal = t => {
-    const o = {};
-    for (const c of Object.keys(REG_SPEC)) o[c] = { prev: t[c].prev, g: insG(t[c].base, t[c].prev) };
-    return o;
-  };
-  // Cells after the store name. A single WoW shows the day's sales; a single MoM or YoY shows the month to date;
-  // All shows the day's sales with WoW, then the month to date with MoM and YoY.
-  function regCells(day, mtd, cmp, cols) {
-    const g = c => `<td>${insRs(cmp[c].prev)}</td><td style="color:${insC(cmp[c].g)}">${insP(cmp[c].g)}</td>`;
-    if (cols.length === 1 && (cols[0] === "wow" || cols[0] === "l2w")) return `<td>${insRs(day)}</td>` + g(cols[0]);
-    if (cols.length === 1) return `<td>${insRs(mtd)}</td>` + g(cols[0]);
-    return `<td>${insRs(day)}</td>` + g("wow") + g("l2w") + `<td>${insRs(mtd)}</td>` + g("mom") + g("yoy");
+  function regHead(layout) {
+    return layout.flatMap(c => (c.t === "sales" ? ["Sales"] : c.t === "mtd" ? ["MTD sales"] : [`${REG_LABEL[c.id]} sales`, `${REG_LABEL[c.id]}%`]));
   }
-  function regHead(cols) {
-    if (cols.length === 1 && cols[0] === "wow") return ["Sales", "WoW sales", "WoW%"];
-    if (cols.length === 1 && cols[0] === "l2w") return ["Sales", "L2W sales", "L2W%"];
-    if (cols.length === 1) return ["MTD sales", `${REG_LABEL[cols[0]]} sales`, `${REG_LABEL[cols[0]]}%`];
-    return ["Sales", "WoW sales", "WoW%", "L2W sales", "L2W%", "MTD sales", "MoM sales", "MoM%", "YoY sales", "YoY%"];
+  function regCells(row, layout) {
+    return layout.map(c => {
+      if (c.t === "sales") return `<td>${insRs(row.cur)}</td>`;
+      if (c.t === "mtd") return `<td>${insRs(row.mtdCur)}</td>`;
+      const v = row.cmp[c.id] || { base: null, prev: null };
+      const g = insG(v.base, v.prev);
+      return `<td>${insRs(REG_TRAIL.includes(c.id) ? v.base : v.prev)}</td><td style="color:${insC(g)}">${insP(g)}</td>`;
+    }).join("");
   }
   function regBlock(kind, key) {
     if (!M || !M.stores || !M.stores.length) return "";
     if (!INS.loaded) return `<section class="block"><h2>Region and store performance</h2><p class="muted">${insLoadingNote()}</p></section>`;
+    const ids = INS_IDS[kind];
+    if (REG.metric !== "all" && !ids.includes(REG.metric)) REG.metric = "all";
     const regionOf = new Map(M.stores.map(s => [s.i, s.region || "Unmapped"]));
     const list = insStores(kind, key).filter(s => s.cur > 0);
     const groups = new Map();
@@ -366,24 +408,29 @@
       if (!groups.has(r)) groups.set(r, []);
       groups.get(r).push(s);
     }
-    const cols = REG.metric === "all" ? ["wow", "l2w", "mom", "yoy"] : [REG.metric];
-    const heads = regHead(cols);
+    const layout = regLayout(kind, REG.metric);
+    const heads = regHead(layout);
     const span = 1 + heads.length;
     const regions = [...groups.entries()]
-      .map(([name, rows]) => ({ name, rows: rows.slice().sort((p, q) => q.cur - p.cur), tot: regTotal(rows) }))
+      .map(([name, rows]) => ({ name, rows: rows.slice().sort((p, q) => q.cur - p.cur), tot: regTotal(rows, ids) }))
       .sort((p, q) => q.tot.cur - p.tot.cur);
-    const all = regTotal(list);
+    const all = regTotal(list, ids);
     const headRow = `<tr><th>Store</th>${heads.map(h => `<th>${h}</th>`).join("")}</tr>`;
     const body = regions.map(g =>
       `<tr class="reg-head"><td colspan="${span}">${insEsc(g.name)}</td></tr>` +
-      g.rows.map(s => `<tr><td>${insEsc(s.name)}</td>${regCells(s.cur, s.mtdCur, regCmpStore(s), cols)}</tr>`).join("") +
-      `<tr class="reg-total"><td>Total ${insEsc(g.name)}</td>${regCells(g.tot.cur, g.tot.mtdCur, regCmpTotal(g.tot), cols)}</tr>`
-    ).join("") + `<tr class="reg-total"><td>All regions</td>${regCells(all.cur, all.mtdCur, regCmpTotal(all), cols)}</tr>`;
+      g.rows.map(s => `<tr><td>${insEsc(s.name)}</td>${regCells(regRow(s, ids), layout)}</tr>`).join("") +
+      `<tr class="reg-total"><td>Total ${insEsc(g.name)}</td>${regCells(g.tot, layout)}</tr>`
+    ).join("") + `<tr class="reg-total"><td>All regions</td>${regCells(all, layout)}</tr>`;
     const btn = (m, label) => `<button data-reg-metric="${m}" aria-pressed="${REG.metric === m}">${label}</button>`;
+    const chips = ["all", ...ids].map(m => btn(m, m === "all" ? "All" : REG_LABEL[m])).join("");
+    const sub = kind === "monthly"
+      ? "MoM and YoY: the month against the previous month and the same month last year. Last Month, L2M, L4M and L6M: " +
+        "the last 1, 2, 4 and 6 months, each against the periods before it."
+      : `WoW, L2W${kind === "weekly" ? " and L3W" : ""}: this period against the same period one${kind === "weekly" ? ", two and three" : " and two"} ` +
+        `week${kind === "weekly" ? "s" : ""} earlier. MoM and YoY: month to date (1st to the selected day) against the same days last month and last year.`;
     return `<section class="block"><h2>Region and store performance</h2>` +
-      `<p class="sub">WoW: this period against the same period a week earlier. MoM and YoY: month to date (1st to the selected day) ` +
-      `against the same days last month and last year.</p>` +
-      `<div class="reg-filter">${btn("all", "All")}${btn("wow", "WoW")}${btn("l2w", "L2W")}${btn("mom", "MoM")}${btn("yoy", "YoY")}</div>` +
+      `<p class="sub">${sub}</p>` +
+      `<div class="reg-filter">${chips}</div>` +
       `<div class="scroll"><table class="tbl"><thead>${headRow}</thead><tbody>${body || `<tr><td colspan="${span}" class="muted">No store sales in this period.</td></tr>`}</tbody></table></div>` +
       `</section>`;
   }
@@ -467,5 +514,5 @@
   window.FB_CHAN_OK = chanOk;
   window.FB_CHAN_BAR = chanBar;
   window.FB_SALES_CH = SALES_CH;
-  window.FB_INS = { INS, insSameWeekday, insStores, insAmRows, REG, regBlock, insMtdWindows, insLoad, insKeys, insNet, insStores, insTopBottom, insAmRows, insDetail, insBlock, insOverlay, insRemoveOldAm, insPlace };
+  window.FB_INS = { INS, insSameWeekday, insKeys, insTrailing, insStores, insAmRows, insTopBottom, tblCmp, regCmp, insCmpSum, insAmTable, insDetail, insBlock, insOverlay, insRemoveOldAm, insPlace, insLoad, insNet, insMtdWindows, regLayout, regBlock, INS_IDS, REG_LABEL, REG };
 })();
