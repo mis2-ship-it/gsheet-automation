@@ -84,17 +84,48 @@
 
   // The table: products (sorted by the measure), each with its categories and the columns of the pivot.
   // The table: categories (sorted by the measure), each with its products, and the columns of the pivot.
+  // The days moved back for each comparison: 1 day (DoD), 7 days (LW), 14 days (L2W), and the same days of the previous
+  // month (MoM). Growth % is still against the previous period of the same length.
+  const PL_WINDOWS = ["dod", "lw", "l2w", "mom"];
+  function plShiftMonths(s, months) {
+    const shift = day => {
+      const [y, m, d] = plIsoOf(day).split("-").map(Number);
+      const first = new Date(Date.UTC(y, m - 1 + months, 1));
+      const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+      const iso = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, last))).toISOString().slice(0, 10);
+      return plDayOf(iso);
+    };
+    return { from: shift(s.from), to: shift(s.to) };
+  }
+  function plWindows(s) {
+    const len = s.to - s.from + 1;
+    return {
+      prev: { from: s.from - len, to: s.from - 1 },
+      dod: { from: s.from - 1, to: s.to - 1 },
+      lw: { from: s.from - 7, to: s.to - 7 },
+      l2w: { from: s.from - 14, to: s.to - 14 },
+      mom: plShiftMonths(s, -1)
+    };
+  }
   function plModel(rows, s) {
-    const len = s.to - s.from + 1, pfrom = s.from - len, pto = s.from - 1;
+    const W = plWindows(s);
     const pv = pivotValue(s.pivot);
     const total = plZero(), prev = plZero(), colTot = new Map(), cats = new Map();
     const prevCat = new Map(), prevCI = new Map();
+    const winTot = {}, winCat = {}, winCI = {};
+    for (const w of PL_WINDOWS) { winTot[w] = plZero(); winCat[w] = new Map(); winCI[w] = new Map(); }
     for (const r of rows) {
-      if (plPass(r, s, pfrom, pto)) {
+      const ck = r.cat + "\u0001" + r.item;
+      if (plPass(r, s, W.prev.from, W.prev.to)) {
         plAdd(prev, r);
         prevCat.set(r.cat, plAdd(prevCat.get(r.cat) || plZero(), r));
-        const ck = r.cat + "\u0001" + r.item;
         prevCI.set(ck, plAdd(prevCI.get(ck) || plZero(), r));
+      }
+      for (const w of PL_WINDOWS) {
+        if (!plPass(r, s, W[w].from, W[w].to)) continue;
+        plAdd(winTot[w], r);
+        winCat[w].set(r.cat, plAdd(winCat[w].get(r.cat) || plZero(), r));
+        winCI[w].set(ck, plAdd(winCI[w].get(ck) || plZero(), r));
       }
       if (!plPass(r, s, s.from, s.to)) continue;
       plAdd(total, r);
@@ -115,12 +146,15 @@
     const columns = ordered.length > PL_MAX_COLS ? [...shown, "Others"] : shown;
     const fold = m => { const out = new Map(); for (const [v, x] of m) { const k = colOf(v); out.set(k, plAdd(out.get(k) || plZero(), x)); } return out; };
     const byMeasure = (a, b) => (plValue(b.x, s.metric) ?? -Infinity) - (plValue(a.x, s.metric) ?? -Infinity);
+    const winOf = (maps, key) => { const out = {}; for (const w of PL_WINDOWS) out[w] = maps[w].get(key) || plZero(); return out; };
+    const totalWin = {}; for (const w of PL_WINDOWS) totalWin[w] = winTot[w];
     const categories = [...cats.values()].map(c => ({
-      name: c.name, x: c.x, prev: prevCat.get(c.name) || plZero(), cols: fold(c.cols),
+      name: c.name, x: c.x, prev: prevCat.get(c.name) || plZero(), cols: fold(c.cols), win: winOf(winCat, c.name),
       items: [...c.items.values()].map(it => ({ name: it.name, x: it.x, cols: fold(it.cols),
-                                               prev: prevCI.get(c.name + "\u0001" + it.name) || plZero() })).sort(byMeasure)
+                                               prev: prevCI.get(c.name + "\u0001" + it.name) || plZero(),
+                                               win: winOf(winCI, c.name + "\u0001" + it.name) })).sort(byMeasure)
     })).sort(byMeasure);
-    return { columns, categories, total, prev, colTotals: fold(colTot) };
+    return { columns, categories, total, prev, colTotals: fold(colTot), totalWin };
   }
 
   function plRender(s) {
@@ -143,28 +177,40 @@
     for (const r of PL.rows) { if (r.day < dmin) dmin = r.day; if (r.day > dmax) dmax = r.day; }
     const cover = PL.rows.length ? `<p class="muted">Product data covers ${plIsoOf(dmin)} to ${plIsoOf(dmax)}.</p>` : "";
     const prevNote = m.prev.net === 0 ? `<p class="muted">No sales in the previous period (${plIsoOf(s.from - len)} to ${plIsoOf(s.from - 1)}), so the growth shows a dash.</p>` : "";
+    if (!PL.src) PL.src = new Set();
     const val = x => plValue(x, s.metric);
-    const cell = (x, c) => `<td>${plFmt(s.metric, val((c && x.cols.get(c)) || plZero()))}</td>`;
-    const head = `<tr><th>Category / product</th><th>${PL_METRICS.find(x => x[0] === s.metric)[1]}</th><th>Growth %</th>` +
+    const g = (x, p) => plGrowthText(s.metric, val(x), val(p));
+    const growthCells = node => PL_WINDOWS.map(w => `<td>${g(node.x, node.win[w])}</td>`).join("");
+    const attrs = (cat, item, col) => `data-pl-cat="${plEsc(cat)}" data-pl-item="${plEsc(item)}" data-pl-col="${plEsc(col)}" class="pl-click"`;
+    const valueCell = (x, cat, item, col) => `<td ${attrs(cat, item, col)}>${plFmt(s.metric, val(x.cols.get(col) || plZero()))}</td>`;
+    const panelsFor = (cat, item) => [...PL.src].map(k => k.split("\u0001"))
+      .filter(p => p[0] === cat && p[1] === item)
+      .map(p => `<tr class="ins-st"><td colspan="${m.columns.length + 7}">${plSourcePanel(s, m, p[0], p[1], p[2])}</td></tr>`).join("");
+    const measure = PL_METRICS.find(x => x[0] === s.metric)[1];
+    const head = `<tr><th>Category / product</th><th>${measure}</th><th>Growth %</th><th>DoD %</th><th>LW %</th><th>L2W %</th><th>MoM %</th>` +
                  m.columns.map(c => `<th>${plEsc(c)}</th>`).join("") + `</tr>`;
-    const totalRow = `<tr class="tot"><td>All categories</td><td>${plFmt(s.metric, val(m.total))}</td>` +
-                     `<td>${plGrowthText(s.metric, val(m.total), val(m.prev))}</td>` +
+    const totalRow = `<tr class="tot"><td>All categories</td><td>${plFmt(s.metric, val(m.total))}</td><td>${g(m.total, m.prev)}</td>` +
+                     PL_WINDOWS.map(w => `<td>${g(m.total, m.totalWin[w])}</td>`).join("") +
                      m.columns.map(c => `<td>${plFmt(s.metric, val(m.colTotals.get(c) || plZero()))}</td>`).join("") + `</tr>`;
     let body = "";
     for (const c of m.categories) {
       const open = PL.open.has(c.name);
       body += `<tr><td><button data-pl-open="${plEsc(c.name)}">${open ? "▾" : "▸"} ${plEsc(c.name || "(no category)")}</button></td>` +
-              `<td>${plFmt(s.metric, val(c.x))}</td><td>${plGrowthText(s.metric, val(c.x), val(c.prev))}</td>` +
-              m.columns.map(k => cell(c, k)).join("") + `</tr>`;
+              `<td>${plFmt(s.metric, val(c.x))}</td><td>${g(c.x, c.prev)}</td>` + growthCells(c) +
+              m.columns.map(k => valueCell(c, c.name, "", k)).join("") + `</tr>`;
+      body += panelsFor(c.name, "");
       if (open) for (const it of c.items) {
-        body += `<tr class="ins-st"><td>${plEsc(it.name)}</td><td>${plFmt(s.metric, val(it.x))}</td>` +
-                `<td>${plGrowthText(s.metric, val(it.x), val(it.prev))}</td>` + m.columns.map(k => cell(it, k)).join("") + `</tr>`;
+        body += `<tr class="ins-st"><td><button ${attrs(c.name, it.name, "all")}>${plEsc(it.name)}</button></td>` +
+                `<td>${plFmt(s.metric, val(it.x))}</td><td>${g(it.x, it.prev)}</td>` + growthCells(it) +
+                m.columns.map(k => valueCell(it, c.name, it.name, k)).join("") + `</tr>`;
+        body += panelsFor(c.name, it.name);
       }
     }
     return `<section class="block"><h2>Product Level</h2>` +
-      `<p class="sub">Closed sales by category. Click a category to see its products. Growth is against the previous period of the same length.</p>${cover}${prevNote}` +
+      `<p class="sub">Closed sales by category. Click a category to see its products, or any value for its source-wise table. ` +
+      `Growth is against the previous period of the same length. DoD, LW, L2W and MoM compare the same days moved back by 1 day, 7 days, 14 days and one month.</p>${cover}${prevNote}` +
       `<div style="display:flex;gap:12px;align-items:flex-end;overflow-x:auto;white-space:nowrap">${bar}${dates}${metricSel}${pivotSel}</div>` +
-      `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 3}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
+      `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 7}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
   }
 
   async function plFetch(url) {
@@ -210,5 +256,45 @@
   if (typeof SUBS !== "undefined" && SUBS.sales && !SUBS.sales.some(x => x[0] === "product")) SUBS.sales.push(["product", "Product Level"]);
   const salesPeriodViewPl = salesPeriodView;
   salesPeriodView = function (kind) { return kind === "product" ? plView() : salesPeriodViewPl(kind); };
-  window.FB_PRODUCT = { PL, PL_MAX_COLS, plParseCsv, plRowsFrom, plModel, plPass, plValue, plGrowthText, plRender, plLoad, plDayOf, plIsoOf };
+    // The source-wise table under a product, a category, or one of their columns: net, growth, orders, Dis %, and their change.
+  function addAgg(acc, x) { for (const k of Object.keys(acc)) acc[k] += x[k] || 0; return acc; }
+  function plSourcePanel(s, m, cat, item, col) {
+    const len = s.to - s.from + 1, pfrom = s.from - len, pto = s.from - 1;
+    const pv = pivotValue(s.pivot);
+    const shown = m.columns.filter(c => c !== "Others");
+    const inCol = r => col === "all" || (col === "Others" ? !shown.includes(pv(r)) : pv(r) === col);
+    const bySrc = new Map();
+    for (const r of PL.rows) {
+      if (r.cat !== cat || (item !== "" && r.item !== item) || !inCol(r)) continue;
+      const curOk = plPass(r, s, s.from, s.to), prevOk = plPass(r, s, pfrom, pto);
+      if (!curOk && !prevOk) continue;
+      let g = bySrc.get(r.src);
+      if (!g) { g = { cur: plZero(), prev: plZero() }; bySrc.set(r.src, g); }
+      if (curOk) plAdd(g.cur, r);
+      if (prevOk) plAdd(g.prev, r);
+    }
+    const rows = [...bySrc.entries()].sort((a, b) => b[1].cur.net - a[1].cur.net);
+    const tot = plZero(), totPrev = plZero();
+    for (const [, g] of rows) { addAgg(tot, g.cur); addAgg(totPrev, g.prev); }
+    const line = (name, c, p, bold) => `<tr${bold ? ' class="tot"' : ""}><td>${plEsc(name)}</td>` +
+      `<td>${plFmt("net", c.net)}</td><td>${plGrowthText("net", c.net, p.net)}</td>` +
+      `<td>${plFmt("orders", c.orders)}</td><td>${plGrowthText("orders", c.orders, p.orders)}</td>` +
+      `<td>${plFmt("dispct", plValue(c, "dispct"))}</td><td>${plGrowthText("dispct", plValue(c, "dispct"), plValue(p, "dispct"))}</td></tr>`;
+    const body = rows.map(([src, g]) => line(src, g.cur, g.prev, false)).join("") + line("All sources", tot, totPrev, true);
+    return `<div class="live-panel"><div class="live-panel-head"><b>${plEsc(item || cat)} · ${plEsc(col === "all" ? "all columns" : col)}: by source</b></div>` +
+      `<p class="sub">Growth is against the previous period of the same length.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Source</th><th>Net sales</th><th>Growth %</th><th>Orders</th>` +
+      `<th>Orders growth %</th><th>Dis %</th><th>Dis change</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  }
+  // A click on a product, a category, or a value opens or closes its source-wise table.
+  document.addEventListener("click", e => {
+    const t = e.target;
+    const cell = t && t.closest ? t.closest("[data-pl-cat]") : null;
+    if (!cell) return;
+    if (!PL.src) PL.src = new Set();
+    const k = [cell.dataset.plCat, cell.dataset.plItem || "", cell.dataset.plCol].join("\u0001");
+    if (PL.src.has(k)) PL.src.delete(k); else PL.src.add(k);
+    render();
+  });
+  window.FB_PRODUCT = { plSourcePanel, plFmt, PL, PL_MAX_COLS, plParseCsv, plRowsFrom, plModel, plPass, plValue, plGrowthText, plRender, plLoad, plDayOf, plIsoOf };
 })();

@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const CX = { dim: "brand", chan: "all", open: new Set(), rows: null, loading: false, error: null,
-               items: null, itemsError: null, openCat: new Set(), period: "ftd" };
+               items: null, itemsError: null, openCat: new Set(), period: "ftd", ftd: null, month: null };
   const CX_EPOCH = Date.UTC(2025, 0, 1);
   const CX_DIMS = [["brand", "Brand"], ["region", "Region"], ["source", "Source"], ["am", "Area manager"]];
   const cxEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
@@ -78,7 +78,31 @@
     const d = new Date(CX_EPOCH + key * 86400000);
     return Math.round((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - CX_EPOCH) / 86400000);
   }
-  function cxRange(key) { return CX.period === "mtd" ? [cxMonthStart(key), key] : [key, key]; }
+  // FTD is a chosen day; by default the last closed day (M.last_day). MTD is a chosen month, from its 1st to the FTD day
+  // when it is the FTD's month, or to its last day when it is an earlier month.
+  const CX_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  // The latest day with cancelled orders loaded: a closed day. Today is still open, so it is not the default.
+  function cxLatestKey() {
+    let latest = "";
+    for (const x of CX.rows || []) if (x.Date && x.Date > latest) latest = x.Date;
+    return latest ? cxKeyOf(latest) : (M.last_day != null ? M.last_day : PERIOD.key);
+  }
+  function cxFtdKey() { return CX.ftd != null ? CX.ftd : cxLatestKey(); }
+  function cxKeyOf(iso) { return Math.round((Date.parse(iso + "T00:00:00Z") - CX_EPOCH) / 86400000); }
+  function cxMonthOf(key) {
+    const d = new Date(CX_EPOCH + key * 86400000);
+    return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0");
+  }
+  function cxMonthLabel(month) { return CX_MON[+month.slice(5, 7) - 1] + " " + month.slice(0, 4); }
+  function cxDayLabel(key) { return new Date(CX_EPOCH + key * 86400000).toUTCString().slice(0, 16); }
+  function cxRange(ftdKey) {
+    if (CX.period !== "mtd") return [ftdKey, ftdKey];
+    const month = CX.month || cxMonthOf(ftdKey);
+    const y = +month.slice(0, 4), m = +month.slice(5, 7);
+    const first = Math.round((Date.UTC(y, m - 1, 1) - CX_EPOCH) / 86400000);
+    const last = Math.round((Date.UTC(y, m, 0) - CX_EPOCH) / 86400000);
+    return [first, Math.min(last, ftdKey)];
+  }
   function cxRecords(from, to) {
     if (to === undefined) to = from;
     const recs = [];
@@ -187,9 +211,8 @@
       `<td>${pct === null ? "—" : pct.toFixed(1) + "%"}</td></tr>`;
   }
   function cxView() {
-    const key = PERIOD.key != null ? PERIOD.key : M.last_day;
-    setPeriodBar("daily", key, null);
-    const [from, to] = cxRange(key);
+    const ftd = cxFtdKey();
+    const [from, to] = cxRange(ftd);
     if (CX.error) return `<section class="block"><h2>Cancellation</h2><p class="muted">${cxEsc(CX.error)}</p></section>`;
     if (!CX.rows) { cxLoad(); return `<section class="block"><h2>Cancellation</h2><p class="muted">Loading the cancelled orders.</p></section>`; }
     const loaded = STORE_ROWS.size, all = (M.stores || []).length;
@@ -202,9 +225,23 @@
     const groups = cxGroups(recs, CX.dim);
     const total = cxSum(recs, "All");
     const label = (CX_DIMS.find(x => x[0] === CX.dim) || CX_DIMS[0])[1];
-    const periodText = CX.period === "mtd" ? `MTD: ${cxIso(from)} to ${cxIso(to)}` : `FTD: ${cxIso(to)}`;
-    const periods = [["ftd", "FTD (yesterday)"], ["mtd", "MTD (month to date)"]]
+    const periodText = CX.period === "mtd"
+      ? (from > to ? `MTD: ${cxMonthLabel(cxMonthOf(from))}: no days yet` : `MTD: ${cxMonthLabel(cxMonthOf(from))}, ${cxIso(from)} to ${cxIso(to)}`)
+      : `FTD: ${cxDayLabel(to)}`;
+    const periods = [["ftd", "FTD"], ["mtd", "MTD"]]
       .map(([v, l]) => `<button type="button" class="cx-chip${CX.period === v ? " on" : ""}" data-cx-period="${v}">${l}</button>`).join("");
+    const ftdInput = `<label class="mt-f"><span class="muted">FTD date</span><input type="date" data-cx-ftd="1" value="${cxIso(ftd)}" max="${cxIso(cxLatestKey())}"></label>`;
+    const monthList = [];
+    for (let i = 0; i < 12; i++) {
+      const base = cxMonthOf(ftd);
+      let y = +base.slice(0, 4), m = +base.slice(5, 7) - i;
+      while (m <= 0) { m += 12; y -= 1; }
+      monthList.push(y + "-" + String(m).padStart(2, "0"));
+    }
+    const curMonth = CX.month || cxMonthOf(ftd);
+    const monthSel = `<label class="mt-f"><span class="muted">Month</span><select data-cx-month="1">` +
+      monthList.map(x => `<option value="${x}"${x === curMonth ? " selected" : ""}>${cxMonthLabel(x)}</option>`).join("") + `</select></label>`;
+    const controls = CX.period === "mtd" ? monthSel : ftdInput;
     const chips = CX_DIMS.map(([v, l]) => `<button type="button" class="cx-chip${CX.dim === v ? " on" : ""}" data-cx-dim="${v}">${l}</button>`).join("");
     const chans = [["all", "All"], ["offline", "Offline (In Store)"], ["online", "Online"]]
       .map(([v, l]) => `<button type="button" class="cx-chip${CX.chan === v ? " on" : ""}" data-cx-chan="${v}">${l}</button>`).join("");
@@ -228,7 +265,7 @@
     return `<section class="block"><h2>Cancellation: by ${label.toLowerCase()}</h2>` +
       `<p class="sub">Overall orders = closed + cancelled. Cancel orders (RDC) = cancelled with a listed reason. ` +
       `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall. ${periodText}.</p>${note}${cover}` +
-      `<div class="cx-chips">${periods}</div><div class="cx-chips">${chans}</div><div class="cx-chips">${chips}</div>` +
+      `<div class="cx-chips">${periods}</div><div class="cx-chips">${controls}</div><div class="cx-chips">${chans}</div><div class="cx-chips">${chips}</div>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>${label}</th><th>Overall orders</th><th>Cancel orders (RDC)</th>` +
       `<th>Other orders</th><th>Cancel orders %</th></tr></thead><tbody>${body}</tbody></table></div></section>` +
       bucketSec + cxProductsSection(from, to);
@@ -266,7 +303,13 @@
   salesPeriodView = function (kind) {
     return kind === "cancel" ? cxView() : salesPeriodViewCx(kind);
   };
-  window.FB_CANCEL = { CX, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection, cxRange, cxMonthStart, cxBuckets,
+  document.addEventListener("change", e => {
+    const t = e.target;
+    if (!t || !t.dataset || !t.value) return;
+    if (t.dataset.cxFtd !== undefined) { CX.ftd = cxKeyOf(t.value); render(); }
+    if (t.dataset.cxMonth !== undefined) { CX.month = t.value; render(); }
+  });
+  window.FB_CANCEL = { CX, cxKeyOf, cxFtdKey, cxMonthOf, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection, cxRange, cxMonthStart, cxBuckets,
                        setRows(rows) { CX.rows = rows; CX.error = null; },
                        setItems(rows) { CX.items = rows; CX.itemsError = null; } };
 })();

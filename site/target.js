@@ -107,26 +107,33 @@
     });
   }
   // The chart: achieved (solid, with its value in lakhs) and target (dashed), by month.
+  // The chart: achieved (solid, with its value in lakhs) and target (dashed), by month. Under the months, a separate row
+  // with the achieved % of each month, clear of the lines.
   function tgChart(points) {
-    const W = 720, H = 230, L = 56, R = 16, T = 22, B = 30;
+    const W = 720, H = 230, L = 56, R = 16, T = 22, B = 30, ROW = H + 26;
     const max = Math.max(1, ...points.map(p => Math.max(p.t, p.a))) * 1.1;
     const x = i => L + (points.length <= 1 ? 0 : (i / (points.length - 1)) * (W - L - R));
     const y = v => T + (1 - v / max) * (H - T - B);
     const path = key => points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
-    let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">`;
+    let svg = `<svg viewBox="0 0 ${W} ${ROW + 12}" width="100%" role="img">`;
     for (let g = 0; g <= 4; g++) {
       const yy = T + (g / 4) * (H - T - B);
       svg += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--line)" stroke-width="1"/>`;
     }
     svg += `<path d="${path("t")}" fill="none" stroke="#8fa0b8" stroke-width="2" stroke-dasharray="6 4"/>`;
     svg += `<path d="${path("a")}" fill="none" stroke="#3b82f6" stroke-width="2"/>`;
+    svg += `<line x1="${L}" x2="${W - R}" y1="${H + 6}" y2="${H + 6}" stroke="var(--line)" stroke-width="1"/>`;
+    svg += `<text x="${L - 6}" y="${ROW}" text-anchor="end" font-size="11" style="fill:var(--ink-2)">Ach %</text>`;
+    let ach = `<g class="ach-row">`;
     points.forEach((p, i) => {
       const px = x(i).toFixed(1);
       svg += `<text x="${px}" y="${H - 10}" text-anchor="middle" font-size="10" style="fill:var(--ink-2)">${tgLabel(p.month)}</text>`;
       svg += `<circle cx="${px}" cy="${y(p.a).toFixed(1)}" r="3" fill="#3b82f6"><title>${tgLabel(p.month)}: achieved ${tgNum(p.a)}, target ${tgNum(p.t)}</title></circle>`;
       svg += `<text x="${px}" y="${(y(p.a) - 8).toFixed(1)}" text-anchor="middle" font-size="10" style="fill:#3b82f6">${(p.a / 100000).toFixed(1)} L</text>`;
+      const pct = p.t ? (p.a / p.t) * 100 : 0;
+      ach += `<text x="${px}" y="${ROW}" text-anchor="middle" font-size="11" font-weight="600" style="fill:${pct >= 100 ? "#22c55e" : "#f87171"}">${tgTxt(tgPct(p.a, p.t))}</text>`;
     });
-    return svg + "</svg>";
+    return svg + ach + "</g></svg>";
   }
 
   function tgRender(s) {
@@ -173,6 +180,8 @@
       months.map(x => `<option value="${x}"${x === TG.month ? " selected" : ""}>${x}</option>`).join("") + `</select></label>`;
     const typeSel = `<label class="mt-f"><span class="muted">Store type</span><select data-tg="type"><option value="all">All</option>` +
       types.map(x => `<option value="${tgEsc(x)}"${TG.type === x ? " selected" : ""}>${tgEsc(x)}</option>`).join("") + `</select></label>`;
+    const storesOfAm = [...new Set(TG.rows.filter(r => TG.am === "all" || r.am === TG.am).map(r => r.store))].sort();
+    if (TG.store !== "all" && !storesOfAm.includes(TG.store)) TG.store = "all";
     const filt = { am: TG.am, store: TG.store };
     const pts = tgMonthly(TG.rows, TG.series, TG.month, TG.type, filt);
     const full = tgMonthsTo(TG.month).map(mo => {
@@ -183,7 +192,7 @@
     const lk = v => (v / 100000).toFixed(2);
     const pct = (a, t) => tgTxt(tgPct(a, t));
     const ams = [...new Set(TG.rows.map(r => r.am))].filter(Boolean).sort();
-    const stores = [...new Set(TG.rows.map(r => r.store))].sort();
+    const stores = storesOfAm;
     const opt = (list, cur) => list.map(x => `<option value="${tgEsc(x)}"${cur === x ? " selected" : ""}>${tgEsc(x)}</option>`).join("");
     const amSel = `<label class="mt-f"><span class="muted">AM</span><select data-tg="am"><option value="all">All</option>${opt(ams, TG.am)}</select></label>`;
     const storeSel = `<label class="mt-f"><span class="muted">Store name</span><select data-tg="store"><option value="all">All</option>${opt(stores, TG.store)}</select></label>`;
@@ -206,7 +215,7 @@
       `<p class="sub">The 12 months to ${tgLabel(TG.month)}. Values in lakhs. Achieved is the solid line; target is dashed.</p>` +
       `<div class="mt-bar">${seriesSel}${amSel}${storeSel}</div>` +
       tgChart(pts) +
-      `<p class="muted">Achieved % by month: ${strip}</p>` +
+      ""  +
       `<div class="scroll"><table class="tbl"><thead><tr>${monthHead}</tr></thead>` +
       `<tbody>${tableBody}${rowOf("12 months", total12, "tot")}</tbody></table></div></section>`;
     return `<section class="block"><h2>TGT vs ACHD</h2>` +
