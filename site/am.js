@@ -206,7 +206,7 @@ document.addEventListener("click", e => {
 // loads them, so the tabs appear without a change to the page. Each script is loaded once.
 (function loadExtraTabs() {
   if (typeof document === "undefined" || !document.head || typeof document.getElementsByTagName !== "function") return;
-  const names = ["cancel.js", "product.js", "target.js", "live-insights.js", "sssg-monthly.js"];
+  const names = ["cancel.js", "product.js", "target.js", "live-insights.js", "sssg-monthly.js", "sales-export.js"];
   const listed = [...document.getElementsByTagName("script")].map(s => s.getAttribute("src") || "");
   for (const name of names) {
     if (listed.some(src => src.endsWith(name))) continue;
