@@ -1,44 +1,32 @@
-SSSG% TAB AND MONTHLY PRESENTATION (SALES TAB), WITH FILTERS AND MONTH A / MONTH B
+SALES TAB: DOWNLOAD (EXCEL) FOR ALL SECTIONS, AND PRINT / PDF
 
-WHERE THEY SIT
-  SSSG% is a new tab after Spike days. Monthly Presentation is the tab after it. Both are added by sssg-monthly.js,
-  which the page loader (am.js) loads with the other tab scripts. No index.html change is needed.
+WHAT THE MANAGER SEES
+  - A bar above the first section of the Sales tab:
+      Excel: all sections   one workbook, with a sheet for each section on the page
+      Print / PDF           prints the page (File > Save as PDF in the print dialog)
+  - An "Excel" button at the top right of each section: that section as its own workbook.
 
-SSSG% TAB
-  Filters: Brand, Region, Store type, AM, Source (Offline (In Store) or Online), Store name, and Month A and Month B.
-  Month A defaults to the last complete month (Nov 2026). Month B defaults to the same month last year (Nov 2025).
-  - Same stores: stores with sales in both months under the filters. SSSG% = their sales in Month A against Month B.
-  - Live base: the stores with sales in Month B. Stores closed in Month A are counted in the base but not in SSSG%.
-  - Tables: By brand, By region, By source (Offline / Online), By area manager.
-      Each row has the count of stores with sales in Month B, the sales in Month B and Month A, and the SSSG%.
-      Click an area manager to see its stores. Click a store to see its brand-by-source figures for both months.
-  - Chart: the live base's sales by month (₹ lakh) with the growth on the same month last year. Choose the chart's from and to months.
+WHAT IS IN THE FILE
+  - Each sheet is named after its section heading (at most 31 characters).
+  - The headings, the notes under them, and every table, in the order they appear on the screen.
+  - Numbers are numbers (₹4,10,000 becomes 410000; −12.8% becomes -12.8). Text such as Nov-26 stays text.
+  - The file reflects what is on screen: the month, the filters and the store choices in use.
+  - The store window (opened from the Live tab) is left out.
+  - Charts are not in the file (the figures in the chart's table are).
 
-MONTHLY PRESENTATION (SALES TAB)
-  Filters: Brand, Region, Store type, AM, Source, Store name, and the current month (Month A).
-  Sections:
-    Current month against the previous month (net sales, orders, average order value, trading stores)
-    Last 12 months (net sales, MoM %, orders, trading stores, YoY %)
-    SSSG%: current month against last year's same month
-    YoY%: the month and the year to date, against last year
-    Offline and online: this month against the previous month and last year, with SSSG% by channel
-    Session performance: this month against the previous month and last year
-    Rating: waits for the rating file (the same month filter will apply)
-    Food cost (actual, variance, shrinkage): waits for the monthly food cost files
-
-RULES APPLIED
-  Sarjapura 3 (converted from FOFO to COCO) counts in the overall view only. It is left out of the COCO and FOFO views.
-  Session names are trimmed (Dinner, Late Night and Snacks had a trailing space in the source data).
-
-NOT IN THIS PACK (waiting for data)
-  Food cost tab: the monthly food cost files from the Drive folder (for example Nov 26.xlsx, May 26.xlsx to Sep 26.xlsx).
-  The files are not in the uploads, so the food cost cannot be calculated yet. Upload them (or export them to this chat)
-  and the food cost tab, with the region, AM and store levels, the metric filters and the month filters, will follow.
-  Rating: a sample of the rating file (its columns and a few rows), with the months it covers.
+HOW IT WORKS
+  The module reads the sections on the page (section.block with h2, p and table) and writes an Excel workbook in the
+  Excel 2003 XML format. Excel opens it directly; it may ask to confirm the file format: choose Yes.
+  The module wraps render() so the buttons appear after each redraw. It needs no library.
+  Sections that do not use the standard section layout are not included. Sections on the Sales tab that use it are included.
 
 FILES
-  site/sssg-monthly.js   the module
-  site/am.js             the page loader, with sssg-monthly.js added to its list
+  site/sales-export.js   the module
+  site/am.js             the page loader, with sales-export.js added to its list
 
-TESTS (run from the repo root)
-  node tests/test_sssg_monthly.js   (31 checks, on synthetic stores with hand-worked figures)
+TESTS (run from the repo root; needs jsdom: npm install jsdom)
+  node tests/test_sales_export.js   (24 checks, against a real DOM)
+
+NOT IN THIS PACK
+  - PowerPoint download. A PowerPoint file needs a PPT library; the browser can build one, but it is a larger build.
+    The November deck from earlier is a static file; say if the manager needs a PowerPoint for each month.
