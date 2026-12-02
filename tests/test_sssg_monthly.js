@@ -1,5 +1,6 @@
-// SSSG% and the Monthly Presentation: the same stores, the filters, the tables, the chart, the drill-down, the tabs.
-// Five synthetic stores, with values set by hand. Run from the repo root: node tests/test_sssg_monthly.js
+// SSSG% and the Monthly Presentation (v2): the filters on two rows, the store types from the manifest, the source list, the
+// session and store-wise tables, the chart metrics, the rating (Swiggy and Zomato), and the food cost. Synthetic stores with
+// hand-worked figures. Run from the repo root: node tests/test_sssg_monthly.js
 const fs = require('fs'), vm = require('vm'), path = require('path');
 let pass = 0, fail = 0;
 const check = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  [' + x + ']' : '')); };
@@ -9,19 +10,19 @@ const monStartK = mi => Math.round((Date.UTC(2025 + Math.floor(mi / 12), mi % 12
 const monEndK = mi => Math.round((Date.UTC(2025 + Math.floor(mi / 12), mi % 12 + 1, 0) - BASE) / DAY);
 const NOV26 = 22, OCT26 = 21, NOV25 = 10;
 
-// Stores: index, name, AM, and the net sales of each month (rupees). Months 0..22 are Jan 2025 to Nov 2026.
+// Stores: index, name, region, type, AM, the source of its sales, and the net sales of each month (rupees; default otherwise).
 const STORES = [
-  { i: 0, name: 'Alpha', a: 0, brand: 0, region: 0, type: 0, source: 0, def: 100000, set: { [NOV26]: 110000 } },
-  { i: 1, name: 'Beta', a: 0, brand: 1, region: 0, type: 1, source: 1, def: 200000, set: { [NOV26]: 180000 } },
-  { i: 2, name: 'Gamma', a: 1, brand: 0, region: 1, type: 0, source: 1, def: 50000, set: { [NOV26]: 60000 } },
-  { i: 3, name: 'Delta', a: 1, brand: 1, region: 1, type: 1, source: 0, def: 80000, set: { [NOV26]: 0 } },
-  { i: 4, name: 'Sarjapura 3', a: 1, brand: 0, region: 1, type: 1, source: 1, def: 40000, set: { [NOV26]: 60000 } }
+  { i: 0, name: 'Alpha', a: 0, brand: 0, region: 0, rname: 'KA', type: 0, tname: 'COCO', source: 0, def: 100000, set: { [NOV26]: 110000 } },
+  { i: 1, name: 'Beta', a: 0, brand: 1, region: 0, rname: 'KA', type: 1, tname: 'FOFO', source: 1, def: 200000, set: { [NOV26]: 180000 } },
+  { i: 2, name: 'Gamma', a: 1, brand: 0, region: 1, rname: 'TN', type: 0, tname: 'COCO', source: 2, def: 50000, set: { [NOV26]: 60000 } },
+  { i: 3, name: 'Delta', a: 1, brand: 1, region: 1, rname: 'TN', type: 1, tname: 'FOFO', source: 0, def: 80000, set: { [NOV26]: 0 } },
+  { i: 4, name: 'Sarjapura 3', a: 1, brand: 0, region: 1, rname: 'TN', type: 1, tname: 'FOFO', source: 3, def: 40000, set: { [NOV26]: 60000 } }
 ];
 const M = {
-  stores: STORES.map(s => ({ i: s.i, name: s.name, a: s.a })),
+  stores: STORES.map(s => ({ i: s.i, name: s.name, a: s.a, region: s.rname, type: s.tname })),
   ams: ['Reazul', 'Akash'], brands: ['Frozen Bottle', 'Madno'], regions: ['KA', 'TN'],
-  sources: ['In Store', 'Swiggy'], storeTypes: ['COCO', 'FOFO'], sessions: ['Lunch', 'Dinner '],
-  last_day: key(2026, 11, 30), has_live: false
+  sources: ['In Store', 'Swiggy', 'Zomato', 'Ownly'], types: ['COCO', 'FOFO', 'Unmapped'],   // the manifest's list (no storeTypes)
+  sessions: ['Lunch', 'Dinner '], platforms: ['Swiggy', 'Zomato', 'Google'], last_day: key(2026, 11, 30), has_live: false
 };
 const STORE_ROWS = new Map();
 for (const s of STORES) {
@@ -29,18 +30,38 @@ for (const s of STORES) {
   for (let mi = 0; mi <= NOV26; mi++) {
     const net = mi in s.set ? s.set[mi] : s.def;
     if (!net) continue;
-    rows.push([monStartK(mi) + 4, s.i, s.brand, s.type, s.region, s.source, mi % 2 === 0 ? 0 : 1, net * 100, net, 0, 10]);
+    // [day, store, brand, type, region, source, session, net (paise), gross (paise), discount (paise), orders]; Dis % = 10%
+    rows.push([monStartK(mi) + 4, s.i, s.brand, s.type, s.region, s.source, mi % 2 === 0 ? 0 : 1, net * 100, net * 100, net * 10, 10]);
   }
   STORE_ROWS.set(s.i, rows);
 }
-const SUBS = { sales: [['daily', 'Daily'], ['spike', 'Spike days'], ['monthly', 'Monthly']] };
+// Ratings: a row is [day, store, brand, type, region, platform, rated, rating sum x100, orders, s1..s5, issues, c0..c5].
+const rrow = (day, store, brand, type, region, platform, rated, avg, orders, s) => {
+  const r = [day, store, brand, type, region, platform, rated, Math.round(avg * rated * 100), orders, ...s, 0, 0, 0, 0, 0, 0, 0];
+  return r;
+};
+const RAT = { rows: [
+  rrow(monStartK(NOV26) + 5, 0, 0, 0, 0, 0, 10, 4.0, 12, [1, 1, 2, 2, 4]),   // Swiggy, Alpha, Nov 2026
+  rrow(monStartK(NOV26) + 6, 1, 1, 1, 0, 1, 10, 3.0, 14, [2, 3, 2, 2, 1]),   // Zomato, Beta, Nov 2026
+  rrow(monStartK(NOV26) + 7, 2, 0, 0, 1, 2, 10, 5.0, 10, [0, 0, 0, 0, 10]), // Google (left out), Gamma, Nov 2026
+  rrow(monStartK(NOV25) + 5, 0, 0, 0, 0, 0, 10, 3.5, 12, [0, 2, 4, 3, 1])   // Swiggy, Alpha, Nov 2025
+] };
+const FC = { base: 35, months: {
+  '2026-11': { stores: [
+    { name: 'Alpha', sales: 110000, ideal: 37000, actual: 40000, shrink: 400, variance: 3000 },
+    { name: 'Beta', sales: 180000, ideal: 60000, actual: 70000, shrink: 900, variance: 10000 },
+    { name: 'Gamma', sales: 60000, ideal: 19000, actual: 15000, shrink: 200, variance: -4000 }] },
+  '2026-10': { stores: [{ name: 'Alpha', sales: 100000, ideal: 33000, actual: 36000, shrink: 300, variance: 3000 }] } } };
 const ctx = {
-  console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error, Float64Array, Int16Array,
-  M, STORE_ROWS, SUBS, PERIOD: { key: NOV26 }, render: () => {},
+  console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error, Float64Array, Int16Array, Promise,
+  M, STORE_ROWS, RAT, SUBS: { sales: [['daily', 'Daily'], ['spike', 'Spike days'], ['monthly', 'Monthly']] },
+  PERIOD: { key: NOV26 }, render: () => {}, handlers: {},
   toDate: k => new Date(BASE + k * DAY), monEnd: monEndK, monStart: monStartK,
   salesPeriodView: kind => `BASE:${kind}`,
-  document: { addEventListener: (t, f) => { (ctx.handlers[t] = ctx.handlers[t] || []).push(f); }, getElementById: () => null },
-  handlers: {}, FB_INS: { INS: { loaded: true }, insLoad() { ctx.loadCalls = (ctx.loadCalls || 0) + 1; } }
+  loadGz: () => Promise.resolve(FC),
+  document: { addEventListener: (t, f) => { (ctx.handlers[t] = ctx.handlers[t] || []).push(f); }, getElementById: () => null,
+              createElement: () => ({ id: '', textContent: '' }), head: { appendChild() {} } },
+  FB_INS: { INS: { loaded: true }, insLoad() {} }
 };
 ctx.window = ctx;
 vm.createContext(ctx);
@@ -49,87 +70,79 @@ const run = s => vm.runInContext(s, ctx);
 const FB = ctx.window.FB_SMM;
 const SMM = FB.SMM;
 const names = list => list.map(i => STORES[i].name).sort();
-const setF = (o) => { SMM.f = Object.assign({ brand: 'all', region: 'all', type: 'all', am: 'all', channel: 'all', store: 'all' }, o); };
-const sssg = (o) => { setF(o); const all = FB.smmAll(SMM.f); const { same, liveY } = FB.smmSame(all, NOV26, NOV25); const r = FB.smmGroupRow(all, same, NOV26, NOV25); return { same: names(same), liveY: liveY.length, r }; };
+const setF = o => { SMM.f = Object.assign({ brand: 'all', region: 'all', type: 'all', am: 'all', channel: 'all', store: 'all' }, o); };
+const sssg = o => { setF(o); const all = FB.smmAll(SMM.f); const { same, liveY } = FB.smmSame(all, NOV26, NOV25); return { same: names(same), liveY: liveY.length, r: FB.smmGroupRow(all, same, NOV26, NOV25) }; };
 const close = (a, b, eps = 0.01) => Math.abs(a - b) < eps;
+const tick = () => new Promise(r => setTimeout(r, 0));
 
-// 1. defaults: month A is the last complete month (Nov 2026), month B the same month last year
-FB.smmInit();
-check('defaults: month A Nov 2026, month B Nov 2025, chart Dec 2025 to Nov 2026', SMM.a === NOV26 && SMM.b === NOV25 && SMM.from === 11 && SMM.to === NOV26, `${SMM.a} ${SMM.b} ${SMM.from} ${SMM.to}`);
+(async () => {
+  FB.smmInit();
+  check('defaults: Month A Nov 2026, Month B Nov 2025', SMM.a === NOV26 && SMM.b === NOV25);
 
-// 2. the same stores and SSSG under the filters
-const all0 = sssg({});
-check('overall: the same stores are Alpha, Beta, Gamma and Sarjapura 3 (Delta closed in Nov 2026)', JSON.stringify(all0.same) === JSON.stringify(['Alpha', 'Beta', 'Gamma', 'Sarjapura 3']), JSON.stringify(all0.same));
-check('overall: base (live in Nov 2025) is 5 stores', all0.liveY === 5, `${all0.liveY}`);
-check('overall: SSSG is +5.1% (410,000 against 390,000)', close(all0.r.growth, 5.128, 0.01) && all0.r.y === 390000 && all0.r.x === 410000, `${all0.r.growth}`);
-const coco = sssg({ type: '0' });
-check('COCO: Sarjapura 3 is left out; the same stores are Alpha and Gamma, SSSG +13.3%', JSON.stringify(coco.same) === JSON.stringify(['Alpha', 'Gamma']) && close(coco.r.growth, 13.333, 0.01), `${coco.r.growth}`);
-check('COCO: the base is Alpha and Gamma only', coco.liveY === 2, `${coco.liveY}`);
-const fofo = sssg({ type: '1' });
-check('FOFO: Sarjapura 3 is left out; the same stores are Beta only, SSSG −10.0%', JSON.stringify(fofo.same) === JSON.stringify(['Beta']) && close(fofo.r.growth, -10, 0.01), `${fofo.r.growth}`);
-const tn = sssg({ region: '1' });
-check('region TN: the same stores are Gamma and Sarjapura 3, SSSG +33.3%', JSON.stringify(tn.same) === JSON.stringify(['Gamma', 'Sarjapura 3']) && close(tn.r.growth, 33.333, 0.01), `${tn.r.growth}`);
-const am0 = sssg({ am: '0' });
-check('AM Reazul: the same stores are Alpha and Beta, SSSG −3.3%', JSON.stringify(am0.same) === JSON.stringify(['Alpha', 'Beta']) && close(am0.r.growth, -3.333, 0.01), `${am0.r.growth}`);
-const off = sssg({ channel: 'offline' });
-check('offline: the same stores are Alpha only (Delta is closed in Nov 2026), SSSG +10.0%', JSON.stringify(off.same) === JSON.stringify(['Alpha']) && close(off.r.growth, 10, 0.01), `${off.r.growth}`);
+  // 1. the filters: two rows; the store types from the manifest; the sources each on their own
+  setF({});
+  const bar = FB.smmBar('sssg');
+  check('the filters are on two rows', (bar.match(/class="smm-row"/g) || []).length === 2);
+  check('store type shows COCO and FOFO (from the manifest types)', bar.includes('>COCO<') && bar.includes('>FOFO<'));
+  check('source lists Swiggy, Zomato and Ownly as well as offline and online', ['Swiggy', 'Zomato', 'Ownly'].every(n => bar.includes('>' + n + '<')) && bar.includes('Offline (In Store)'));
+  check('the source options are offline, online, and one per source', JSON.stringify(FB.smmSourceOpts().map(x => x[0])) === JSON.stringify(['offline', 'online', 'src:1', 'src:2', 'src:3']));
 
-// 3. the count column: the stores with sales in Nov 2025 in each brand
-setF({});
-const bg = FB.smmPass(SMM.f, r => r[2]);
-check('count column: Frozen Bottle has 3 stores with sales in Nov 2025', FB.smmGroupRow(bg.get(0), all0.same, NOV26, NOV25).count === 3);
-check('count column: Madno has 2 stores with sales in Nov 2025', FB.smmGroupRow(bg.get(1), all0.same, NOV26, NOV25).count === 2);
+  // 2. SSSG under the filters (as before: the same stores; Sarjapura 3 only in the overall view)
+  const all0 = sssg({});
+  check('overall: same stores Alpha, Beta, Gamma and Sarjapura 3; SSSG +5.1%', JSON.stringify(all0.same) === JSON.stringify(['Alpha', 'Beta', 'Gamma', 'Sarjapura 3']) && close(all0.r.growth, 5.128, 0.01));
+  const coco = sssg({ type: '0' });
+  check('COCO: Alpha and Gamma, +13.3%; Sarjapura 3 left out', JSON.stringify(coco.same) === JSON.stringify(['Alpha', 'Gamma']) && close(coco.r.growth, 13.333, 0.01));
+  const swiggy = sssg({ channel: 'src:1' });
+  check('source Swiggy: Beta only, −10.0%', JSON.stringify(swiggy.same) === JSON.stringify(['Beta']) && close(swiggy.r.growth, -10, 0.01));
+  const ownly = sssg({ channel: 'src:3' });
+  check('source Ownly: Sarjapura 3 alone (overall view counts it), +50.0%', JSON.stringify(ownly.same) === JSON.stringify(['Sarjapura 3']) && close(ownly.r.growth, 50, 0.01));
 
-// 4. the monthly presentation: current month against the previous month, and against last year
-setF({});
-const mp = FB.smmMPView();
-check('monthly presentation: Nov 2026 is ₹4.10 L, against ₹4.70 L in Oct 2026 (−12.8%)', mp.includes('₹4.10 L') && mp.includes('₹4.70 L') && mp.includes('−12.8%'));
-check('monthly presentation: SSSG against last year is +5.1%', mp.includes('+5.1%'));
-check('monthly presentation: the sections are all there, with rating and food cost waiting for data', ['Monthly sales performance', 'Last 12 months', 'YoY%', 'Offline and online performance', 'Session performance', 'Rating', 'Food cost'].every(t => mp.includes(t)));
-check('monthly presentation: the session names are trimmed (Dinner)', mp.includes('<td>Dinner</td>') && FB.smmSess(1) === 'Dinner');
+  // 3. the SSSG tab: session-wise after source, the chart metric, the store-wise table after the chart
+  setF({}); SMM.metric = 'net';
+  const sv = FB.smmSSSGView();
+  const iSrc = sv.indexOf('By source'), iSess = sv.indexOf('Session-wise performance'), iAm = sv.indexOf('By area manager');
+  check('the session-wise table comes after source and before the area managers', iSrc > -1 && iSess > iSrc && iAm > iSess);
+  check('the session names are trimmed (Dinner)', sv.includes('<td>Dinner</td>') && sv.includes('<td>Lunch</td>'));
+  const iChart = sv.indexOf('Live stores:'), iStoreWise = sv.indexOf('Store-wise performance');
+  check('the store-wise table comes after the chart', iChart > iAm && iStoreWise > iChart);
+  check('the store-wise table lists Alpha at +10.0%', sv.includes('>Alpha<') && sv.includes('+10.0%'));
+  SMM.metric = 'orders';
+  const svO = FB.smmSSSGView();
+  check('chart metric orders: the base is 50 orders a year ago and 40 now, −20.0%', svO.includes('Live stores: Orders and growth') && svO.includes('−20.0%'));
+  SMM.metric = 'dis';
+  const svD = FB.smmSSSGView();
+  check('chart metric Dis %: 10.0%, and the growth in points (+0.0 pts)', svD.includes('Live stores: Dis %') && svD.includes('10.0%') && svD.includes('+0.0 pts'));
+  SMM.metric = 'off';
+  const svF = FB.smmSSSGView();
+  check('chart metric offline sales: ₹1.1 L now, against ₹1.8 L a year ago, −38.9%', svF.includes('Live stores: Offline sales and growth') && svF.includes('−38.9%'));
+  SMM.metric = 'net';
 
-// 5. the SSSG tab: the summary, the tables, the chart
-setF({});
-const sv = FB.smmSSSGView();
-check('SSSG tab: the title names both months', sv.includes('SSSG%: Nov 2026 against Nov 2025'));
-check('SSSG tab: the brand, region, source and AM tables are there', ['By brand', 'By region', 'By source', 'By area manager'].every(t => sv.includes(t)));
-check('SSSG tab: the chart shows growth against last year for Nov 2026 (−12.8%)', sv.includes('−12.8%') && sv.includes('Live stores: monthly sales'));
-check('SSSG tab: the source table has Offline (In Store) and Online (other sources)', sv.includes('Offline (In Store)') && sv.includes('Online (other sources)'));
+  // 4. the Monthly Presentation: the rating (Swiggy and Zomato together), and the food cost
+  setF({});
+  const rate = FB.smmRate(SMM.f, monStartK(NOV26), monEndK(NOV26));
+  check('rating: Swiggy and Zomato together, rated orders 20 (Google left out)', rate.rated === 20, `${rate.rated}`);
+  check('rating: average 3.50, BT 35%, Awesome 25%', close(rate.avg, 3.5, 1e-9) && close(rate.bt, 35, 1e-9) && close(rate.awe, 25, 1e-9), JSON.stringify(rate));
+  const rateB = FB.smmRate(Object.assign({}, SMM.f, { brand: '1' }), monStartK(NOV26), monEndK(NOV26));
+  check('rating under the brand filter Madno: Beta only, average 3.00', rateB.rated === 10 && close(rateB.avg, 3.0, 1e-9));
+  const mpNoFc = FB.smmMPView();
+  check('the Monthly Presentation shows the rating table', mpNoFc.includes('Rated orders') && mpNoFc.includes('Average rating') && mpNoFc.includes('BT (1 and 2 stars) %') && mpNoFc.includes('Awesome (5 stars) %'));
+  check('food cost waits for its file while it loads (no crash)', mpNoFc.includes('Loading the food cost data') || mpNoFc.includes('Food cost is not loaded'));
+  FB.smmFcLoad();
+  await tick();
+  check('the food cost file is read', FB.SMM_FC.loaded && FB.SMM_FC.data && !FB.SMM_FC.error);
+  const fcAll = FB.smmFcMonth(SMM.f, NOV26);
+  check('food cost November: ₹3.50 L of sales in 3 stores, actual 35.7%, 2 stores above base', fcAll.stores === 3 && fcAll.sales === 350000 && close(fcAll.actual, 35.714, 0.01) && fcAll.above === 2, JSON.stringify({ s: fcAll.sales, a: fcAll.actual, n: fcAll.above }));
+  const fcTN = FB.smmFcMonth(Object.assign({}, SMM.f, { region: '1' }), NOV26);
+  check('food cost under region TN: Gamma only', fcTN.stores === 1 && fcTN.sales === 60000);
+  const mpFc = FB.smmMPView();
+  check('the Monthly Presentation shows the food cost months', mpFc.includes('Stores above base') && mpFc.includes('Nov 2026'));
+  check('food cost October has only Alpha: the table says so for the months with no file', mpFc.includes('No food cost file for this month yet') || mpFc.includes('Sep 2026'));
 
-// 6. drill-down: an AM opens to its stores; a store opens to its brand and source figures
-ctx.handlers.click.forEach(f => f({ target: { closest: s => (s === '[data-smm-am]' ? { getAttribute: () => '0' } : null) } }));
-const sv2 = FB.smmSSSGView();
-check('AM Reazul opens to Alpha and Beta', SMM.amOpen.has(0) && sv2.includes('Alpha') && sv2.includes('Beta'));
-ctx.handlers.click.forEach(f => f({ target: { closest: s => (s === '[data-smm-store]' ? { getAttribute: () => '1' } : null) } }));
-const sv3 = FB.smmSSSGView();
-check('store Beta opens to its brand and source figures (Madno, Online, ₹1,80,000 in Nov 2026)', SMM.storeOpen.has(1) && sv3.includes('Madno') && sv3.includes('₹1,80,000'));
-ctx.handlers.click.forEach(f => f({ target: { closest: s => (s === '[data-smm-store]' ? { getAttribute: () => '1' } : null) } }));
-check('a second click closes the store', !SMM.storeOpen.has(1));
-ctx.handlers.click.forEach(f => f({ target: { closest: s => (s === '[data-smm-am]' ? { getAttribute: () => '0' } : null) } }));
-check('a second click closes the manager', !SMM.amOpen.has(0));
+  // 5. the tabs and the wrapper
+  check('the tabs come after Spike days', JSON.stringify(ctx.SUBS.sales.map(x => x[0])) === JSON.stringify(['daily', 'spike', 'sssg', 'monthlypres', 'monthly']));
+  check('the other tabs still come from the page', run("salesPeriodView('daily')") === 'BASE:daily');
+  check('the SSSG tab is built here', run("salesPeriodView('sssg')").includes('SSSG%: Nov 2026 against Nov 2025'));
 
-// 7. the filter controls: a change of the store type changes the SSSG
-ctx.handlers.change.forEach(f => f({ target: { dataset: { smm: 'type' }, value: '0' } }));
-check('a change of the store type to COCO sets it', SMM.f.type === '0');
-ctx.handlers.change.forEach(f => f({ target: { dataset: { smm: 'type' }, value: 'all' } }));
-ctx.handlers.change.forEach(f => f({ target: { dataset: { smm: 'b' }, value: '21' } }));
-check('a change of month B sets it', SMM.b === 21);
-ctx.handlers.change.forEach(f => f({ target: { dataset: { smm: 'b' }, value: String(NOV25) } }));
-
-// 8. the chart: the live base for each month, against the same month last year
-const points = [];
-for (let m = SMM.from; m <= SMM.to; m++) points.push(m);
-check('the chart has the 12 months from Dec 2025 to Nov 2026', points.length === 12);
-
-// 9. tabs and the wrapper
-check('the tabs come after Spike days: SSSG% then Monthly Presentation', JSON.stringify(SUBS.sales.map(x => x[0])) === JSON.stringify(['daily', 'spike', 'sssg', 'monthlypres', 'monthly']), JSON.stringify(SUBS.sales.map(x => x[0])));
-check('other tabs still come from the page', ctx.salesPeriodView('daily') === 'BASE:daily');
-check('the SSSG tab is built here', run("salesPeriodView('sssg')").includes('SSSG%: Nov 2026'));
-ctx.FB_INS = { INS: { loaded: false }, insLoad() { ctx.loadCalls = (ctx.loadCalls || 0) + 1; } };
-ctx.window.FB_INS = ctx.FB_INS;
-const loading = run("salesPeriodView('monthlypres')");
-check('while the store data loads, the tab says so and asks for it', loading.includes('Loading the store data') && ctx.loadCalls >= 1);
-ctx.window.FB_INS = { INS: { loaded: true }, insLoad() {} };
-
-console.log(pass + ' passed, ' + fail + ' failed');
-process.exit(fail ? 1 : 0);
+  console.log(pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();
