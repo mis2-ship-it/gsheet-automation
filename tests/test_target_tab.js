@@ -74,6 +74,7 @@ run("FB_TARGET.TG.view = 'brand'");
 html = run('FB_TARGET.tgRender({})');
 check('the monthly table is in lakhs: October target 17.49 and achieved 14.28', html.includes('17.49') && html.includes('14.28'));
 check('the monthly table has Offline, Online and brand columns', html.includes('Offline achieved') && html.includes('Online achieved') && html.includes('Frozen Bottle target') && html.includes('Boba Bar achieved'));
+check('the Ach % row sits under the months, in the chart', html.includes('class="ach-row"') && html.includes('Ach %'));
 check('Achieved % is shown at the bottom (81.7% for October)', html.includes('81.7%'));
 check('the AM and store filters are on the monthly table', html.includes('data-tg="am"') && html.includes('data-tg="store"'));
 run("FB_TARGET.TG.am = 'Akash'; FB_TARGET.TG.store = 'Nagavara'");

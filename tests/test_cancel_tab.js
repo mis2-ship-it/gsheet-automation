@@ -122,6 +122,10 @@ check('MTD for a chosen earlier month runs to its last day', run('FB_CANCEL.cxVi
 (handlers.change || []).forEach(f => f({ target: { dataset: { cxFtd: '1' }, value: '2026-11-19' } }));
 check('a change of the FTD date sets it', run('FB_CANCEL.CX.ftd') === K - 1);
 run("FB_CANCEL.CX.ftd = " + K + "; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.month = null");
+// 8e. the default FTD is the latest day with cancelled orders loaded, not the day still open
+run("FB_CANCEL.CX.ftd = null; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.month = null");
+check('the default FTD is the latest day with cancelled orders loaded', FB.cxFtdKey() === K);
+check('the FTD date input stops at the latest loaded day', run('FB_CANCEL.cxView()').includes('max="2026-11-20"'));
 // 9. the file cannot be read: the message, not a blank tab
 vm.runInContext("FB_CANCEL.CX.rows = null; FB_CANCEL.CX.error = 'The cancelled orders could not be read (404).'", ctx);
 check('a missing file shows the reason', run('FB_CANCEL.cxView()').includes('could not be read (404)'));

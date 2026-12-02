@@ -90,6 +90,20 @@ html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
 check('a period with no earlier data says so, and the data range is shown', html.includes('No sales in the previous period') && html.includes('Product data covers 2026-11-01 to 2026-11-20'));
 check('the filters sit on one row', html.includes('display:flex') && html.includes('data-pl="brand"'));
 run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.metric = 'net'");
+// 10d. the comparisons: DoD (1 day back), LW (7 days), L2W (14 days), MoM (the previous month)
+const mw = FB.plModel(rows, st({}));
+const between = (a, b) => objs.filter(o => o.Date >= a && o.Date <= b);
+check('DoD is the window one day back (13 to 19 Nov)', mw.totalWin.dod.net === sumOf(between('2026-11-13', '2026-11-19'), 'Net'));
+check('LW is the window seven days back (7 to 13 Nov)', mw.totalWin.lw.net === sumOf(between('2026-11-07', '2026-11-13'), 'Net'));
+check('L2W is the window fourteen days back (31 Oct to 6 Nov; the data starts 1 Nov)', mw.totalWin.l2w.net === sumOf(between('2026-11-01', '2026-11-06'), 'Net'));
+check('MoM with no October data is zero, so it shows a dash', mw.totalWin.mom.net === 0);
+const shk = mw.categories.find(c => c.name === 'Shakes');
+check('a category has its own DoD', shk.win.dod.net === sumOf(objs.filter(o => o.Category === 'Shakes' && o.Date >= '2026-11-13' && o.Date <= '2026-11-19'), 'Net'));
+const oneDay = FB.plModel(rows, st({ from: dayOf('2026-11-18'), to: dayOf('2026-11-18') }));
+check('a single day: DoD is the day before (17 Nov)', oneDay.totalWin.dod.net === sumOf(between('2026-11-17', '2026-11-17'), 'Net'));
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.open = new Set()");
+html = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
+check('the table has the DoD, LW, L2W and MoM columns', html.includes('<th>DoD %</th>') && html.includes('<th>LW %</th>') && html.includes('<th>L2W %</th>') && html.includes('<th>MoM %</th>'));
 // 10c. the source-wise table: under a product, and on click
 const pan = FB.plSourcePanel(st({}), m, 'Shakes', 'Belgian Shake', 'all');
 check('the source table lists the sources', pan.includes('Swiggy') && pan.includes('In Store') && pan.includes('by source'));
