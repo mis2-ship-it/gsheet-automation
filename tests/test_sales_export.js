@@ -107,6 +107,19 @@ const clickOn = sel => d.querySelector(sel).dispatchEvent(new w.MouseEvent('clic
     console.log('SKIP the deck check: pptxgenjs is not available here');
   }
 
+  // 7b. the PowerPoint library: the site copy is asked for first, then the CDN (the page's loader is not run in jsdom)
+  const scripts = [];
+  const origCreate = d.createElement.bind(d);
+  d.createElement = function (tag) {
+    const el = origCreate(tag);
+    if (String(tag).toLowerCase() === 'script') scripts.push(el);
+    return el;
+  };
+  w.FB_SX.sxPptxOne(1).catch(() => {});
+  await tick(20);
+  check('the PowerPoint library is first asked for from the site (vendor/pptxgen.bundle.js)', scripts.length >= 1 && scripts[0].src.endsWith('vendor/pptxgen.bundle.js'), scripts[0] && scripts[0].src);
+  d.createElement = origCreate;
+
   // 8. the numbers as text, and the escaping
   const N = w.FB_SX.sxNumber;
   check('₹4,10,000 is 410000; +7.9% is 7.9; −12.8% is -12.8; 2,75,221 is 275221; 0.0% is 0',

@@ -52,13 +52,19 @@ const FC = { base: 35, months: {
     { name: 'Beta', sales: 180000, ideal: 60000, actual: 70000, shrink: 900, variance: 10000 },
     { name: 'Gamma', sales: 60000, ideal: 19000, actual: 15000, shrink: 200, variance: -4000 }] },
   '2026-10': { stores: [{ name: 'Alpha', sales: 100000, ideal: 33000, actual: 36000, shrink: 300, variance: 3000 }] } } };
+// The rating feedback (company-level): a month's categories, products (with what customers said) and complaint types.
+const RI = { built: 'test', months: { '2026-11': {
+  categories: [{ name: 'Cold Coffee', rated: 40, avg: 4.2, pos: 30, neg: 4 }, { name: 'Shakes', rated: 20, avg: 4.5, pos: 17, neg: 1 }],
+  items: [{ name: 'Belgian Shake', category: 'Shakes', rated: 12, avg: 4.8, pos: 11, neg: 0, positive: ['Loved it', 'Thick and rich'], negative: [] },
+          { name: 'Cookie', category: 'Bakery', rated: 6, avg: 2.5, pos: 1, neg: 3, positive: ['Good'], negative: ['Dry'] }],
+  complaints: [{ name: 'Quantity Issue', count: 9, sample: ['Less quantity'] }, { name: 'Wrong Item', count: 4, sample: ['Got the wrong flavour'] }] } } };
 const ctx = {
   console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Infinity, isFinite, RegExp, Error, Float64Array, Int16Array, Promise,
   M, STORE_ROWS, RAT, SUBS: { sales: [['daily', 'Daily'], ['spike', 'Spike days'], ['monthly', 'Monthly']] },
   PERIOD: { key: NOV26 }, render: () => {}, handlers: {},
   toDate: k => new Date(BASE + k * DAY), monEnd: monEndK, monStart: monStartK,
   salesPeriodView: kind => `BASE:${kind}`,
-  loadGz: () => Promise.resolve(FC),
+  loadGz: p => Promise.resolve(p.includes('ratings_items') ? RI : FC),
   document: { addEventListener: (t, f) => { (ctx.handlers[t] = ctx.handlers[t] || []).push(f); }, getElementById: () => null,
               createElement: () => ({ id: '', textContent: '' }), head: { appendChild() {} } },
   FB_INS: { INS: { loaded: true }, insLoad() {} }
@@ -126,7 +132,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   check('rating under the brand filter Madno: Beta only, average 3.00', rateB.rated === 10 && close(rateB.avg, 3.0, 1e-9));
   const mpNoFc = FB.smmMPView();
   check('the Monthly Presentation shows the rating table', mpNoFc.includes('Rated orders') && mpNoFc.includes('Average rating') && mpNoFc.includes('BT (1 and 2 stars) %') && mpNoFc.includes('Awesome (5 stars) %'));
-  check('food cost waits for its file while it loads (no crash)', mpNoFc.includes('Loading the food cost data') || mpNoFc.includes('Food cost is not loaded'));
+  check('food cost waits for its file while it loads (no crash)', mpNoFc.includes('Food cost is not in this site yet') || mpNoFc.includes('Loading the food cost data'));
   FB.smmFcLoad();
   await tick();
   check('the food cost file is read', FB.SMM_FC.loaded && FB.SMM_FC.data && !FB.SMM_FC.error);
@@ -135,8 +141,25 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   const fcTN = FB.smmFcMonth(Object.assign({}, SMM.f, { region: '1' }), NOV26);
   check('food cost under region TN: Gamma only', fcTN.stores === 1 && fcTN.sales === 60000);
   const mpFc = FB.smmMPView();
-  check('the Monthly Presentation shows the food cost months', mpFc.includes('Stores above base') && mpFc.includes('Nov 2026'));
-  check('food cost October has only Alpha: the table says so for the months with no file', mpFc.includes('No food cost file for this month yet') || mpFc.includes('Sep 2026'));
+  ctx.FB_FCT = { summaryHtml: () => '<p>FCT-SUMMARY</p>' };
+  check('the Monthly Presentation shows the food cost summary from the Food Cost tab', FB.smmMPView().includes('FCT-SUMMARY'));
+  check('without the Food Cost tab, the presentation says food cost is not in the site yet', (delete ctx.FB_FCT, FB.smmMPView().includes('Food cost is not in this site yet')));
+
+  // 4b. the last 12 months: SSSG% and YoY% (same stores with sales in both months; YoY on the whole month)
+  setF({});
+  const allT = FB.smmAll(SMM.f);
+  const tr22 = FB.smmTrend12(allT, NOV26);
+  check('trend: November 2026 has SSSG +5.1% (same stores) and YoY −12.8%', tr22.includes('+5.1%') && tr22.includes('−12.8%'));
+  check('trend: the 12 months run from Dec 2025 to Nov 2026', tr22.includes('Dec 2025') && tr22.includes('Nov 2026'));
+  const l12 = FB.smmLast12Mp(allT, NOV26, () => 0);
+  check('the presentation’s last 12 months has the SSSG% column, with +5.1% for November', l12.includes('SSSG %') && l12.includes('+5.1%'));
+  // 4c. the rating feedback: the top category, the top positive products, the bottom complaints
+  FB.smmRitLoad();
+  await tick();
+  const items = FB.smmRatingItemsSection();
+  check('feedback: the top category is Cold Coffee (40 rated orders)', items.includes('Cold Coffee') && items.indexOf('Cold Coffee') < items.indexOf('Shakes'));
+  check('feedback: Belgian Shake is the top positive product (91.7% positive), with what customers said', items.includes('Belgian Shake') && items.includes('91.7%') && items.includes('Loved it'));
+  check('feedback: the bottom complaint is Quantity Issue (9 orders), before Wrong Item', items.indexOf('Quantity Issue') > -1 && items.indexOf('Quantity Issue') < items.indexOf('Wrong Item'));
 
   // 5. the tabs and the wrapper
   check('the tabs come after Spike days', JSON.stringify(ctx.SUBS.sales.map(x => x[0])) === JSON.stringify(['daily', 'spike', 'sssg', 'monthlypres', 'monthly']));
