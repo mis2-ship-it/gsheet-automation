@@ -1,0 +1,61 @@
+name: Food cost from the Drive folder
+
+# Downloads the monthly food cost files from the Drive folder, builds the food cost data (each store, each month) and starts
+# the dashboard build. Runs every morning (05:45 IST) and on demand from the Actions tab.
+on:
+  schedule:
+    - cron: "15 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: food-cost
+  cancel-in-progress: false
+
+jobs:
+  food-cost:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+      FOOD_COST_FOLDER: 1CDm6pQMhRTO6hTibxovI-s7akFDR4Hkz
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install pandas numpy google-auth requests openpyxl
+
+      # Downloads each month's file (named like "Nov 26.xlsx"). Fails with the reason if the folder cannot be read.
+      - name: Download the monthly food cost files
+        run: python sync_food_cost.py --folder "$FOOD_COST_FOLDER" --out food_cost
+
+      - name: Build the food cost data
+        run: python build_food_cost_monthly.py --folder food_cost --history historical_data/historical_sales.csv.gz --out data/food_cost_monthly.json.gz
+
+      # Only the built data goes into the repository; the downloaded files stay out of it.
+      - name: Store the food cost data in the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/food_cost_monthly.json.gz
+          if git diff --cached --quiet; then
+            echo "no change to the food cost"
+            exit 0
+          fi
+          git commit -m "food cost: data to $(date -u +%F)"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+
+      # Starts the dashboard build with the new data. If it cannot start, the next scheduled build uses the file anyway.
+      - name: Start the dashboard build
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update-sales-dashboard.yml --ref "$GITHUB_REF_NAME"
