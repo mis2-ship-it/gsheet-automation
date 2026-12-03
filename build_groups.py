@@ -119,6 +119,28 @@ def target_for_group(path_in, path_out, stores):
     print(f"target for {label}: {len(df)} store-month rows -> {path_out}")
 
 
+def food_cost_for_group(path_in, path_out, stores):
+    """One login's monthly food cost: all of it (stores=None), or only the rows of that login's stores (by store name)."""
+    import gzip
+    with gzip.open(path_in, "rt", encoding="utf-8") as f:
+        d = json.load(f)
+    allowed = None if stores is None else {clean(s) for s in stores}
+    months, kept = {}, 0
+    for key, m in (d.get("months") or {}).items():
+        rows = m.get("stores", [])
+        if allowed is not None:
+            rows = [r for r in rows if clean(r.get("name")) in allowed]
+        kept += len(rows)
+        months[key] = {**m, "stores": rows}
+    out = dict(d)
+    out["months"] = months
+    os.makedirs(os.path.dirname(path_out) or ".", exist_ok=True)
+    with gzip.open(path_out, "wt", encoding="utf-8") as f:
+        json.dump(out, f, separators=(",", ":"))
+    label = "all stores" if stores is None else f"{len(stores)} stores"
+    print(f"food cost for {label}: {kept} store-months -> {path_out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--access", required=True)
@@ -134,6 +156,8 @@ def main():
     ap.add_argument("--cancel-items", help="data/cancel_items.csv.gz: cut to each login's stores")
     ap.add_argument("--product", help="data/product: the day files of the product sales, cut to each login's stores")
     ap.add_argument("--target", help="data/target.csv.gz: the monthly targets, cut to each login's stores")
+    ap.add_argument("--food-cost", help="data/food_cost_monthly.json.gz: cut to each login's stores")
+    ap.add_argument("--ratings-items", help="data/ratings_items.json.gz: company-level, the all-stores login only")
     ap.add_argument("--discounts")
     ap.add_argument("--site", default="site")
     ap.add_argument("--functions", default="functions")
@@ -201,6 +225,12 @@ def main():
             product_for_group(args.product, os.path.join(out, "product_items.csv.gz"), stores)
         if args.target and os.path.exists(args.target):
             target_for_group(args.target, os.path.join(out, "target.csv.gz"), stores)
+        if args.food_cost and os.path.exists(args.food_cost):
+            food_cost_for_group(args.food_cost, os.path.join(out, "food_cost_monthly.json.gz"), stores)
+        if args.ratings_items and os.path.exists(args.ratings_items) and stores is None:
+            os.makedirs(out, exist_ok=True)
+            shutil.copyfile(args.ratings_items, os.path.join(out, "ratings_items.json.gz"))
+            print("rating feedback: all-stores login only")
     refused = sum(1 for t in emails.values() if t is None)
     print(f"done: {len(groups)} data sets; {len(emails) - refused} logins with stores; {refused} refused")
 

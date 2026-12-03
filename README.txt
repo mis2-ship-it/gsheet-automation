@@ -1,47 +1,60 @@
-SSSG% AND MONTHLY PRESENTATION FIXES, POWERPOINT AND EXCEL DOWNLOADS, FOOD COST FROM THE DRIVE FOLDER
+MONTHLY PRESENTATION, RATING FEEDBACK, FOOD COST TAB, POWERPOINT FIX, 12-MONTH SSSG AND YOY
 
-WHAT WAS WRONG AND IS FIXED
-  Store type showed only All: the page's list of store types is in the manifest as "types". It is read from there now.
-  Filters were in one long row: they are on two rows now (months, then the filters).
-  Source showed only offline and online: each source is listed now (In Store, Swiggy, Zomato, Ownly and the rest).
-  Download buttons did not appear: they appear when the page's sections appear, not only after a redraw. PowerPoint is added.
+WHAT CHANGED
+  PowerPoint "library could not be reached": the PowerPoint library is now served from the site (site/vendor/pptxgen.bundle.js).
+  The CDN is used only if that copy cannot load.
 
-SSSG% TAB
-  - After Source: Session-wise performance.
-  - The chart has a Growth metric filter: Net sales, Orders, Dis %, Offline sales, Online sales.
-  - After the chart: Store-wise performance (every store, its region, AM, both months, SSSG% and the status).
+  SSSG% tab and Monthly Presentation: "SSSG% and YoY%: last 12 months" (each month: net sales, orders, YoY %, SSSG %).
+  SSSG% = the stores with sales in the month and in the same month last year, against last year. YoY % = the whole month.
 
-MONTHLY PRESENTATION
-  - Source includes Swiggy, Zomato, Ownly and the other sources.
-  - Rating: Swiggy and Zomato combined: rated orders, average rating, BT (1 and 2 stars) %, Awesome (5 stars) %, for the
-    current month, the previous month and the same month last year. It uses the rating data the page already has (RAT).
-  - Food cost: actual, ideal, shrinkage and variance as a share of net sales, for the last four months, with the stores above
-    the base (35%). It reads data/food_cost_monthly.json.gz (see below).
+  Rating (Monthly Presentation, under the rating table), for the current month, company-level:
+    Top category                     the category with the most rated orders, with its average and positive share.
+    Top positive feedback by product the products with at least 5 rated orders, by positive share, with what customers said.
+    Bottom negative feedback by complaint the complaint types (Comments Group), by orders, with what customers said.
+  I read "Bottom negative customer feedback by customer" as the complaint type. Tell me if you meant the customer or the store.
 
-DOWNLOADS (every Sales tab section)
-  Excel (one sheet per section), PowerPoint (a slide per table, with the heading as the title), Print / PDF.
-  Each section has its own Excel and PPT buttons. The PowerPoint library is loaded from cdnjs in the browser when first used.
+  Food Cost: a separate tab in the Sales tab, after Monthly Presentation.
+    Period: LM (latest month), L2M, L3M, L4M, L6M. Filters: region, AM, store name.
+    Each table has its own metric: Ideal Food Cost, Actual Food Cost, Shrinkage Cost, Variance Cost.
+    Region level; AM level (click an AM to see its stores: the AM + store level).
+    Stores that broke the 35% base, largest cost above base first.
+  Monthly Presentation: a food cost summary for the latest month, in the overall performance (PPT too).
 
-FOOD COST DATA (the Drive folder)
-  sync_food_cost.py       downloads the monthly files (Nov 26.xlsx, June 26.xlsx, ...) from the Drive folder into food_cost/.
-                          It uses the service account (GOOGLE_CREDENTIALS), like the other syncs. NOT TESTED against your
-                          Drive: it needs the folder shared with the service account (Viewer), and the first run confirms it.
-  build_food_cost_monthly.py   reads food_cost/*.xlsx, adds each month's net sales from the history, and writes
-                          data/food_cost_monthly.json.gz.
-  Suggested workflow steps (after the sales history is built):
-    python sync_food_cost.py --out food_cost
-    python build_food_cost_monthly.py --folder food_cost --history historical_data/historical_sales.csv.gz --out data/food_cost_monthly.json.gz
-  NOT DONE HERE: build_groups.py must copy data/food_cost_monthly.json.gz into each login's data folder, the same way it
-  copies metrics.json.gz. For a store-limited login it should be cut to that login's stores. Until then the section says
-  the food cost is not loaded yet.
+  Why "Failed to fetch" showed: the food cost file was not in the site yet. It is created by the food cost workflow
+  (below) and copied into the site with the other data.
 
-FILES
-  site/sssg-monthly.js      the SSSG% and Monthly Presentation tabs
-  site/sales-export.js      the Excel and PowerPoint downloads
-  sync_food_cost.py, build_food_cost_monthly.py, food_cost.py   the food cost scripts (repo root)
-  (site/am.js already loads both browser modules)
+FOOD COST PIPELINE (once a day)
+  workflows/food-cost.yml (new, 05:45 IST, or on demand):
+    sync_food_cost.py       downloads the monthly files from the Drive folder (named like "Nov 26.xlsx") into food_cost/
+    build_food_cost_monthly.py  adds each month's sales from the history, writes data/food_cost_monthly.json.gz
+    commits that file and starts the dashboard build.
+  build_groups.py: copies the food cost into each login's data, cut to its stores (store logins see only their stores).
+  workflows/update-sales-dashboard.yml: builds the rating feedback from data/ratings.csv (build_ratings_items.py), passes the
+  food cost and the feedback to build_groups. The feedback is company-level: only the all-stores login gets it.
 
-TESTS (run from the repo root)
-  node tests/test_sssg_monthly.js       (29 checks, synthetic stores)
-  node tests/test_sales_export.js       (26 checks; needs jsdom: npm install jsdom; the deck check needs pptxgenjs)
-  python3 tests/test_food_cost_monthly.py   (5 checks; uses tests/fixtures/Oct_26.xlsx)
+DEPLOY
+  1. Copy site/ into the site folder: sssg-monthly.js, sales-export.js, food-cost-tab.js, am.js, and vendor/.
+  2. Copy into the repo root: build_groups.py (replaces yours), build_ratings_items.py, sync_food_cost.py,
+     build_food_cost_monthly.py, food_cost.py.
+  3. Copy workflows/ into .github/workflows/: update-sales-dashboard.yml (replaces yours) and food-cost.yml (new).
+  4. Share the Drive folder with the service account in GOOGLE_CREDENTIALS (Viewer), if it is not already.
+  5. Run "Food cost from the Drive folder" once from the Actions tab. Its log lists each month it built.
+
+NOT VERIFIED HERE
+  - The Drive download (sync_food_cost.py) and the workflows: they need your Drive and GitHub, which I cannot reach.
+  - The food cost on your real files: tested on the October file in tests/fixtures (Oct_26.xlsx) against fixture sales.
+  - The sales history must have the columns Branch, Date and Net Sales, as the dashboard build uses them.
+
+OPEN ITEMS
+  - The Drive folder has no "Oct 26" file (it lists Nov, May, June, July, Aug and Sep 26). October's food cost cannot be
+    shown until it is added. The Oct_26.xlsx in tests/fixtures had costs that matched the November screenshot, so check
+    which month it really is before adding it.
+  - The feedback needs the Item Name, Category Name and Review Text columns in the ratings file (sync_ratings.py writes them).
+
+TESTS (run from this folder)
+  node tests/test_sssg_monthly.js            35 checks
+  JSDOM_PATH=... node tests/test_sales_export.js   27 checks (needs jsdom)
+  node tests/test_food_cost_tab.js           18 checks
+  python3 tests/test_food_cost_monthly.py     5 checks
+  python3 tests/test_ratings_items.py         7 checks
+  python3 tests/test_build_groups_food.py     3 checks
