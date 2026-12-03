@@ -330,6 +330,7 @@
       `<section class="block">${sourceT}</section><section class="block">${sessionT}</section>` +
       `<section class="block">${amT}</section>` +
       `<section class="block">${chart}</section>` +
+      `<section class="block"><h2>SSSG% and YoY%: last 12 months</h2>${smmTrend12(all, A)}</section>` +
       `<section class="block">${storeT}</section>`;
   }
 
@@ -412,22 +413,7 @@
     return { stores: t.stores, sales: t.sales, ideal: pc(t.ideal), actual: pc(t.actual), shrink: pc(t.shrink), variance: pc(t.variance), above: t.above, base };
   }
   function smmFoodSection(f) {
-    if (!SMM_FC.loaded) { smmFcLoad(); return `<p class="muted">Loading the food cost data.</p>`; }
-    if (SMM_FC.error || !SMM_FC.data) return `<p class="muted">Food cost is not loaded yet (${smmEsc(SMM_FC.error || "no food cost file")}). It shows here once the monthly food cost file is added.</p>`;
-    const A = SMM.a;
-    const rows = [];
-    for (let mi = A - 3; mi <= A; mi++) {
-      const m = smmFcMonth(f, mi);
-      rows.push(m
-        ? `<tr><td>${smmLabel(mi)}</td><td>${smmLk(m.sales)}</td><td>${smmNum(m.stores)}</td><td>${m.ideal.toFixed(1)}%</td>` +
-          `<td style="color:${m.actual > m.base ? "var(--down)" : "var(--up)"}">${m.actual.toFixed(1)}%</td><td>${m.shrink.toFixed(1)}%</td>` +
-          `<td>${m.variance.toFixed(1)}%</td><td>${smmNum(m.above)}</td></tr>`
-        : `<tr><td>${smmLabel(mi)}</td><td colspan="7" class="muted">No food cost file for this month yet.</td></tr>`);
-    }
-    const cur = smmFcMonth(f, A), prev = smmFcMonth(f, A - 1);
-    const cmp = cur && prev ? `<p class="sub">Current against previous month: actual ${smmPts(cur.actual - prev.actual)}, shrinkage ${smmPts(cur.shrink - prev.shrink)}, variance ${smmPts(cur.variance - prev.variance)}.</p>` : "";
-    return `<p class="sub">Actual, ideal, shrinkage and variance as a share of net sales. Base food cost is ${SMM_FC.data.base || 35}%. Stores above base are counted.</p>` +
-      smmTable(["Month", "Net sales", "Stores", "Ideal %", "Actual %", "Shrinkage %", "Variance %", "Stores above base"], rows) + cmp;
+    return window.FB_FCT ? FB_FCT.summaryHtml(f) : `<p class="muted">Food cost is not in this site yet. The Food Cost tab shows it once the monthly food cost data is added.</p>`;
   }
 
   // The Monthly Presentation (Sales tab).
@@ -455,7 +441,7 @@
       rows12.push(`<tr><td>${smmLabel(m)}</td><td>${smmLk(net)}</td>${smmGc(pv === null ? null : smmPct(net, pv))}` +
         `<td>${smmNum(all.ord[m])}</td><td>${smmNum(trading(m))}</td>${smmGc(ly === null ? null : smmPct(net, ly))}</tr>`);
     }
-    const s2 = smmTable(["Month", "Net sales", "MoM %", "Orders", "Trading stores", "YoY %"], rows12);
+    const s2 = smmLast12Mp(all, A, trading);
     // 3. SSSG: the same stores, this month against last year's same month
     const s3 = smmTable(["Measure", "Value"], [
       `<tr><td>Same stores (sales in ${smmLabel(A)} and ${smmLabel(Y)})</td><td>${smmNum(same.length)}</td></tr>`,
@@ -494,8 +480,78 @@
       `<section class="block"><h2>YoY%: current month and year to date</h2>${s4}</section>` +
       `<section class="block"><h2>Offline and online performance</h2>${s5}</section>` +
       `<section class="block"><h2>Session performance</h2>${s6}</section>` +
-      `<section class="block"><h2>Rating</h2>${smmRatingSection(f)}</section>` +
+      `<section class="block"><h2>Rating</h2>${smmRatingSection(f)}${smmRatingItemsSection()}</section>` +
       `<section class="block"><h2>Food cost (actual, variance, shrinkage)</h2>${smmFoodSection(f)}</section>`;
+  }
+
+  // Rating feedback: data/ratings_items.json.gz (company-level, from the review rows). A month has the categories, the products
+  // (with their positive and negative counts and what customers said) and the complaint types.
+  const RIT = { loaded: false, loading: false, error: null, data: null };
+  function smmRitLoad() {
+    if (RIT.loaded || RIT.loading) return;
+    RIT.loading = true;
+    if (typeof loadGz !== "function") { RIT.error = "the data reader is not available"; RIT.loaded = true; RIT.loading = false; return; }
+    loadGz("data/ratings_items.json.gz").then(d => {
+      RIT.data = d; RIT.loaded = true; RIT.loading = false; render();
+    }).catch(e => {
+      RIT.error = String((e && e.message) || e); RIT.loaded = true; RIT.loading = false; render();
+    });
+  }
+  const smmMonthKey = mi => (2025 + Math.floor(mi / 12)) + "-" + String((mi % 12) + 1).padStart(2, "0");
+  const smmSaid = list => (list || []).slice(0, 2).map(x => String(x)).join(" | ").slice(0, 160) || "—";
+  function smmRatingItemsSection() {
+    if (!RIT.loaded) { smmRitLoad(); return `<p class="muted">Loading the rating feedback.</p>`; }
+    if (RIT.error || !RIT.data) return `<p class="muted">Rating feedback by product is not in this site yet (${smmEsc(RIT.error || "no file")}). It shows here once the feedback data is added.</p>`;
+    const m = (RIT.data.months || {})[smmMonthKey(SMM.a)];
+    if (!m) return `<p class="muted">No rating feedback for ${smmLabel(SMM.a)}.</p>`;
+    const cat = (m.categories || []).slice().sort((p, q) => q.rated - p.rated)[0];
+    const pos = (m.items || []).filter(x => x.rated >= 5).sort((p, q) => q.pos / q.rated - p.pos / p.rated).slice(0, 5);
+    const neg = (m.complaints || []).slice().sort((p, q) => q.count - p.count).slice(0, 5);
+    const catT = cat ? smmTable(["Category", "Rated orders", "Average rating", "Positive %"],
+      [`<tr><td>${smmEsc(cat.name)}</td><td>${smmNum(cat.rated)}</td><td>${(cat.avg || 0).toFixed(2)}</td><td>${(cat.pos / cat.rated * 100).toFixed(1)}%</td></tr>`]) : `<p class="muted">No category this month.</p>`;
+    const posT = smmTable(["Product", "Category", "Rated orders", "Average rating", "Positive %", "What customers said"],
+      pos.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.category || "")}</td><td>${smmNum(x.rated)}</td><td>${x.avg.toFixed(2)}</td>` +
+        `<td style="color:var(--up)">${(x.pos / x.rated * 100).toFixed(1)}%</td><td>${smmEsc(smmSaid(x.positive))}</td></tr>`));
+    const negT = smmTable(["Complaint", "Orders", "What customers said"],
+      neg.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmNum(x.count)}</td><td>${smmEsc(smmSaid(x.sample))}</td></tr>`));
+    return `<h3>Top category</h3>${catT}<h3>Top positive feedback by product</h3>${posT}` +
+      `<h3>Bottom negative feedback by complaint</h3>${negT}`;
+  }
+
+  // The last 12 months, with the year-on-year growth of each month, and the same-store growth against the same month last
+  // year (the stores with sales in both months).
+  function smmLast12Mp(all, A, trading) {
+    const rows = [];
+    for (let m = A - 11; m <= A; m++) {
+      if (m < 0) continue;
+      const net = all.net[m], pv = m - 1 >= 0 ? all.net[m - 1] : null, ly = m - 12 >= 0 ? all.net[m - 12] : null;
+      let sssg = null;
+      if (m - 12 >= 0) {
+        let sm_ = 0, sly = 0;
+        for (const [, sm] of all.stores) if (sm[m] > 0 && sm[m - 12] > 0) { sm_ += sm[m]; sly += sm[m - 12]; }
+        sssg = sly ? smmPct(sm_, sly) : null;
+      }
+      rows.push(`<tr><td>${smmLabel(m)}</td><td>${smmLk(net)}</td>${smmGc(pv === null ? null : smmPct(net, pv))}` +
+        `<td>${smmNum(all.ord[m])}</td><td>${smmNum(trading(m))}</td>${smmGc(ly === null ? null : smmPct(net, ly))}${smmGc(sssg)}</tr>`);
+    }
+    return smmTable(["Month", "Net sales", "MoM %", "Orders", "Trading stores", "YoY %", "SSSG %"], rows);
+  }
+  // The same, for the SSSG tab: the month, the sales, the YoY% and the SSSG% of each month.
+  function smmTrend12(all, A) {
+    const rows = [];
+    for (let m = A - 11; m <= A; m++) {
+      if (m < 0) continue;
+      const ly = m - 12;
+      let sssg = null, yoy = null;
+      if (ly >= 0) {
+        let sm_ = 0, sly = 0;
+        for (const [, sm] of all.stores) if (sm[m] > 0 && sm[ly] > 0) { sm_ += sm[m]; sly += sm[ly]; }
+        sssg = sly ? smmPct(sm_, sly) : null;
+        yoy = all.net[ly] ? smmPct(all.net[m], all.net[ly]) : null;
+      }
+      rows.push(`<tr><td>${smmLabel(m)}</td><td>${smmLk(all.net[m])}</td><td>${smmNum(all.ord[m])}</td>${smmGc(yoy)}${smmGc(sssg)}</tr>`);
+    }
+    return smmTable(["Month", "Net sales", "Orders", "YoY %", "SSSG %"], rows);
   }
 
   function smmWrap(build) {
@@ -556,6 +612,6 @@
     }
   });
 
-  window.FB_SMM = { SMM, SMM_FC, smmPass, smmAll, smmSame, smmGroupRow, smmSeries, smmStoreDetail, smmSSSGView, smmMPView,
+  window.FB_SMM = { SMM, SMM_FC, RIT, smmRitLoad, smmRatingItemsSection, smmTrend12, smmLast12Mp, smmPass, smmAll, smmSame, smmGroupRow, smmSeries, smmStoreDetail, smmSSSGView, smmMPView,
                     smmChart, smmSess, smmMonOf, smmInit, smmBar, smmRate, smmFcMonth, smmFcLoad, smmSourceOpts, smmTypes };
 })();

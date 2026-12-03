@@ -179,16 +179,22 @@
     }
     return plan.length;
   }
+  // The library: the copy in the site first (vendor/pptxgen.bundle.js), then the CDN if that copy cannot be loaded.
+  const SX_PPTX_LOCAL = "vendor/pptxgen.bundle.js";
   const SX_PPTX_URL = "https://cdnjs.cloudflare.com/ajax/libs/pptxgenjs/3.12.0/pptxgen.bundle.js";
-  function sxLoadPptx() {
-    if (typeof window !== "undefined" && window.PptxGenJS) return Promise.resolve(window.PptxGenJS);
+  function sxTryScript(src) {
     return new Promise((res, rej) => {
       const s = document.createElement("script");
-      s.src = SX_PPTX_URL;
-      s.onload = () => (window.PptxGenJS ? res(window.PptxGenJS) : rej(new Error("the PowerPoint library did not load")));
-      s.onerror = () => rej(new Error("the PowerPoint library could not be reached"));
+      s.src = src;
+      s.onload = () => (window.PptxGenJS ? res(window.PptxGenJS) : rej(new Error("the library loaded but did not start")));
+      s.onerror = () => rej(new Error("could not load " + src));
       document.head.appendChild(s);
     });
+  }
+  function sxLoadPptx() {
+    if (typeof window !== "undefined" && window.PptxGenJS) return Promise.resolve(window.PptxGenJS);
+    return sxTryScript(SX_PPTX_LOCAL).catch(() => sxTryScript(SX_PPTX_URL)).catch(() =>
+      Promise.reject(new Error("the PowerPoint library is missing from the site and the CDN could not be reached")));
   }
   function sxPptx(sheets, fileName) {
     if (!sheets.length) return Promise.resolve(null);
