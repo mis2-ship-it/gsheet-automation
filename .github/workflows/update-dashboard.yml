@@ -97,6 +97,7 @@ jobs:
 
       - name: Build one data set per login
         run: |
+          if [ -f data/ratings.csv ]; then python build_ratings_items.py --ratings data/ratings.csv --out data/ratings_items.json.gz; fi
           EXTRA=""
           if [ -f data/new_sales.csv.gz ]; then EXTRA="$EXTRA --new data/new_sales.csv.gz"; fi
           if [ -f data/new_hourly.csv.gz ]; then EXTRA="$EXTRA --new-hourly data/new_hourly.csv.gz"; fi
@@ -106,6 +107,8 @@ jobs:
           if [ -f data/cancel_items.csv.gz ]; then EXTRA="$EXTRA --cancel-items data/cancel_items.csv.gz"; fi
           if [ -d data/product ]; then EXTRA="$EXTRA --product data/product"; fi
           if [ -f data/target.csv.gz ]; then EXTRA="$EXTRA --target data/target.csv.gz"; fi
+          if [ -f data/food_cost_monthly.json.gz ]; then EXTRA="$EXTRA --food-cost data/food_cost_monthly.json.gz"; fi
+          if [ -f data/ratings_items.json.gz ]; then EXTRA="$EXTRA --ratings-items data/ratings_items.json.gz"; fi
           python build_groups.py --access data/access.csv --history historical_data/historical_sales.csv.gz $EXTRA \
             --live data/live_sales.csv --ratings data/ratings.csv --kpt data/kpt_orders.csv --discounts data/discount_rows.csv
 
