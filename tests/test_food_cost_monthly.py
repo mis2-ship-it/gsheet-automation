@@ -29,6 +29,19 @@ class Names(unittest.TestCase):
         self.assertEqual(bfc.month_of_file("food_cost/Sep 26.xlsx"), "2026-09")
 
 
+class NameForms(unittest.TestCase):
+    def test_the_builder_reads_the_name_the_sync_saves(self):
+        for month in ["2026-11", "2026-05", "2026-12"]:
+            self.assertEqual(bfc.month_of_file(sfc.local_name(month)), month)
+
+    def test_both_name_forms_are_read(self):
+        self.assertEqual(bfc.month_of_file("2026-10.xlsx"), "2026-10")
+        self.assertEqual(bfc.month_of_file("Oct 26.xlsx"), "2026-10")
+        self.assertEqual(bfc.month_of_file("June 26.xlsx"), "2026-06")
+        self.assertIsNone(bfc.month_of_file("2026-13.xlsx"))
+        self.assertIsNone(bfc.month_of_file("Sales Data"))
+
+
 class DriveListing(unittest.TestCase):
     def test_all_pages_are_read_and_the_newest_copy_of_a_month_wins(self):
         pages = {None: {"files": [{"id": "1", "name": "Nov 26.xlsx", "modifiedTime": "2026-12-01T10:00:00Z"},
@@ -80,6 +93,25 @@ class Build(unittest.TestCase):
         stores = {s["name"].lower(): s for s in data["months"]["2026-10"]["stores"]}
         others = [s for k, s in stores.items() if k != "kalyan"]
         self.assertTrue(any(s["sales"] is None for s in others))
+
+    def test_a_file_saved_by_the_sync_is_built(self):
+        folder = self.tmp / "synced"
+        folder.mkdir()
+        shutil.copy(FIXTURE, folder / sfc.local_name("2026-10"))
+        data = bfc.build(str(folder), str(self.history), 35.0)
+        self.assertEqual(list(data["months"].keys()), ["2026-10"])
+
+    def test_an_empty_folder_writes_nothing_and_says_what_it_found(self):
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        out = self.tmp / "out.json.gz"
+        self.assertEqual(bfc.main(["--folder", str(empty), "--history", str(self.history), "--out", str(out)]), 1)
+        self.assertFalse(out.exists())
+
+    def test_a_missing_folder_writes_nothing(self):
+        out = self.tmp / "out.json.gz"
+        self.assertEqual(bfc.main(["--folder", str(self.tmp / "nope"), "--history", str(self.history), "--out", str(out)]), 1)
+        self.assertFalse(out.exists())
 
     def test_the_file_is_written_as_gzip_json(self):
         out = self.tmp / "data" / "food_cost_monthly.json.gz"
