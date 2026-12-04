@@ -73,7 +73,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     data = build(a.folder, a.history, a.base)
     if not data["months"]:
-        print("No monthly food cost files found (named like 'Nov 26.xlsx').")
+        print("No monthly food cost files found (named like 'Oct_26.xlsx').")
         return 1
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with gzip.open(a.out, "wt", encoding="utf-8") as f:
