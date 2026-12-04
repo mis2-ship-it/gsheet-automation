@@ -86,5 +86,20 @@ class Feedback(unittest.TestCase):
         self.assertIn("2026-11", d["months"])
 
 
+class ZeroNames(unittest.TestCase):
+    def test_a_category_named_zero_is_unassigned(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            csv = tmp / "ratings.csv"
+            pd.DataFrame([["2026-11-03", "Swiggy", "1", "5", "", "Tiny", "0", "nice"],
+                          ["2026-11-04", "Swiggy", "1", "2", "", "Tiny", "", "meh"]], columns=COLS).to_csv(csv, index=False)
+            data = bri.build(bri.read_ratings(str(csv)))
+            cats = [c["name"] for c in data["months"]["2026-11"]["categories"]]
+            self.assertEqual(cats, ["Unassigned"])
+            self.assertEqual(data["months"]["2026-11"]["items"][0]["category"], "Unassigned")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

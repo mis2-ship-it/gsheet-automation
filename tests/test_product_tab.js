@@ -113,6 +113,16 @@ run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = F
 check('a click on a product opens its source table', run('FB_PRODUCT.PL.src.size') === 1 && run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('by source'));
 (handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-pl-cat]' ? { dataset: { plCat: 'Shakes', plItem: 'Belgian Shake', plCol: 'all' } } : null) } }));
 check('a second click closes it', run('FB_PRODUCT.PL.src.size') === 0);
+// Category sales contribution (before the rows are cleared for the missing-file check)
+run("FB_PRODUCT.PL.from = FB_PRODUCT.plDayOf('2026-11-14'); FB_PRODUCT.PL.to = FB_PRODUCT.plDayOf('2026-11-20'); FB_PRODUCT.PL.open = new Set(['Shakes']); FB_PRODUCT.PL.src = new Set(); FB_PRODUCT.PL.metric = 'net'");
+const shown = run('FB_PRODUCT.plRender(FB_PRODUCT.PL)');
+check('the table has a Category sales contribution column', shown.includes('<th>Category sales contribution</th>'));
+const expShakes = run("(function(){ const m = FB_PRODUCT.plModel(FB_PRODUCT.PL.rows, FB_PRODUCT.PL); const c = m.categories.find(x => x.name === 'Shakes'); return ((c.x.net / m.total.net) * 100).toFixed(1) + '%'; })()");
+check('the Shakes row shows its share of net sales', shown.includes('<td>' + expShakes + '</td>'), expShakes);
+check('the All categories row shows 100.0%', shown.includes('<td>100.0%</td>'));
+const shares = run("(function(){ const m = FB_PRODUCT.plModel(FB_PRODUCT.PL.rows, FB_PRODUCT.PL); const c = m.categories.find(x => x.name === 'Shakes'); const it = c.items.find(x => x.name === 'Belgian Shake'); return { cat: ((c.x.net / m.total.net) * 100).toFixed(1) + '%', item: ((it.x.net / m.total.net) * 100).toFixed(1) + '%' }; })()");
+check('a product shows its own share of sales', shown.includes('<td>' + shares.item + '</td>'), shares.item);
+check('a product sits with its category and the category share underneath', shown.includes('Belgian Shake</button><div class="muted" style="font-size:12px">Shakes · ' + shares.cat + ' of sales</div>'), shares.cat);
 run("FB_PRODUCT.PL.rows = null; FB_PRODUCT.PL.error = 'The product sales could not be read (404).'");
 check('a missing file says so', run('FB_PRODUCT.plRender(FB_PRODUCT.PL)').includes('could not be read (404)'));
 check('the Product Level tab is in the Sales tabs', run("SUBS.sales.some(x => x[0] === 'product')"));
