@@ -154,7 +154,13 @@ class DSRDashboard:
                 raise ValueError("Date / Sales_Date column not found!")
 
             date_col = date_columns[0]
-            self.df['Date'] = pd.to_datetime(self.df[date_col])
+            text = self.df[date_col].astype(str).str.strip()
+            
+            is_iso = text.str.match(r"^\d{4}-\d{2}-\d{2}$")
+            iso_dates = pd.to_datetime(text.where(is_iso), format="%Y-%m-%d", errors="coerce")
+            dmy_dates = pd.to_datetime(text.where(~is_iso), format="%d-%m-%Y", errors="coerce")
+            
+            self.df['Date'] = iso_dates.fillna(dmy_dates)
 
             # ------------------------------------------------
             # String columns
