@@ -1,38 +1,35 @@
-FOOD COST, SSSG% AND MONTHLY PRESENTATION, PRODUCT LEVEL, RATING FEEDBACK (ROUND 4)
+THE DAILY EXECUTIVE REPORT (YESTERDAY, MONTH TO DATE, AND THE RCA)
 
-WHAT CHANGED
-  Food Cost tab
-    - Net sales are the dashboard's own net sales for each store and month, so they match the Monthly Presentation.
-      The food cost file's sales are shown only in a sales check line, which says whether the two agree.
-    - One filter row: AM, Period and Metric. Region, store name and COCO/FOFO come from the filters at the top of the page.
-    - Each month is shown on its own, with its change against the month before. L2M, L3M and the others no longer combine months.
-  SSSG% tab (12 months): same stores this year and last year in separate columns, SSSG %; total this year and last year, YoY %.
-    Same store = a store with sales in the month and in the same month last year.
-  Monthly Presentation: one filter row (current month and AM). Its 12-month table has the same separate columns.
-    Rating: top 5 categories and bottom 5 categories by rated orders, each with its contribution (rating-feedback.js).
-  Rating tab: a "Product and category feedback" block under the tab's own content (rating-feedback.js; not for Google).
-  Product Level: each product shows its share of sales; the category under it shows the category's share.
+WHAT IT SENDS
+  To vivek@frozenbottle.in, each morning after the nightly build (about 07:05 IST):
+  - a mail: headline figures (yesterday's net sales, orders, average order, month to date), then the cause of each change.
+    The causes are written as rules, each with its figures: volume against basket size, the largest store, channel, brand and
+    region moves, zero-sales stores, cancellation reasons and the stores behind them, discounts, ratings (one day behind sales),
+    KPT and O2D, and the month to date against last month and last year. Actions are listed at the end.
+  - the dashboard as an attachment (frozen-bottle-dashboard.html): open it in a browser. Filters: period (yesterday, last 7 days,
+    month to date), region, brand, store type, source and AM. Show by store, brand, region, source, store type or AM. Metric:
+    net sales, orders, average order or discount %. Works offline; no login.
 
-DEPLOY
-  1. Copy site/ into the site folder: sssg-monthly.js, food-cost-tab.js, rating-feedback.js, product.js, am.js.
-  2. Copy the repo-root files: build_ratings_items.py (updated). The other files are unchanged from the last round.
-  3. Copy workflows/ into .github/workflows/ only if you have not already (they are the latest versions).
+FILES (repo root, next to build_exec_report.py)
+  build_exec_report.py          computes the report; writes exec-dashboard.html, exec-mail.html, exec-mail.txt, report.json
+  exec-dashboard-template.html  the dashboard (the report puts the data into it)
+  send_exec_report.py           mails the report (or writes a preview with --dry-run)
+  workflows/update-sales-dashboard.yml   the dashboard workflow, with the report steps added after the deploy (nightly only)
 
-CHECK AFTER DEPLOY
-  - Food Cost, Period LM: the net sales should equal the November net sales in the Monthly Presentation for the same filters.
-    The "Sales check" line says whether the food cost file and the dashboard agree. Paste that line if it shows a difference.
-  - The November actual % from the new November file is what the file gives with the dashboard's sales. The earlier 40% came
-    from the October file's costs, so check the November file's cost total before relying on the percentage.
+SETUP (once)
+  1. GitHub secrets for the repository: SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASSWORD, MAIL_FROM.
+     Use a mail account that can send (for example a Google Workspace app password, or the company's SMTP relay).
+  2. Copy the files above into the repo. Replace .github/workflows/update-sales-dashboard.yml with the new one.
+  3. Check the data folder used by the report: the workflow reads the all-stores login's data (site/_g/<all token>/data).
+     If your all-stores data is somewhere else, change the --data path in the report step.
+  4. Run the workflow once from the Actions tab (mode: nightly) and read the two steps' logs. The mail step says "Sent to ..."
+     or the missing setting it needs.
 
-NOT DONE
-  - KPT & O2D by category and product: the KPT data has no item or category fields. Send one sample row of the Rista
-    sales/page response (the fields, with any item or category field) and the KPT block can be built.
-  - The Rating tab's "Products and comments" block still reads products.json.gz and comments.json.gz. The new feedback block
-    is the working product view. If the old block still fails, check whether those two files are in the site folder for
-    your login (build_site.py writes them only when the ratings sheet has item rows).
-  - The page's date bar (e.g. "Thu, 3 Dec 2026 / Latest") can still show above these tabs. It belongs to the page, not to these tabs.
+WHAT IS NOT VERIFIED HERE
+  - The real files: the tests use a fixture with hand-worked numbers. The first nightly run is the real test.
+  - The mail server: the send is tested with a stand-in server; nothing was sent from here.
+  - The paths in the workflow (the all-stores data folder, data/cancel_orders.csv.gz, data/ratings.csv, data/kpt_orders.csv).
+  - Data privacy: the mail carries all-India store sales. Confirm that this recipient is allowed to receive it.
 
-TESTS (run from this folder)
-  node tests/test_sssg_monthly.js (26)   node tests/test_food_cost_tab.js (24)   node tests/test_rating_feedback.js (15)
-  node tests/test_product_tab.js (43)    JSDOM_PATH=... node tests/test_sales_export.js (27)
-  python3 tests/test_food_names.py, test_food_cost_monthly.py, test_ratings_items.py, test_build_groups_food.py, test_access_rm.py
+TESTS (run from the repo root)
+  python3 tests/test_build_exec_report.py (10)   node tests/test_exec_dashboard.js (25)   python3 tests/test_send_exec_report.py (4)

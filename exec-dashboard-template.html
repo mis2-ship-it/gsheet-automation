@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frozen Bottle: daily summary</title>
+<style>
+body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#111;background:#fff}
+h1{font-size:20px;margin:0 0 4px} .sub{color:#666;font-size:13px;margin:0 0 12px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:14px}
+.bar label{font-size:12px;color:#555;display:flex;flex-direction:column;gap:3px}
+select{padding:5px;font-size:13px;min-width:130px}
+.cards{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
+.card{border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px}
+.card .k{font-size:12px;color:#666} .card .v{font-size:20px;font-weight:bold;margin-top:2px}
+.card .c{font-size:12px;margin-top:2px}
+.up{color:#0a7d2c} .down{color:#b00020}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid #eee;padding:6px 8px;text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:#555;font-weight:600;background:#fafafa}
+td.sel{font-weight:bold;background:#f3f7ff}
+.note{font-size:12px;color:#666;margin-top:10px}
+</style></head>
+<body>
+<h1>Frozen Bottle: sales summary</h1>
+<p class="sub" id="asof"></p>
+<div class="bar">
+ <label>Period<select id="period"><option value="yesterday">Yesterday</option><option value="last7">Last 7 days</option><option value="mtd">Month to date</option></select></label>
+ <label>Region<select id="region"></select></label>
+ <label>Brand<select id="brand"></select></label>
+ <label>Store type<select id="type"></select></label>
+ <label>Source<select id="source"></select></label>
+ <label>AM<select id="am"></select></label>
+ <label>Show by<select id="dim"><option value="store">Store</option><option value="brand">Brand</option><option value="region">Region</option><option value="source">Source</option><option value="type">Store type</option><option value="am">AM</option></select></label>
+ <label>Metric (sorts the table)<select id="metric"><option value="net">Net sales</option><option value="orders">Orders</option><option value="aov">Average order</option><option value="disc">Discount %</option></select></label>
+</div>
+<div class="cards" id="cards"></div>
+<div id="table"></div>
+<p class="note">Built from the store sales files. Each card compares with the period named under it. Share of change is each row's part of the total change; a row that moves against the total shows a negative share.</p>
+<script>
+const DATA = /*__DATA__*/null;
+const STORE = {};
+DATA.stores.forEach(s => { STORE[s.i] = s; });
+const DIMS = {store: 'Store', brand: 'Brand', region: 'Region', source: 'Source', type: 'Store type', am: 'AM'};
+const METRICS = {net: 'Net sales', orders: 'Orders', aov: 'Average order', disc: 'Discount %'};
+
+function inrJS(v) {
+  if (v === null || v === undefined || !isFinite(v)) return '—';
+  let s = Math.round(Math.abs(v)).toString();
+  if (s.length > 3) {
+    let head = s.slice(0, -3); const tail = s.slice(-3); const parts = [];
+    while (head.length > 2) { parts.unshift(head.slice(-2)); head = head.slice(0, -2); }
+    if (head) parts.unshift(head);
+    s = parts.join(',') + ',' + tail;
+  }
+  return (v < 0 ? '−' : '') + '₹' + s;
+}
+function signedPct(v) { return v === null || v === undefined || !isFinite(v) ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + '%'; }
+function signedPts(v) { return v === null || v === undefined || !isFinite(v) ? '—' : (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(1) + ' pts'; }
+function plainPct(v) { return v === null || v === undefined || !isFinite(v) ? '—' : v.toFixed(1) + '%'; }
+function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+// A row of the data is [day, store, brand, source, net, orders, gross, disc]. The filters match its store and its brand and source.
+function passes(r, f) {
+  const st = STORE[r[1]] || {};
+  if (f.store !== 'all' && r[1] !== +f.store) return false;
+  if (f.brand !== 'all' && DATA.brands[r[2]] !== f.brand) return false;
+  if (f.source !== 'all' && DATA.sources[r[3]] !== f.source) return false;
+  if (f.region !== 'all' && st.region !== f.region) return false;
+  if (f.type !== 'all' && st.type !== f.type) return false;
+  if (f.am !== 'all' && st.am !== f.am) return false;
+  return true;
+}
+function keyOf(r, dim) {
+  const st = STORE[r[1]] || {};
+  if (dim === 'store') return st.name || ('Store ' + r[1]);
+  if (dim === 'brand') return DATA.brands[r[2]] || 'Unmatched';
+  if (dim === 'source') return DATA.sources[r[3]] || 'Unmatched';
+  if (dim === 'region') return st.region || 'Unmatched';
+  if (dim === 'type') return st.type || 'Unmatched';
+  return st.am || 'Unassigned';
+}
+function blank() { return {net: 0, orders: 0, gross: 0, disc: 0}; }
+function addTo(t, r) { t.net += r[4]; t.orders += r[5]; t.gross += r[6]; t.disc += r[7]; }
+function tot(a, b, f) { const t = blank(); for (const r of DATA.rows) if (r[0] >= a && r[0] <= b && passes(r, f)) addTo(t, r); return t; }
+function groups(a, b, f, dim) {
+  const m = new Map();
+  for (const r of DATA.rows) {
+    if (r[0] < a || r[0] > b || !passes(r, f)) continue;
+    const k = keyOf(r, dim);
+    if (!m.has(k)) m.set(k, blank());
+    addTo(m.get(k), r);
+  }
+  return m;
+}
+function valueOf(t, metric) {
+  if (!t) return null;
+  if (metric === 'net') return t.net;
+  if (metric === 'orders') return t.orders;
+  if (metric === 'aov') return t.orders ? t.net / t.orders : null;
+  return t.gross ? t.disc / t.gross * 100 : null;
+}
+// The period's figures, the comparison (the first one listed), and the rows by the chosen dimension, sorted by the metric.
+function compute(f, period) {
+  const w = DATA.windows[period];
+  const now = tot(w.now[0], w.now[1], f);
+  const cmp = w.compare.map(c => ({label: c[2], a: c[0], b: c[1], t: tot(c[0], c[1], f)}));
+  const base = cmp.length ? cmp[0] : null;
+  const gNow = groups(w.now[0], w.now[1], f, f.dim);
+  const gBase = base ? groups(base.a, base.b, f, f.dim) : new Map();
+  const totalDelta = base ? now.net - base.t.net : null;
+  const keys = new Set([...gNow.keys(), ...gBase.keys()]);
+  const rows = [...keys].map(k => {
+    const n = gNow.get(k) || blank(), b = gBase.get(k) || blank();
+    const delta = n.net - b.net;
+    return {name: k, now: n, base: b, delta: delta, pct: b.net ? (n.net / b.net - 1) * 100 : null,
+            share: totalDelta ? delta / totalDelta * 100 : null};
+  });
+  rows.sort((x, y) => {
+    const a = valueOf(x.now, f.metric), b = valueOf(y.now, f.metric);
+    if (a === null && b === null) return 0;
+    if (a === null) return 1;
+    if (b === null) return -1;
+    return b - a;
+  });
+  return {period: period, now: now, cmp: cmp, base: base, totalDelta: totalDelta, rows: rows, metric: f.metric};
+}
+function filtersNow() {
+  const v = id => document.getElementById(id).value;
+  return {store: 'all', region: v('region'), brand: v('brand'), type: v('type'), source: v('source'), am: v('am'),
+          dim: v('dim'), metric: v('metric'), period: v('period')};
+}
+function cardHtml(label, value, change, unit) {
+  const cls = change === null || change === undefined || !isFinite(change) ? '' : (change >= 0 ? 'up' : 'down');
+  const text = change === null || change === undefined || !isFinite(change) ? '' : (unit === 'pts' ? signedPts(change) : signedPct(change));
+  return `<div class="card"><div class="k">${esc(label)}</div><div class="v">${value}</div><div class="c ${cls}">${esc(text)}</div></div>`;
+}
+function render() {
+  if (typeof document === 'undefined') return;
+  const f = filtersNow();
+  const res = compute(f, f.period);
+  const b = res.base;
+  const cmpName = b ? b.label : '';
+  const bv = m => (b ? valueOf(b.t, m) : null);
+  const cards = [
+    cardHtml('Net sales, ' + res.cmp.map(c => c.label).join(' and '), inrJS(res.now.net), b && b.t.net ? (res.now.net / b.t.net - 1) * 100 : null, '%'),
+    cardHtml('Orders', String(Math.round(res.now.orders)), b && b.t.orders ? (res.now.orders / b.t.orders - 1) * 100 : null, '%'),
+    cardHtml('Average order', inrJS(valueOf(res.now, 'aov')), bv('aov') ? (valueOf(res.now, 'aov') / bv('aov') - 1) * 100 : null, '%'),
+    cardHtml('Discount %', plainPct(valueOf(res.now, 'disc')), bv('disc') !== null && bv('disc') !== undefined ? valueOf(res.now, 'disc') - bv('disc') : null, 'pts')
+  ];
+  document.getElementById('cards').innerHTML = cards.join('');
+  const heads = [DIMS[f.dim], 'Net sales', 'vs ' + cmpName, 'Share of change', 'Orders', 'Average order', 'Discount %'];
+  const rowsHtml = res.rows.map(r => {
+    const sel = m => (f.metric === m ? ' class="sel"' : '');
+    return `<tr><td>${esc(r.name)}</td><td${sel('net')}>${inrJS(r.now.net)}</td><td>${signedPct(r.pct)}</td>` +
+      `<td>${r.share === null ? '—' : signedPct(r.share).replace('%', '%')}</td><td${sel('orders')}>${Math.round(r.now.orders)}</td>` +
+      `<td${sel('aov')}>${inrJS(valueOf(r.now, 'aov'))}</td><td${sel('disc')}>${plainPct(valueOf(r.now, 'disc'))}</td></tr>`;
+  }).join('');
+  document.getElementById('table').innerHTML = `<table><thead><tr>${heads.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead>` +
+    `<tbody>${rowsHtml || '<tr><td colspan="7">No sales for these filters in this period.</td></tr>'}</tbody></table>`;
+}
+function fill(id, list) {
+  document.getElementById(id).innerHTML = '<option value="all">All</option>' + list.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+}
+function init() {
+  fill('region', DATA.regions); fill('brand', DATA.brands); fill('type', DATA.types); fill('source', DATA.sources); fill('am', DATA.ams);
+  document.getElementById('asof').textContent = 'Yesterday: ' + DATA.day_label + '. Month to date and the comparison periods are in the cards.';
+  ['period', 'region', 'brand', 'type', 'source', 'am', 'dim', 'metric'].forEach(id => document.getElementById(id).addEventListener('change', render));
+  render();
+}
+window.EXEC = {compute: compute, tot: tot, passes: passes, keyOf: keyOf, valueOf: valueOf, inrJS: inrJS, DATA: DATA};
+if (typeof document !== 'undefined' && document.getElementById('table')) init();
+</script></body></html>
