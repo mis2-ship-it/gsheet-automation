@@ -65,7 +65,7 @@ jobs:
         run: python sync_ratings.py --out data/ratings.csv
 
       - name: User access from POS_Master_Dashboard
-        run: python sync_access.py --out data/access.csv
+        run: python sync_access.py --out data/access.csv --rm-out data/region_managers.csv
 
       # The KPT and O2D order file is saved by the "KPT and O2D Orders" workflow.
       - name: Restore the KPT order file
@@ -109,6 +109,7 @@ jobs:
           if [ -f data/target.csv.gz ]; then EXTRA="$EXTRA --target data/target.csv.gz"; fi
           if [ -f data/food_cost_monthly.json.gz ]; then EXTRA="$EXTRA --food-cost data/food_cost_monthly.json.gz"; fi
           if [ -f data/ratings_items.json.gz ]; then EXTRA="$EXTRA --ratings-items data/ratings_items.json.gz"; fi
+          if [ -f data/region_managers.csv ]; then EXTRA="$EXTRA --region-managers data/region_managers.csv"; fi
           python build_groups.py --access data/access.csv --history historical_data/historical_sales.csv.gz $EXTRA \
             --live data/live_sales.csv --ratings data/ratings.csv --kpt data/kpt_orders.csv --discounts data/discount_rows.csv
 
@@ -130,3 +131,25 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name=frozenbottle-sales --branch=main
+
+      # The executive report, once a day after the nightly build (07:00 IST). It cannot block the deploy above.
+      - name: Build the executive report (nightly run only)
+        id: exec_report
+        if: github.event.schedule == '30 1 * * *'
+        continue-on-error: true
+        run: |
+          ALL=$(python3 -c "import glob,json; print(json.load(open(glob.glob('site/**/_access.json', recursive=True)[0]))['all'])")
+          python3 build_exec_report.py --data "site/_g/$ALL/data" --cancel data/cancel_orders.csv.gz \
+            --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
+
+      - name: Mail the executive report to Vivek (nightly run only)
+        if: github.event.schedule == '30 1 * * *' && steps.exec_report.outcome == 'success'
+        continue-on-error: true
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          MAIL_FROM: ${{ secrets.MAIL_FROM }}
+        run: python3 send_exec_report.py --dir exec-report --to vivek@frozenbottle.in
+
