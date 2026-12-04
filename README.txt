@@ -23,6 +23,12 @@ WHAT CHANGED
   Why "Failed to fetch" showed: the food cost file was not in the site yet. It is created by the food cost workflow
   (below) and copied into the site with the other data.
 
+FOOD COST FILES IN food_cost/
+  The builder reads "Nov 26.xlsx" (the Drive name) and "2026-11.xlsx" (the name the sync saves). If it says
+  "No monthly food cost files", run sync_food_cost.py first (or copy the monthly files into food_cost/); the message lists
+  what the folder holds. The sync needs GOOGLE_CREDENTIALS (or service_account.json) and the Drive folder shared with the
+  service account. The folder is owned by Siraj Basha, so someone with share rights on it must add the service account.
+
 FOOD COST PIPELINE (once a day)
   workflows/food-cost.yml (new, 05:45 IST, or on demand):
     sync_food_cost.py       downloads the monthly files from the Drive folder (named like "Nov 26.xlsx") into food_cost/

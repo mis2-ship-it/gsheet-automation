@@ -19,15 +19,11 @@ from datetime import datetime, timezone
 
 import food_cost as fc
 
-NAME = re.compile(r"^([A-Za-z]{3,9})[ _](\d{2})\.xlsx$", re.IGNORECASE)
-MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+from food_names import month_of_file_name
 
 
 def month_of_file(name):
-    m = NAME.match(os.path.basename(name))
-    if not m or m.group(1)[:3].lower() not in MONTHS:
-        return None
-    return f"20{m.group(2)}-{MONTHS.index(m.group(1)[:3].lower()) + 1:02d}"
+    return month_of_file_name(name)
 
 
 def month_rows(path, month, history):
@@ -56,7 +52,8 @@ def month_rows(path, month, history):
 
 def build(folder, history, base=35.0):
     months = {}
-    for name in sorted(os.listdir(folder)):
+    names = sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+    for name in names:
         month = month_of_file(name)
         if not month:
             continue
@@ -73,7 +70,13 @@ def main(argv=None):
     a = ap.parse_args(argv)
     data = build(a.folder, a.history, a.base)
     if not data["months"]:
-        print("No monthly food cost files found (named like 'Oct_26.xlsx').")
+        if not os.path.isdir(a.folder):
+            print(f"The folder {os.path.abspath(a.folder)}/ does not exist. Run sync_food_cost.py first, or copy the monthly files into it.")
+        else:
+            found = sorted(os.listdir(a.folder))
+            shown = ", ".join(found[:8]) + (" ..." if len(found) > 8 else "")
+            print(f"No monthly food cost files in {os.path.abspath(a.folder)}/. Found {len(found)} file(s)" + (f": {shown}" if found else "") +
+                  ". Expected names: 'Nov 26.xlsx' or '2026-11.xlsx'.")
         return 1
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with gzip.open(a.out, "wt", encoding="utf-8") as f:

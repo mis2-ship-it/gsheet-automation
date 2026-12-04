@@ -16,19 +16,17 @@ import requests
 
 DRIVE = "https://www.googleapis.com/drive/v3"
 DEFAULT_FOLDER = "1CDm6pQMhRTO6hTibxovI-s7akFDR4Hkz"
-NAME = re.compile(r"^([A-Za-z]{3,9})[ _](\d{2})\.xlsx$", re.IGNORECASE)
-MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+from food_names import month_of_file_name
 
 
 def month_of_name(name):
-    """"Nov 26.xlsx" -> "2026-11"; "June 26.xlsx" -> "2026-06"; anything else -> None."""
-    m = NAME.match(str(name).strip())
-    if not m:
-        return None
-    word = m.group(1)[:3].lower()
-    if word not in MONTHS:
-        return None
-    return f"20{m.group(2)}-{MONTHS.index(word) + 1:02d}"
+    """The month of a monthly file name (the same rule the builder uses)."""
+    return month_of_file_name(name)
+
+
+def local_name(month):
+    """The name a month's file is saved under: "2026-11.xlsx". build_food_cost_monthly.py reads this name."""
+    return f"{month}.xlsx"
 
 
 def list_folder(get, folder_id):
@@ -108,7 +106,7 @@ def main(argv=None):
         print("No monthly food cost files (named like 'Nov 26.xlsx') in the folder.")
         return 1
     for f, month in picks:
-        dest = os.path.join(a.out, f"{month}.xlsx")
+        dest = os.path.join(a.out, local_name(month))
         size = download(token, f["id"], dest)
         print(f"{month}: {f['name']} ({size:,} bytes)")
     print(f"{len(picks)} month(s) in {a.out}/")
