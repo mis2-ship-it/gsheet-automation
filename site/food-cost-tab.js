@@ -1,25 +1,29 @@
-/* Food Cost tab (Sales tab). Monthly food cost per store, from data/food_cost_monthly.json.gz (built from the monthly food
-   cost files). Filters: region, AM, store name, and the period: LM (the latest month), L2M, L3M, L4M, L6M. Each table has
-   its own metric: Ideal Food Cost, Actual Food Cost, Shrinkage Cost or Variance Cost, as a share of net sales.
-   Base food cost is 35% of net sales. A store whose actual food cost is above the base has broken it; the list of those
-   stores is sorted by the cost above the base. The Monthly Presentation shows the latest month as a summary. */
+/* Food Cost tab (Sales tab). Food cost per store and month, from data/food_cost_monthly.json.gz (the costs of the monthly food
+   cost files). Net sales are the dashboard's own net sales for the same store and month, so they match the rest of the
+   dashboard. One filter row here: AM, Period and Metric. Region, store name and COCO/FOFO come from the filters at the top of
+   the page; brand, source and session do not apply to food cost. Base food cost is 35% of net sales. Each month is shown on
+   its own, with its change against the month before. */
 (function () {
   if (typeof salesPeriodView !== "function") return;
-  const FCT_METRICS = [["ideal", "Ideal Food Cost"], ["actual", "Actual Food Cost"], ["shrink", "Shrinkage Cost"], ["variance", "Variance Cost"]];
+  const FCT_METRICS = [["ideal", "Ideal food cost"], ["actual", "Actual food cost"], ["shrink", "Shrinkage cost"], ["variance", "Variance cost"]];
   const FCT_PERIODS = [["LM", 1], ["L2M", 2], ["L3M", 3], ["L4M", 4], ["L6M", 6]];
-  const FCT = {
-    loaded: false, loading: false, error: null, data: null,
-    f: { region: "all", am: "all", store: "all", period: "LM" },
-    m: { region: "actual", am: "actual", broke: "actual" },
-    amOpen: new Set()
-  };
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const FCT = { loaded: false, loading: false, error: null, data: null, f: { am: "all", period: "LM", metric: "actual" }, amOpen: new Set() };
+  const MEMO = new Map();
+  let DASH = null, DASH_SIZE = -1;
   const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const num = v => (v === null || v === undefined || !isFinite(v) ? "—" : Math.round(v).toLocaleString("en-IN"));
   const rs = v => (v === null || v === undefined || !isFinite(v) ? "—" : "₹" + Math.round(v).toLocaleString("en-IN"));
   const pc = v => (v === null || v === undefined || !isFinite(v) ? "—" : v.toFixed(1) + "%");
   const pts = v => (v === null || v === undefined || !isFinite(v) ? "—" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1) + " pts");
-  const colour = (v, bad) => (v === null || v === undefined ? "var(--ink-2)" : (bad ? v > 0 : v <= 0) ? "var(--down)" : "var(--up)");
-  const table = (heads, rows) => `<div class="scroll"><table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
-  const keyOf = s => String(s).trim().toLowerCase();
+  const colour = (v, badIfUp) => (v === null || v === undefined || !isFinite(v) ? "var(--ink-2)" : ((badIfUp ? v > 0 : v < 0) ? "var(--down)" : "var(--up)"));
+  const keyOf = s => String(s).replace(/\s+/g, " ").trim().toLowerCase();   // the same rule as the food cost builder
+  const monLabel = k => { const [y, m] = k.split("-").map(Number); return MON[m - 1] + " " + y; };
+  const shiftKey = (k, by) => { const [y, m] = k.split("-").map(Number); const t = y * 12 + (m - 1) + by; return Math.floor(t / 12) + "-" + String((t % 12) + 1).padStart(2, "0"); };
+  const table = (heads, rows) => `<div class="scroll"><table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead>` +
+    `<tbody>${rows.length ? rows.join("") : `<tr><td colspan="${heads.length}" class="muted">No rows for these filters.</td></tr>`}</tbody></table></div>`;
+  const base = () => (FCT.data && FCT.data.base) || 35;
+  const metricName = () => (FCT_METRICS.find(x => x[0] === FCT.f.metric) || FCT_METRICS[1])[1];
 
   function load() {
     if (FCT.loaded || FCT.loading) return;
@@ -31,198 +35,219 @@
       FCT.error = String((e && e.message) || e); FCT.loaded = true; FCT.loading = false; render();
     });
   }
-  // The months of the data, oldest first, and the months of a period (ending with the latest month).
   const monthKeys = () => (FCT.data && FCT.data.months ? Object.keys(FCT.data.months).sort() : []);
-  function periodKeys(period) {
-    const n = (FCT_PERIODS.find(p => p[0] === period) || FCT_PERIODS[0])[1];
+  function windowKeys() {
+    const n = (FCT_PERIODS.find(p => p[0] === FCT.f.period) || FCT_PERIODS[0])[1];
     const ks = monthKeys();
     return ks.slice(Math.max(0, ks.length - n));
   }
-  const storeMap = () => new Map(M.stores.map(s => [keyOf(s.name), s]));
-  // A store passes the filters: region (the region name), AM (the AM index), store (the store index), type (the type name).
-  function passes(s, f) {
-    if (f.region !== "all" && s.region !== M.regions[+f.region]) return false;
-    if (f.am !== "all" && s.a !== +f.am) return false;
-    if (f.store !== "all" && s.i !== +f.store) return false;
-    if (f.type && f.type !== "all" && s.type !== (M.types || M.storeTypes || [])[+f.type]) return false;
-    return true;
-  }
-  // The sums of each store over the months given. Only months with sales for the store count.
-  function totals(keys, f) {
-    const map = storeMap(), out = new Map();
-    let unmatched = 0;
-    for (const k of keys) {
-      for (const r of (FCT.data.months[k].stores || [])) {
-        const s = map.get(keyOf(r.name));
-        if (!s) { unmatched++; continue; }
-        if (!passes(s, f)) continue;
-        if (!r.sales) continue;
-        let t = out.get(s.i);
-        if (!t) { t = { s, sales: 0, ideal: 0, audit: 0, shrink: 0, actual: 0, variance: 0 }; out.set(s.i, t); }
-        t.sales += r.sales; t.ideal += r.ideal; t.audit += r.audit; t.shrink += r.shrink; t.actual += r.actual; t.variance += r.variance;
+  // The dashboard's net sales of every store, by month (rupees). These are the figures the rest of the dashboard shows.
+  const monthOfDay = day => { const d = toDate(day); return d.getUTCFullYear() + "-" + String(d.getUTCMonth() + 1).padStart(2, "0"); };
+  function dashSales() {
+    if (DASH && DASH_SIZE === STORE_ROWS.size) return DASH;
+    DASH = new Map(); DASH_SIZE = STORE_ROWS.size;
+    for (const s of M.stores) {
+      for (const r of STORE_ROWS.get(s.i) || []) {
+        const k = monthOfDay(r[0]);
+        let mm = DASH.get(k);
+        if (!mm) { mm = new Map(); DASH.set(k, mm); }
+        mm.set(s.i, (mm.get(s.i) || 0) + r[7] / 100);
       }
     }
-    return { rows: [...out.values()], unmatched };
+    return DASH;
   }
-  const base = () => (FCT.data && FCT.data.base) || 35;
-  // The value of a metric for a sum: the amount and the share of net sales.
-  function metric(t, m) {
-    const v = m === "ideal" ? t.ideal : m === "actual" ? t.actual : m === "shrink" ? t.shrink : t.variance;
-    return { amount: v, pct: t.sales ? (v / t.sales) * 100 : null };
-  }
-  const aboveBy = t => (t.sales ? (t.actual / t.sales) * 100 - base() : null);
-  const costAbove = t => (t.sales && t.actual > (base() / 100) * t.sales ? t.actual - (base() / 100) * t.sales : 0);
-  // Groups of store sums, for the region and AM tables.
-  function group(rows, keyFn) {
-    const g = new Map();
-    for (const t of rows) {
-      const k = keyFn(t);
-      let x = g.get(k);
-      if (!x) { x = { k, sales: 0, ideal: 0, audit: 0, shrink: 0, actual: 0, variance: 0, stores: 0, above: 0, cost: 0, rows: [] }; g.set(k, x); }
-      x.sales += t.sales; x.ideal += t.ideal; x.audit += t.audit; x.shrink += t.shrink; x.actual += t.actual; x.variance += t.variance;
-      x.stores += 1; x.rows.push(t);
-      if (aboveBy(t) > 0) { x.above += 1; x.cost += costAbove(t); }
+  // The food cost rows of a month, one per dashboard store: the costs of the store's food cost rows, and the dashboard's sales.
+  // A store with no dashboard sales in the month is left out; a store listed twice has its costs added, its sales counted once.
+  function monthRows(key) {
+    const data = FCT.data.months[key];
+    if (!data) return null;
+    const byName = new Map(M.stores.map(s => [keyOf(s.name), s]));
+    const dash = dashSales().get(key) || new Map();
+    const perStore = new Map();
+    for (const r of data.stores || []) {
+      const s = byName.get(keyOf(r.name));
+      if (!s) continue;
+      const sales = dash.get(s.i) || 0;
+      if (!sales) continue;
+      let x = perStore.get(s.i);
+      if (!x) { x = { s, key, sales, foodSales: 0, ideal: 0, audit: 0, shrink: 0, actual: 0, variance: 0 }; perStore.set(s.i, x); }
+      x.foodSales += r.sales || 0;
+      x.ideal += r.ideal || 0; x.audit += r.audit || 0; x.shrink += r.shrink || 0; x.actual += r.actual || 0; x.variance += r.variance || 0;
     }
-    return [...g.values()];
+    return [...perStore.values()];
   }
-  function metricSelect(tbl, cur) {
-    return `<label class="mt-f"><span class="muted">Metric</span><select data-fc-m="${tbl}">` +
-      FCT_METRICS.map(([v, l]) => `<option value="${v}"${cur === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>`;
+  // The filters: the AM here; region, store name and COCO/FOFO from the page's filters at the top.
+  function passes(s, am) {
+    const a = am === undefined ? FCT.f.am : am;
+    if (a !== "all" && s.a !== +a) return false;
+    if (typeof S !== "undefined") {
+      if (S.region !== "all" && s.region !== M.regions[+S.region]) return false;
+      if (S.store !== "all" && s.i !== +S.store) return false;
+      if (S.type !== "all" && s.type !== (M.types || M.storeTypes || [])[+S.type]) return false;
+    }
+    return true;
   }
-  function sel(key, label, opts, cur) {
-    return `<label class="mt-f"><span class="muted">${label}</span><select data-fc="${key}">` +
-      `<option value="all"${cur === "all" ? " selected" : ""}>All</option>` +
-      opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${esc(l)}</option>`).join("") + `</select></label>`;
+  function rowsOf(k) {
+    if (!MEMO.has(k)) MEMO.set(k, (monthRows(k) || []).filter(x => passes(x.s)));
+    return MEMO.get(k);
   }
-  function bar() {
-    const f = FCT.f;
-    const stores = M.stores.filter(s => (f.region === "all" || s.region === M.regions[+f.region]) && (f.am === "all" || s.a === +f.am))
-      .map(s => [s.i, s.name]);
-    return `<div class="smm-bar"><div class="smm-row">` +
-      sel("region", "Region", M.regions.map((r, i) => [i, r]), f.region) +
-      sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), f.am) +
-      sel("store", "Store name", stores, f.store) +
-      `<label class="mt-f"><span class="muted">Period</span><select data-fc="period">` +
-      FCT_PERIODS.map(([v]) => `<option value="${v}"${f.period === v ? " selected" : ""}>${v}</option>`).join("") + `</select></label>` +
-      `</div></div>`;
+  function agg(rows) {
+    const t = { stores: 0, sales: 0, foodSales: 0, ideal: 0, actual: 0, shrink: 0, variance: 0, above: 0, costAbove: 0 };
+    for (const x of rows) {
+      t.stores++; t.sales += x.sales; t.foodSales += x.foodSales;
+      t.ideal += x.ideal; t.actual += x.actual; t.shrink += x.shrink; t.variance += x.variance;
+      const lim = (base() / 100) * x.sales;
+      if (x.actual > lim) { t.above++; t.costAbove += x.actual - lim; }
+    }
+    return t;
   }
+  const val = (t, m) => (m === "ideal" ? t.ideal : m === "actual" ? t.actual : m === "shrink" ? t.shrink : t.variance);
+  const share = (t, m) => (t.sales ? (val(t, m) / t.sales) * 100 : null);
 
-  function summaryCards(keys, all) {
-    const t = all.rows.reduce((a, r) => ({ sales: a.sales + r.sales, actual: a.actual + r.actual }), { sales: 0, actual: 0 });
-    const a = t.sales ? (t.actual / t.sales) * 100 : null;
-    const above = all.rows.filter(r => aboveBy(r) > 0).length;
-    const cost = all.rows.reduce((x, r) => x + costAbove(r), 0);
-    const from = keys[0] || "—", to = keys[keys.length - 1] || "—";
-    return `<p class="sub">Months ${esc(from)} to ${esc(to)}. Base food cost ${base()}% of net sales.</p>` +
-      table(["Net sales", "Actual food cost", "Actual %", "Vs base", "Stores above base", "Cost above base"], [
-        `<tr><td>${rs(t.sales)}</td><td>${rs(t.actual)}</td><td style="color:${colour(a - base(), true)}">${pc(a)}</td>` +
-        `<td style="color:${colour(a === null ? null : a - base(), true)}">${pts(a === null ? null : a - base())}</td>` +
-        `<td>${above} of ${all.rows.length}</td><td>${rs(cost)}</td></tr>`]);
+  // The sales check: the food cost file's sales against the dashboard's, for the same stores and months.
+  function salesCheck(keys) {
+    let food = 0, dash = 0;
+    for (const k of keys) for (const x of rowsOf(k)) { food += x.foodSales; dash += x.sales; }
+    const d = food - dash;
+    return `<p class="sub">Sales check: the food cost file has ${rs(food)} of sales for these stores and months; the dashboard has ${rs(dash)}. ` +
+      (Math.abs(d) < 1 ? "They match." : `The difference is ${rs(d)}. The tables use the dashboard figure.`) + `</p>`;
   }
-  function regionTable(all) {
-    const rows = group(all.rows, t => t.s.region).sort((p, q) => q.sales - p.sales).map(g => {
-      const m = metric({ sales: g.sales, ideal: g.ideal, audit: g.audit, shrink: g.shrink, actual: g.actual, variance: g.variance }, FCT.m.region);
-      const a = g.sales ? (g.actual / g.sales) * 100 : null;
-      return `<tr><td>${esc(g.k || "Unmapped")}</td><td>${g.stores}</td><td>${rs(g.sales)}</td><td>${pc(m.pct)}</td><td>${rs(m.amount)}</td>` +
-        `<td style="color:${colour(a === null ? null : a - base(), true)}">${pts(a === null ? null : a - base())}</td><td>${g.above}</td></tr>`;
+  // One row per month, with the month before the first month shown for comparison (when the data has it).
+  function summary(keys) {
+    const shown = [];
+    if (FCT.data.months[shiftKey(keys[0], -1)]) shown.push(shiftKey(keys[0], -1));
+    shown.push(...keys);
+    const m = FCT.f.metric;
+    const rows = shown.map((k, i) => {
+      const t = agg(rowsOf(k));
+      const prevK = shiftKey(k, -1);
+      const sh = share(t, m);
+      const psh = FCT.data.months[prevK] ? share(agg(rowsOf(prevK)), m) : null;
+      const mom = sh === null || psh === null ? null : sh - psh;
+      const note = i === 0 && shown.length > keys.length ? ` <span class="muted">(for comparison)</span>` : "";
+      return `<tr><td>${esc(monLabel(k))}${note}</td><td>${num(t.stores)}</td><td>${rs(t.sales)}</td><td>${rs(val(t, m))}</td>` +
+        `<td>${pc(sh)}</td><td style="color:${colour(mom, true)}">${pts(mom)}</td><td>${t.above} of ${t.stores}</td><td>${rs(t.costAbove)}</td></tr>`;
     });
-    return `<h2>Region level</h2><div class="mt-bar">${metricSelect("region", FCT.m.region)}</div>` +
-      table(["Region", "Stores", "Net sales", "Metric %", "Metric ₹", "Actual vs base", "Stores above base"], rows);
+    return table(["Month", "Stores", "Net sales", metricName(), "Metric %", "Change vs previous month", "Stores above base", "Cost above base"], rows);
   }
-  function amTable(all) {
-    const ams = group(all.rows, t => t.s.a).sort((p, q) => q.sales - p.sales);
+  // A group table (region, or AM with its stores under it when opened): the metric % for each month, and the change against
+  // the month before, for each month.
+  function groupTable(keys, keyFn, nameOf, label, drill) {
+    const latest = keys[keys.length - 1];
+    const groups = new Map();
+    for (const k of keys) for (const x of rowsOf(k)) {
+      const gk = keyFn(x.s);
+      if (!groups.has(gk)) groups.set(gk, { gk, stores: new Set(), sales: 0 });
+      groups.get(gk).stores.add(x.s.i);
+    }
+    for (const g of groups.values()) g.sales = agg(rowsOf(latest).filter(x => keyFn(x.s) === g.gk)).sales;
+    const m = FCT.f.metric;
+    const pick = (k, gk) => agg(rowsOf(k).filter(x => keyFn(x.s) === gk));
     const rows = [];
-    for (const g of ams) {
-      const open = FCT.amOpen.has(g.k);
-      const name = (M.ams || [])[g.k] || "Unassigned";
-      const m = metric({ sales: g.sales, ideal: g.ideal, audit: g.audit, shrink: g.shrink, actual: g.actual, variance: g.variance }, FCT.m.am);
-      const a = g.sales ? (g.actual / g.sales) * 100 : null;
-      rows.push(`<tr class="ins-am"><td><button data-fc-am="${g.k}">${open ? "▾" : "▸"} ${esc(name)}</button></td><td>${g.stores}</td><td>${rs(g.sales)}</td>` +
-        `<td>${pc(m.pct)}</td><td>${rs(m.amount)}</td><td style="color:${colour(a === null ? null : a - base(), true)}">${pts(a === null ? null : a - base())}</td><td>${g.above}</td></tr>`);
+    for (const g of [...groups.values()].sort((p, q) => q.sales - p.sales)) {
+      const open = drill && FCT.amOpen.has(String(g.gk));
+      const cur = keys.map(k => share(pick(k, g.gk), m));
+      const moms = keys.map(k => { const c = share(pick(k, g.gk), m), p = FCT.data.months[shiftKey(k, -1)] ? share(pick(shiftKey(k, -1), g.gk), m) : null; return c === null || p === null ? null : c - p; });
+      const label0 = drill ? `<button data-fc-am="${g.gk}">${open ? "▾" : "▸"} ${esc(nameOf(g.gk))}</button>` : esc(nameOf(g.gk));
+      rows.push(`<tr class="ins-am"><td>${label0}</td><td>${num(g.stores.size)}</td>` + cur.map(v => `<td>${pc(v)}</td>`).join("") +
+        moms.map(v => `<td style="color:${colour(v, true)}">${pts(v)}</td>`).join("") + `</tr>`);
       if (open) {
-        for (const t of g.rows.slice().sort((p, q) => q.sales - p.sales)) {
-          const mm = metric(t, FCT.m.am);
-          const ab = aboveBy(t);
-          rows.push(`<tr class="ins-st"><td>${esc(t.s.name)}</td><td>1</td><td>${rs(t.sales)}</td><td>${pc(mm.pct)}</td><td>${rs(mm.amount)}</td>` +
-            `<td style="color:${colour(ab, true)}">${pts(ab)}</td><td>${ab > 0 ? "Yes" : "No"}</td></tr>`);
+        const storeIds = [...g.stores].sort((a, b) => a - b);
+        for (const i of storeIds) {
+          const st = M.stores.find(s => s.i === i);
+          const sc = keys.map(k => share(agg(rowsOf(k).filter(x => x.s.i === i)), m));
+          rows.push(`<tr class="ins-st"><td>${esc(st ? st.name : "Store " + i)}</td><td>1</td>` + sc.map(v => `<td>${pc(v)}</td>`).join("") +
+            keys.map((k, j) => `<td style="color:${colour(sc[j] === null || j === 0 ? null : sc[j] - sc[j - 1], true)}">${j === 0 ? "—" : pts(sc[j] === null || sc[j - 1] === null ? null : sc[j] - sc[j - 1])}</td>`).join("") + `</tr>`);
         }
       }
     }
-    return `<h2>AM level, and AM + store level</h2><p class="sub">Click an area manager to see its stores.</p>` +
-      `<div class="mt-bar">${metricSelect("am", FCT.m.am)}</div>` +
-      table(["Area manager / store", "Stores", "Net sales", "Metric %", "Metric ₹", "Actual vs base", "Stores above base"], rows);
+    const heads = [label, "Stores"].concat(keys.map(k => `${esc(monLabel(k))} ${esc(metricName())}`), keys.map(k => `${esc(monLabel(k))} change`));
+    return table(heads, rows);
   }
-  function brokeTable(all) {
-    const broke = all.rows.filter(r => aboveBy(r) > 0).sort((p, q) => costAbove(q) - costAbove(p));
-    const rows = broke.map(t => {
-      const m = metric(t, FCT.m.broke);
-      return `<tr><td>${esc(t.s.name)}</td><td>${esc((M.ams || [])[t.s.a] || "Unassigned")}</td><td>${esc(t.s.region || "")}</td><td>${rs(t.sales)}</td>` +
-        `<td>${pc(m.pct)}</td><td>${rs(m.amount)}</td><td style="color:var(--down)">${pts(aboveBy(t))}</td><td>${rs(costAbove(t))}</td></tr>`;
+  function brokeTable(keys) {
+    const latest = keys[keys.length - 1], prevK = shiftKey(latest, -1);
+    const prev = FCT.data.months[prevK] ? rowsOf(prevK) : [];
+    const lim = base() / 100;
+    const rows = rowsOf(latest).filter(x => x.actual > lim * x.sales).map(x => ({ x, cost: x.actual - lim * x.sales })).sort((p, q) => q.cost - p.cost);
+    const html = rows.map(({ x, cost }) => {
+      const pr = prev.find(p => p.s.i === x.s.i);
+      const a = (x.actual / x.sales) * 100, pa = pr ? (pr.actual / pr.sales) * 100 : null;
+      return `<tr><td>${esc(x.s.name)}</td><td>${esc((M.ams || [])[x.s.a] || "Unassigned")}</td><td>${esc(x.s.region || "")}</td>` +
+        `<td>${rs(x.sales)}</td><td>${pc(share(x, FCT.f.metric))}</td><td>${pc(a)}</td>` +
+        `<td style="color:var(--down)">${pts(a - base())}</td><td>${rs(cost)}</td><td>${pc(pa)}</td>` +
+        `<td style="color:${colour(pa === null ? null : a - pa, true)}">${pts(pa === null ? null : a - pa)}</td></tr>`;
     });
-    return `<h2>Stores that broke the ${base()}% base</h2><p class="sub">Actual food cost above ${base()}% of net sales, largest cost above base first.</p>` +
-      `<div class="mt-bar">${metricSelect("broke", FCT.m.broke)}</div>` +
-      table(["Store", "AM", "Region", "Net sales", "Metric %", "Metric ₹", "Actual vs base", "Cost above base"],
-        rows.length ? rows : [`<tr><td colspan="8" class="muted">No store is above the base in this period.</td></tr>`]);
+    return table(["Store", "AM", "Region", "Net sales", metricName() + " %", "Actual %", "Vs base", "Cost above base", "Actual % previous month", "Change"], html);
   }
+  function bar() {
+    const f = FCT.f;
+    const sel = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-fc="${key}">` +
+      `<option value="all"${cur === "all" ? " selected" : ""}>All</option>` +
+      opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${esc(l)}</option>`).join("") + `</select></label>`;
+    return `<div class="smm-bar"><div class="smm-row">` +
+      sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), f.am) +
+      `<label class="mt-f"><span class="muted">Period</span><select data-fc="period">` +
+      FCT_PERIODS.map(([v]) => `<option value="${v}"${f.period === v ? " selected" : ""}>${v}</option>`).join("") + `</select></label>` +
+      `<label class="mt-f"><span class="muted">Metric</span><select data-fc="metric">` +
+      FCT_METRICS.map(([v, l]) => `<option value="${v}"${f.metric === v ? " selected" : ""}>${l}</option>`).join("") + `</select></label>` +
+      `</div></div>`;
+  }
+  function message(text) { return `<section class="block"><h2>Food Cost</h2><p class="muted">${esc(text)}</p></section>`; }
 
   function view() {
     load();
-    if (!FCT.loaded) return `<section class="block"><p class="muted">Loading the food cost data.</p></section>`;
-    if (FCT.error || !FCT.data) {
-      return `<section class="block"><h2>Food Cost</h2><p class="muted">The food cost data is not in this site yet (${esc(FCT.error || "no file")}). ` +
-        `It is built from the monthly food cost files in the Drive folder by the food cost step of the pipeline, and copied into the site with the other data.</p></section>`;
-    }
-    const keys = periodKeys(FCT.f.period);
-    if (!keys.length) return `<section class="block"><h2>Food Cost</h2><p class="muted">No food cost months in the data yet.</p></section>`;
-    const all = totals(keys, FCT.f);
-    return bar() + `<section class="block"><h2>Food Cost: ${esc(FCT.f.period)}</h2>${summaryCards(keys, all)}</section>` +
-      `<section class="block">${regionTable(all)}</section>` +
-      `<section class="block">${amTable(all)}</section>` +
-      `<section class="block">${brokeTable(all)}</section>` +
-      (all.unmatched ? `<section class="block"><p class="muted">${all.unmatched} row(s) in the food cost file are for stores that are not on this dashboard, and are left out.</p></section>` : "");
+    MEMO.clear();
+    if (!FCT.loaded) return message("Loading the food cost data.");
+    if (FCT.error || !FCT.data) return message(`The food cost data is not in this site yet (${FCT.error || "no file"}). It is built from the monthly food cost files in the Drive folder by the food cost step of the pipeline, and copied into the site with the other data.`);
+    if (typeof STORE_ROWS === "undefined" || !STORE_ROWS || STORE_ROWS.size === 0) return message("Loading the store sales.");
+    const keys = windowKeys();
+    if (!keys.length) return message("No food cost months in the data yet.");
+    return bar() +
+      `<section class="block"><h2>Food cost: ${esc(FCT.f.period)}, ${esc(monLabel(keys[0]))} to ${esc(monLabel(keys[keys.length - 1]))}</h2>` +
+      `<p class="sub">Base food cost ${base()}% of net sales. Region, store name and COCO/FOFO follow the filters at the top of the page.</p>` +
+      salesCheck(keys) + summary(keys) + `</section>` +
+      `<section class="block"><h2>Region level</h2>${groupTable(keys, s => s.region, k => k || "Unmapped", "Region", false)}</section>` +
+      `<section class="block"><h2>AM level, and AM + store level</h2><p class="sub">Click an area manager to see its stores.</p>` +
+      `${groupTable(keys, s => s.a, k => (M.ams || [])[k] || "Unassigned", "Area manager", true)}</section>` +
+      `<section class="block"><h2>Stores above the ${base()}% base in ${esc(monLabel(keys[keys.length - 1]))}</h2>` +
+      `<p class="sub">Largest cost above the base first. The last columns compare with the month before.</p>${brokeTable(keys)}</section>`;
   }
-
-  // Summary for the Monthly Presentation: the latest month, under its filters (region, AM, store, store type).
+  // The Monthly Presentation's summary: the latest month, under the page's filters and the AM filter it is given.
   function summaryHtml(f) {
     load();
     if (!FCT.loaded) return `<p class="muted">Loading the food cost data.</p>`;
     if (FCT.error || !FCT.data) return `<p class="muted">Food cost is not in this site yet. The Food Cost tab shows it once the monthly food cost data is added.</p>`;
-    const keys = periodKeys("LM");
+    const keys = monthKeys().slice(-1);
     if (!keys.length) return `<p class="muted">No food cost months in the data yet.</p>`;
-    const all = totals(keys, { region: f.region || "all", am: f.am || "all", store: f.store || "all", type: f.type || "all" });
-    const t = all.rows.reduce((a, r) => ({ sales: a.sales + r.sales, ideal: a.ideal + r.ideal, actual: a.actual + r.actual, shrink: a.shrink + r.shrink, variance: a.variance + r.variance }), { sales: 0, ideal: 0, actual: 0, shrink: 0, variance: 0 });
+    const latest = keys[0];
+    const rows = (monthRows(latest) || []).filter(x => passes(x.s, f && f.am !== undefined ? f.am : "all"));
+    const t = agg(rows);
     const p = v => (t.sales ? (v / t.sales) * 100 : null);
-    const above = all.rows.filter(r => aboveBy(r) > 0).length;
-    return `<p class="sub">Latest month: ${esc(keys[0])}. Base ${base()}%. The Food Cost tab has the detail by region, AM and store.</p>` +
+    return `<p class="sub">Latest month: ${esc(monLabel(latest))}. Base ${base()}%. The Food Cost tab has the detail by region, AM and store.</p>` +
       table(["Month", "Net sales", "Ideal %", "Actual %", "Shrinkage %", "Variance %", "Stores above base"], [
-        `<tr><td>${esc(keys[0])}</td><td>${rs(t.sales)}</td><td>${pc(p(t.ideal))}</td><td style="color:${colour(p(t.actual) - base(), true)}">${pc(p(t.actual))}</td>` +
-        `<td>${pc(p(t.shrink))}</td><td>${pc(p(t.variance))}</td><td>${above} of ${all.rows.length}</td></tr>`]);
+        `<tr><td>${esc(monLabel(latest))}</td><td>${rs(t.sales)}</td><td>${pc(p(t.ideal))}</td>` +
+        `<td style="color:${colour(p(t.actual) - base(), true)}">${pc(p(t.actual))}</td><td>${pc(p(t.shrink))}</td><td>${pc(p(t.variance))}</td>` +
+        `<td>${t.above} of ${t.stores}</td></tr>`]);
   }
 
-  // Every filter change redraws the tab.
+  // The filters: AM, period and metric. Each change redraws the tab.
   document.addEventListener("change", e => {
     const t = e.target;
-    if (!t || !t.dataset) return;
-    if (t.dataset.fc !== undefined) {
-      const k = t.dataset.fc;
-      if (k === "region" || k === "am" || k === "store") { FCT.f[k] = t.value; if (k !== "store") FCT.f.store = "all"; }
-      else if (k === "period") FCT.f.period = t.value;
-      render();
-    } else if (t.dataset.fcM !== undefined) {
-      FCT.m[t.dataset.fcM] = t.value;
-      render();
-    }
+    if (!t || !t.dataset || t.dataset.fc === undefined) return;
+    const k = t.dataset.fc;
+    if (k === "am") FCT.f.am = t.value;
+    else if (k === "period") FCT.f.period = t.value;
+    else if (k === "metric") FCT.f.metric = t.value;
+    render();
   });
   document.addEventListener("click", e => {
-    const t = e.target;
-    const b = t && t.closest ? t.closest("[data-fc-am]") : null;
+    const b = e.target && e.target.closest ? e.target.closest("[data-fc-am]") : null;
     if (!b) return;
-    const a = +b.getAttribute("data-fc-am");
+    const a = b.getAttribute("data-fc-am");
     if (FCT.amOpen.has(a)) FCT.amOpen.delete(a); else FCT.amOpen.add(a);
     render();
   });
 
-  // The tab: Sales tab, after the Monthly Presentation.
   const fctBase = salesPeriodView;
   salesPeriodView = function (kind) {
     if (kind === "foodcost") return view();
@@ -233,5 +258,5 @@
     at = at >= 0 ? at + 1 : SUBS.sales.length;
     SUBS.sales.splice(at, 0, ["foodcost", "Food Cost"]);
   }
-  window.FB_FCT = { FCT, load, summaryHtml, view, periodKeys, totals, metric, FCT_METRICS, FCT_PERIODS };
+  window.FB_FCT = { FCT, load, view, summaryHtml, monthRows, agg, windowKeys, FCT_METRICS, FCT_PERIODS };
 })();

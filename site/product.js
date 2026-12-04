@@ -180,37 +180,39 @@
     if (!PL.src) PL.src = new Set();
     const val = x => plValue(x, s.metric);
     const g = (x, p) => plGrowthText(s.metric, val(x), val(p));
+    // The share of net sales (the period's total) of a category, or of the category a product sits under.
+    const shareText = x => (m.total.net ? ((x.net / m.total.net) * 100).toFixed(1) + "%" : "—");
     const growthCells = node => PL_WINDOWS.map(w => `<td>${g(node.x, node.win[w])}</td>`).join("");
     const attrs = (cat, item, col) => `data-pl-cat="${plEsc(cat)}" data-pl-item="${plEsc(item)}" data-pl-col="${plEsc(col)}" class="pl-click"`;
     const valueCell = (x, cat, item, col) => `<td ${attrs(cat, item, col)}>${plFmt(s.metric, val(x.cols.get(col) || plZero()))}</td>`;
     const panelsFor = (cat, item) => [...PL.src].map(k => k.split("\u0001"))
       .filter(p => p[0] === cat && p[1] === item)
-      .map(p => `<tr class="ins-st"><td colspan="${m.columns.length + 7}">${plSourcePanel(s, m, p[0], p[1], p[2])}</td></tr>`).join("");
+      .map(p => `<tr class="ins-st"><td colspan="${m.columns.length + 8}">${plSourcePanel(s, m, p[0], p[1], p[2])}</td></tr>`).join("");
     const measure = PL_METRICS.find(x => x[0] === s.metric)[1];
-    const head = `<tr><th>Category / product</th><th>${measure}</th><th>Growth %</th><th>DoD %</th><th>LW %</th><th>L2W %</th><th>MoM %</th>` +
+    const head = `<tr><th>Category / product</th><th>${measure}</th><th>Category sales contribution</th><th>Growth %</th><th>DoD %</th><th>LW %</th><th>L2W %</th><th>MoM %</th>` +
                  m.columns.map(c => `<th>${plEsc(c)}</th>`).join("") + `</tr>`;
-    const totalRow = `<tr class="tot"><td>All categories</td><td>${plFmt(s.metric, val(m.total))}</td><td>${g(m.total, m.prev)}</td>` +
+    const totalRow = `<tr class="tot"><td>All categories</td><td>${plFmt(s.metric, val(m.total))}</td><td>${shareText(m.total)}</td><td>${g(m.total, m.prev)}</td>` +
                      PL_WINDOWS.map(w => `<td>${g(m.total, m.totalWin[w])}</td>`).join("") +
                      m.columns.map(c => `<td>${plFmt(s.metric, val(m.colTotals.get(c) || plZero()))}</td>`).join("") + `</tr>`;
     let body = "";
     for (const c of m.categories) {
       const open = PL.open.has(c.name);
       body += `<tr><td><button data-pl-open="${plEsc(c.name)}">${open ? "▾" : "▸"} ${plEsc(c.name || "(no category)")}</button></td>` +
-              `<td>${plFmt(s.metric, val(c.x))}</td><td>${g(c.x, c.prev)}</td>` + growthCells(c) +
+              `<td>${plFmt(s.metric, val(c.x))}</td><td>${shareText(c.x)}</td><td>${g(c.x, c.prev)}</td>` + growthCells(c) +
               m.columns.map(k => valueCell(c, c.name, "", k)).join("") + `</tr>`;
       body += panelsFor(c.name, "");
       if (open) for (const it of c.items) {
-        body += `<tr class="ins-st"><td><button ${attrs(c.name, it.name, "all")}>${plEsc(it.name)}</button></td>` +
-                `<td>${plFmt(s.metric, val(it.x))}</td><td>${g(it.x, it.prev)}</td>` + growthCells(it) +
+        body += `<tr class="ins-st"><td><button ${attrs(c.name, it.name, "all")}>${plEsc(it.name)}</button><div class="muted" style="font-size:12px">${plEsc(c.name || "(no category)")} · ${shareText(c.x)} of sales</div></td>` +
+                `<td>${plFmt(s.metric, val(it.x))}</td><td>${shareText(it.x)}</td><td>${g(it.x, it.prev)}</td>` + growthCells(it) +
                 m.columns.map(k => valueCell(it, c.name, it.name, k)).join("") + `</tr>`;
         body += panelsFor(c.name, it.name);
       }
     }
     return `<section class="block"><h2>Product Level</h2>` +
-      `<p class="sub">Closed sales by category. Click a category to see its products, or any value for its source-wise table. ` +
+      `<p class="sub">Closed sales by category. Click a category to see its products, or any value for its source-wise table. Category sales contribution is each category's share of net sales in the period. ` +
       `Growth is against the previous period of the same length. DoD, LW, L2W and MoM compare the same days moved back by 1 day, 7 days, 14 days and one month.</p>${cover}${prevNote}` +
       `<div style="display:flex;gap:12px;align-items:flex-end;overflow-x:auto;white-space:nowrap">${bar}${dates}${metricSel}${pivotSel}</div>` +
-      `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 7}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
+      `<div class="scroll"><table class="tbl"><thead>${head}</thead><tbody>${totalRow}${body || `<tr><td colspan="${m.columns.length + 8}" class="muted">No products for these filters.</td></tr>`}</tbody></table></div></section>`;
   }
 
   async function plFetch(url) {

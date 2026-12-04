@@ -78,10 +78,18 @@
     M.sources.forEach((name, i) => { if (i !== off) opts.push(["src:" + i, name]); });
     return opts;
   }
+  // The page's filters at the top (S) apply to these views; the AM is this view's own choice.
+  function smmSyncFilters() {
+    const src = typeof S !== "undefined" ? S : {};
+    const ch = src.source && src.source !== "all" ? "src:" + src.source : "all";
+    SMM.f = { brand: src.brand || "all", region: src.region || "all", type: src.type || "all", session: src.session || "all",
+              store: src.store || "all", channel: ch, am: SMM.f.am };
+  }
   function smmRowOk(r, f) {
     if (f.brand !== "all" && r[2] !== +f.brand) return false;
     if (f.type !== "all" && r[3] !== +f.type) return false;
     if (f.region !== "all" && r[4] !== +f.region) return false;
+    if (f.session !== "all" && r[6] !== +f.session) return false;
     if (f.channel !== "all") {
       const off = smmOff(), ch = String(f.channel);
       if (ch === "offline" && r[5] !== off) return false;
@@ -211,25 +219,17 @@
   // "monthlypres" (the current month, and the filters).
   function smmBar(kind) {
     smmStyle();
-    const f = SMM.f;
-    const months = [...Array(smmMax() + 1).keys()].map(mi => [mi, smmLabel(mi)]);
     const sel = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
       `<option value="all"${cur === "all" ? " selected" : ""}>All</option>` +
       opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${smmEsc(l)}</option>`).join("") + `</select></label>`;
     const plain = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
       opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${smmEsc(l)}</option>`).join("") + `</select></label>`;
-    const mon = (key, label, cur) => plain(key, label, months, cur);
-    const row1 = [mon("a", kind === "sssg" ? "Month A" : "Current month", SMM.a)];
-    if (kind === "sssg") row1.push(mon("b", "Month B (base)", SMM.b), mon("from", "Chart from", SMM.from), mon("to", "Chart to", SMM.to),
-      plain("metric", "Chart metric", SMM_METRICS, SMM.metric));
-    const row2 = [
-      sel("brand", "Brand", M.brands.map((b, i) => [i, smmBrand(i)]), f.brand),
-      sel("region", "Region", M.regions.map((r, i) => [i, r]), f.region),
-      sel("type", "Store type", smmTypes().map((t, i) => [i, t]), f.type),
-      sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), f.am),
-      sel("channel", "Source", smmSourceOpts(), f.channel),
-      sel("store", "Store name", M.stores.map(s => [s.i, s.name]), f.store)];
-    return `<div class="smm-bar"><div class="smm-row">${row1.join("")}</div><div class="smm-row">${row2.join("")}</div></div>`;
+    const months = [...Array(smmMax() + 1).keys()].map(mi => [mi, smmLabel(mi)]);
+    const cells = [plain("a", kind === "sssg" ? "Month A" : "Current month", months, SMM.a)];
+    if (kind === "sssg") cells.push(plain("b", "Month B (base)", months, SMM.b), plain("from", "Chart from", months, SMM.from),
+      plain("to", "Chart to", months, SMM.to), plain("metric", "Chart metric", SMM_METRICS, SMM.metric));
+    cells.push(sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), SMM.f.am));
+    return `<div class="smm-bar"><div class="smm-row">${cells.join("")}</div></div>`;
   }
 
   // The chart: the live base (stores with sales in Month B) over the chosen months, for the chosen metric, with the growth on
@@ -484,78 +484,55 @@
       `<section class="block"><h2>Food cost (actual, variance, shrinkage)</h2>${smmFoodSection(f)}</section>`;
   }
 
-  // Rating feedback: data/ratings_items.json.gz (company-level, from the review rows). A month has the categories, the products
-  // (with their positive and negative counts and what customers said) and the complaint types.
-  const RIT = { loaded: false, loading: false, error: null, data: null };
-  function smmRitLoad() {
-    if (RIT.loaded || RIT.loading) return;
-    RIT.loading = true;
-    if (typeof loadGz !== "function") { RIT.error = "the data reader is not available"; RIT.loaded = true; RIT.loading = false; return; }
-    loadGz("data/ratings_items.json.gz").then(d => {
-      RIT.data = d; RIT.loaded = true; RIT.loading = false; render();
-    }).catch(e => {
-      RIT.error = String((e && e.message) || e); RIT.loaded = true; RIT.loading = false; render();
-    });
+  // The same stores: the stores with sales in the month and in the same month last year. Returns this year's sales of those
+  // stores, and last year's sales of the same stores.
+  function smmSameYear(all, m) {
+    let thisY = 0, lastY = 0;
+    for (const [, sm] of all.stores) if (sm[m] > 0 && sm[m - 12] > 0) { thisY += sm[m]; lastY += sm[m - 12]; }
+    return { thisY, lastY };
   }
-  const smmMonthKey = mi => (2025 + Math.floor(mi / 12)) + "-" + String((mi % 12) + 1).padStart(2, "0");
-  const smmSaid = list => (list || []).slice(0, 2).map(x => String(x)).join(" | ").slice(0, 160) || "—";
-  function smmRatingItemsSection() {
-    if (!RIT.loaded) { smmRitLoad(); return `<p class="muted">Loading the rating feedback.</p>`; }
-    if (RIT.error || !RIT.data) return `<p class="muted">Rating feedback by product is not in this site yet (${smmEsc(RIT.error || "no file")}). It shows here once the feedback data is added.</p>`;
-    const m = (RIT.data.months || {})[smmMonthKey(SMM.a)];
-    if (!m) return `<p class="muted">No rating feedback for ${smmLabel(SMM.a)}.</p>`;
-    const cat = (m.categories || []).slice().sort((p, q) => q.rated - p.rated)[0];
-    const pos = (m.items || []).filter(x => x.rated >= 5).sort((p, q) => q.pos / q.rated - p.pos / p.rated).slice(0, 5);
-    const neg = (m.complaints || []).slice().sort((p, q) => q.count - p.count).slice(0, 5);
-    const catT = cat ? smmTable(["Category", "Rated orders", "Average rating", "Positive %"],
-      [`<tr><td>${smmEsc(cat.name)}</td><td>${smmNum(cat.rated)}</td><td>${(cat.avg || 0).toFixed(2)}</td><td>${(cat.pos / cat.rated * 100).toFixed(1)}%</td></tr>`]) : `<p class="muted">No category this month.</p>`;
-    const posT = smmTable(["Product", "Category", "Rated orders", "Average rating", "Positive %", "What customers said"],
-      pos.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.category || "")}</td><td>${smmNum(x.rated)}</td><td>${x.avg.toFixed(2)}</td>` +
-        `<td style="color:var(--up)">${(x.pos / x.rated * 100).toFixed(1)}%</td><td>${smmEsc(smmSaid(x.positive))}</td></tr>`));
-    const negT = smmTable(["Complaint", "Orders", "What customers said"],
-      neg.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmNum(x.count)}</td><td>${smmEsc(smmSaid(x.sample))}</td></tr>`));
-    return `<h3>Top category</h3>${catT}<h3>Top positive feedback by product</h3>${posT}` +
-      `<h3>Bottom negative feedback by complaint</h3>${negT}`;
-  }
-
-  // The last 12 months, with the year-on-year growth of each month, and the same-store growth against the same month last
-  // year (the stores with sales in both months).
-  function smmLast12Mp(all, A, trading) {
-    const rows = [];
-    for (let m = A - 11; m <= A; m++) {
-      if (m < 0) continue;
-      const net = all.net[m], pv = m - 1 >= 0 ? all.net[m - 1] : null, ly = m - 12 >= 0 ? all.net[m - 12] : null;
-      let sssg = null;
-      if (m - 12 >= 0) {
-        let sm_ = 0, sly = 0;
-        for (const [, sm] of all.stores) if (sm[m] > 0 && sm[m - 12] > 0) { sm_ += sm[m]; sly += sm[m - 12]; }
-        sssg = sly ? smmPct(sm_, sly) : null;
-      }
-      rows.push(`<tr><td>${smmLabel(m)}</td><td>${smmLk(net)}</td>${smmGc(pv === null ? null : smmPct(net, pv))}` +
-        `<td>${smmNum(all.ord[m])}</td><td>${smmNum(trading(m))}</td>${smmGc(ly === null ? null : smmPct(net, ly))}${smmGc(sssg)}</tr>`);
-    }
-    return smmTable(["Month", "Net sales", "MoM %", "Orders", "Trading stores", "YoY %", "SSSG %"], rows);
-  }
-  // The same, for the SSSG tab: the month, the sales, the YoY% and the SSSG% of each month.
+  // The last 12 months, for the SSSG tab: the same stores (this year, last year, SSSG %), and the total sales (this year, last
+  // year, YoY %). Months with no last year (before January 2025) show a dash.
   function smmTrend12(all, A) {
     const rows = [];
     for (let m = A - 11; m <= A; m++) {
       if (m < 0) continue;
-      const ly = m - 12;
-      let sssg = null, yoy = null;
-      if (ly >= 0) {
-        let sm_ = 0, sly = 0;
-        for (const [, sm] of all.stores) if (sm[m] > 0 && sm[ly] > 0) { sm_ += sm[m]; sly += sm[ly]; }
-        sssg = sly ? smmPct(sm_, sly) : null;
-        yoy = all.net[ly] ? smmPct(all.net[m], all.net[ly]) : null;
-      }
-      rows.push(`<tr><td>${smmLabel(m)}</td><td>${smmLk(all.net[m])}</td><td>${smmNum(all.ord[m])}</td>${smmGc(yoy)}${smmGc(sssg)}</tr>`);
+      const ly = m - 12 >= 0;
+      const same = ly ? smmSameYear(all, m) : { thisY: 0, lastY: 0 };
+      const sssg = ly && same.lastY ? smmPct(same.thisY, same.lastY) : null;
+      const totLast = ly ? all.net[m - 12] : null;
+      const yoy = ly && totLast ? smmPct(all.net[m], totLast) : null;
+      rows.push(`<tr><td>${smmLabel(m)}</td><td>${ly ? smmRs(same.thisY) : "—"}</td><td>${ly ? smmRs(same.lastY) : "—"}</td>${smmGc(sssg)}` +
+        `<td>${ly ? smmRs(totLast) : "—"}</td><td>${smmRs(all.net[m])}</td>${smmGc(yoy)}</tr>`);
     }
-    return smmTable(["Month", "Net sales", "Orders", "YoY %", "SSSG %"], rows);
+    return smmTable(["Month", "Same stores: this year", "Same stores: last year", "SSSG %", "Total: last year", "Total: this year", "YoY %"], rows);
+  }
+  // The last 12 months, for the Monthly Presentation: the trading stores, the total sales (this year, last year, YoY %), the same
+  // stores (this year, last year, SSSG %) and the change against the month before.
+  function smmLast12Mp(all, A, trading) {
+    const rows = [];
+    for (let m = A - 11; m <= A; m++) {
+      if (m < 0) continue;
+      const ly = m - 12 >= 0;
+      const pv = m - 1 >= 0 ? all.net[m - 1] : null;
+      const same = ly ? smmSameYear(all, m) : { thisY: 0, lastY: 0 };
+      const sssg = ly && same.lastY ? smmPct(same.thisY, same.lastY) : null;
+      const totLast = ly ? all.net[m - 12] : null;
+      rows.push(`<tr><td>${smmLabel(m)}</td><td>${smmNum(trading(m))}</td><td>${smmRs(all.net[m])}</td><td>${ly ? smmRs(totLast) : "—"}</td>` +
+        `${smmGc(ly && totLast ? smmPct(all.net[m], totLast) : null)}<td>${ly ? smmRs(same.thisY) : "—"}</td><td>${ly ? smmRs(same.lastY) : "—"}</td>` +
+        `${smmGc(sssg)}${smmGc(pv ? smmPct(all.net[m], pv) : null)}</tr>`);
+    }
+    return smmTable(["Month", "Trading stores", "Total: this year", "Total: last year", "YoY %", "Same stores: this year",
+                     "Same stores: last year", "SSSG %", "Change vs previous month"], rows);
+  }
+  // The rating feedback (categories, products, complaints) comes from rating-feedback.js.
+  function smmRatingItemsSection() {
+    return window.FB_RF ? FB_RF.section(SMM.a) : `<p class="muted">Rating feedback is not loaded yet.</p>`;
   }
 
   function smmWrap(build) {
     smmInit();
+    smmSyncFilters();
     if (window.FB_INS && FB_INS.INS && !FB_INS.INS.loaded) {
       if (FB_INS.insLoad) FB_INS.insLoad();
       return `<section class="block"><p class="muted">Loading the store data.</p></section>`;
@@ -590,12 +567,12 @@
       if (SMM.from > SMM.to) SMM.to = SMM.from;
     } else if (k === "metric") {
       SMM.metric = v;
-    } else {
-      SMM.f[k] = v;
+    } else if (k === "am") {
+      SMM.f.am = v;
     }
     render();
   });
-  document.addEventListener("click", e => {
+document.addEventListener("click", e => {
     const t = e.target;
     const am = t && t.closest ? t.closest("[data-smm-am]") : null;
     if (am) {
@@ -612,6 +589,6 @@
     }
   });
 
-  window.FB_SMM = { SMM, SMM_FC, RIT, smmRitLoad, smmRatingItemsSection, smmTrend12, smmLast12Mp, smmPass, smmAll, smmSame, smmGroupRow, smmSeries, smmStoreDetail, smmSSSGView, smmMPView,
+  window.FB_SMM = { SMM, SMM_FC, smmSyncFilters, smmSameYear, smmRatingItemsSection, smmTrend12, smmLast12Mp, smmPass, smmAll, smmSame, smmGroupRow, smmSeries, smmStoreDetail, smmSSSGView, smmMPView,
                     smmChart, smmSess, smmMonOf, smmInit, smmBar, smmRate, smmFcMonth, smmFcLoad, smmSourceOpts, smmTypes };
 })();
