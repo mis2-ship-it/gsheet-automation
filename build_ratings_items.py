@@ -42,6 +42,8 @@ def read_ratings(path):
     df = df[df["month"].notna()].copy()
     for c in ["Comments Group", "Item Name", "Category Name", "Review Text"]:
         df[c] = df[c].astype(str).str.strip()
+        if c != "Review Text":
+            df[c] = df[c].replace({"0": ""})   # the sheet shows a blank category as 0
     return df
 
 

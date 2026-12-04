@@ -141,6 +141,23 @@ def food_cost_for_group(path_in, path_out, stores):
     print(f"food cost for {label}: {kept} store-months -> {path_out}")
 
 
+def region_manager_emails(path):
+    """The region managers' emails (data/region_managers.csv, column Email). No file, an empty file, or no Email column: none."""
+    if not path or not os.path.exists(path) or os.path.getsize(path) == 0:
+        return []
+    df = pd.read_csv(path, dtype=str).fillna("")
+    if "Email" not in df.columns:
+        return []
+    return sorted({e.strip().lower() for e in df["Email"] if "@" in e})
+
+
+def apply_region_managers(emails, rm_emails, all_token):
+    """Each region manager's login gets all stores, whatever its store rows say. Returns the logins given all stores."""
+    for e in rm_emails:
+        emails[e] = all_token
+    return list(rm_emails)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--access", required=True)
@@ -159,6 +176,7 @@ def main():
     ap.add_argument("--food-cost", help="data/food_cost_monthly.json.gz: cut to each login's stores")
     ap.add_argument("--ratings-items", help="data/ratings_items.json.gz: company-level, the all-stores login only")
     ap.add_argument("--discounts")
+    ap.add_argument("--region-managers", help="data/region_managers.csv: these logins get all stores")
     ap.add_argument("--site", default="site")
     ap.add_argument("--functions", default="functions")
     args = ap.parse_args()
@@ -188,6 +206,9 @@ def main():
         emails[email] = token
         groups.append((token, have, f"{len(have)} stores for {email}"))
 
+    rm = region_manager_emails(args.region_managers)
+    apply_region_managers(emails, rm, all_token)
+    print(f"region managers with all stores: {len(rm)}")
     shutil.rmtree(os.path.join(args.site, "_g"), ignore_errors=True)
     shutil.rmtree(os.path.join(args.site, "data"), ignore_errors=True)   # old public data folder: must not be deployed
     os.makedirs(os.path.join(args.site, "_g"), exist_ok=True)
