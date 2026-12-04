@@ -4,7 +4,7 @@
    listed reason) | Cancel orders % (RDC divided by overall). The page's filters apply to both kinds of order. */
 (function () {
   "use strict";
-  const CX = { dim: "brand", chan: "all", open: new Set(), rows: null, loading: false, error: null,
+  const CX = { dim: "brand", chan: "all", open: new Set(), openReason: new Set(), rows: null, loading: false, error: null,
                items: null, itemsError: null, openCat: new Set(), period: "ftd", ftd: null, month: null };
   const CX_EPOCH = Date.UTC(2025, 0, 1);
   const CX_DIMS = [["brand", "Brand"], ["region", "Region"], ["source", "Source"], ["am", "Area manager"]];
@@ -255,11 +255,18 @@
     }
     const buckets = cxBuckets(recs);
     const bucketTotal = buckets.reduce((t, b) => t + b.n, 0);
-    const bucketRows = buckets.map(b => `<tr><td>${cxEsc(b.label)}</td><td>${cxNum(b.n)}</td>` +
-      `<td>${bucketTotal ? ((b.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`).join("") ||
-      `<tr><td colspan="4" class="muted">No cancelled orders for these filters.</td></tr>`;
+    const bucketRows = buckets.map(b => {
+      const open = CX.openReason.has(b.bucket);
+      const head = `<tr><td><button type="button" data-cx-reason="${cxEsc(b.bucket)}">${open ? "▾" : "▸"} ${cxEsc(b.label)}</button></td>` +
+        `<td>${cxNum(b.n)}</td><td>${bucketTotal ? ((b.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`;
+      if (!open) return head;
+      const stores = cxReasonStores(recs, b.bucket);
+      const rows = stores.map(s => `<tr class="ins-st"><td>${cxEsc(s.store)}${s.am ? ` <span class="muted">· ${cxEsc(s.am)}</span>` : ""}</td>` +
+        `<td>${cxNum(s.n)}</td><td>${bucketTotal ? ((s.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`).join("");
+      return head + (rows || `<tr class="ins-st"><td colspan="4" class="muted">No stores for this reason.</td></tr>`);
+    }).join("") || `<tr><td colspan="4" class="muted">No cancelled orders for these filters.</td></tr>`;
     const bucketSec = `<section class="block"><h2>Cancelled orders by reason</h2>` +
-      `<p class="sub">Each cancelled order is counted once, under its bucket.</p>` +
+      `<p class="sub">Each cancelled order is counted once, under its bucket. Click a reason to see the stores it came from.</p>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>Reason</th><th>Cancelled orders</th><th>Share of cancels</th>` +
       `<th>Bucket</th></tr></thead><tbody>${bucketRows}</tbody></table></div></section>`;
     return `<section class="block"><h2>Cancellation: by ${label.toLowerCase()}</h2>` +
@@ -271,6 +278,18 @@
       bucketSec + cxProductsSection(from, to);
   }
 
+  // The stores behind one reason: their cancelled orders with that reason, largest first.
+  function cxReasonStores(recs, bucket) {
+    const m = new Map();
+    for (const x of recs) {
+      if (!x.cancelled || (x.bucket || "Others") !== bucket) continue;
+      const g = m.get(x.store) || { store: x.store, am: x.am || "", n: 0 };
+      g.n += x.rdc + x.other;
+      m.set(x.store, g);
+    }
+    return [...m.values()].sort((a, b) => b.n - a.n || String(a.store).localeCompare(String(b.store)));
+  }
+
   // Clicks: the dimension, the channel, an area manager (its stores).
   document.addEventListener("click", e => {
     const t = e.target;
@@ -280,6 +299,13 @@
     if (p) { CX.period = p.dataset.cxPeriod; render(); return; }
     const c = t && t.closest ? t.closest("[data-cx-chan]") : null;
     if (c) { CX.chan = c.dataset.cxChan; render(); return; }
+    const rsn = t && t.closest ? t.closest("[data-cx-reason]") : null;
+    if (rsn) {
+      const k = rsn.getAttribute("data-cx-reason");
+      if (CX.openReason.has(k)) CX.openReason.delete(k); else CX.openReason.add(k);
+      render();
+      return;
+    }
     const cat = t && t.closest ? t.closest("[data-cx-cat]") : null;
     if (cat) {
       const k = cat.dataset.cxCat;
@@ -309,7 +335,7 @@
     if (t.dataset.cxFtd !== undefined) { CX.ftd = cxKeyOf(t.value); render(); }
     if (t.dataset.cxMonth !== undefined) { CX.month = t.value; render(); }
   });
-  window.FB_CANCEL = { CX, cxKeyOf, cxFtdKey, cxMonthOf, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection, cxRange, cxMonthStart, cxBuckets,
+  window.FB_CANCEL = { CX, cxKeyOf, cxFtdKey, cxMonthOf, cxView, cxRecords, cxGroups, cxStoresOf, cxParseCsv, cxLoad, cxProducts, cxProductsSection, cxRange, cxMonthStart, cxBuckets, cxReasonStores,
                        setRows(rows) { CX.rows = rows; CX.error = null; },
                        setItems(rows) { CX.items = rows; CX.itemsError = null; } };
 })();
