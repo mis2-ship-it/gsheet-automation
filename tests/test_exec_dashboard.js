@@ -59,16 +59,25 @@ check('month to date by store: Alpha −₹40,000, Beta +₹14,000, Gamma +₹13
 const l7 = EX.compute(F({ period: 'last7' }), 'last7');
 check('last 7 days: ₹31,000 against the 7 days before (₹26,000)', l7.now.net === 31000 && l7.base.t.net === 26000);
 
-// 5. what the page shows
-let html = '';
+// 5. what the page shows: the cards and the table, as before
 el('period').value = 'yesterday';
 vm.runInContext('render()', ctx);
 const cardsNow = el('cards').innerHTML;
 check('the cards and the table are drawn when the page loads', cardsNow.includes('₹13,000') && el('table').innerHTML.includes('Alpha'));
-check('the net card compares with last week, −50.0%', el('cards').innerHTML.includes('−50.0%'));
+check('the net card compares with last week, −50.0%', cardsNow.includes('−50.0%'));
 check('the table has its metric columns', el('table').innerHTML.includes('Share of change') && el('table').innerHTML.includes('Discount %'));
+check('the cards are the four measures', ['Net sales', 'Orders', 'Average order', 'Discount %'].every(x => cardsNow.includes(x)));
 check('the rupee grouping is Indian: ₹4,10,000 and −₹12,34,567', EX.inrJS(410000) === '₹4,10,000' && EX.inrJS(-1234567) === '−₹12,34,567');
 check('the data holds the windows for the three periods', Object.keys(EX.DATA.windows).sort().join(',') === 'last7,mtd,yesterday');
+
+// 6. the markup and the script are the reference the report built: a theme change must leave them as they are
+const strip = x => x.replace(/<style>[\s\S]*?<\/style>/, '<style></style>');
+const reference = fs.readFileSync(path.join(__dirname, 'fixtures', 'dashboard_markup.html'), 'utf8');
+check('the markup and the script are unchanged (only the style block may differ)', strip(tpl) === reference);
+check('the theme is light: a white page', tpl.includes('background:#ffffff') && !/body\{[^}]*background:#(0|1|2)/.test(tpl));
+check('the theme: the table header is the dark slate of the reference, with white text', tpl.includes('th{color:#ffffff;font-weight:600;background:#2c3e50}'));
+check('the theme: growth is green when up and red when down', tpl.includes('.up{color:#15803d}') && tpl.includes('.down{color:#b91c1c}'));
+check('the theme: no dark colour scheme is forced', !tpl.includes('prefers-color-scheme') && !tpl.includes('color-scheme: dark'));
 
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

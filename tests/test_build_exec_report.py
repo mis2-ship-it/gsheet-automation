@@ -178,6 +178,12 @@ class Report(unittest.TestCase):
         self.assertTrue(any("Quantity Issue" in a for a in self.rep["actions"]))
         self.assertTrue(any("Gamma" in a for a in self.rep["actions"]))
 
+    def test_the_dashboard_data_keeps_its_fields(self):
+        payload = B.dashboard_payload(self.inp["names"], self.inp["by_day"], Y, self.inp["cancels"], self.inp["ratings"])
+        self.assertEqual(set(payload.keys()), {"Y", "day_label", "start", "windows", "stores", "brands", "regions", "types",
+                                               "sources", "ams", "rows"})
+        self.assertEqual(len(payload["rows"][0]), 8)                       # day, store, brand, source, net, orders, gross, discount
+
     def test_outputs_are_written_and_the_dashboard_has_its_data(self):
         out = self.tmp / "out"
         tpl = self.tmp / "tpl.html"
