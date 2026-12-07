@@ -5,7 +5,89 @@
    Data: data/kpt.json.gz, built from sync_kpt.py. If the data cannot be loaded (usually an expired sign-in),
    the tab says so and offers a retry. Loaded after the main page script and the other tab scripts. */
 
-SUBS.kpt = [["mtd", "Month to date"], ["ftd", "Day"]];
+SUBS.kpt = [["mtd", "Month to date"], ["ftd", "Day"], ["monthly", "Monthly"]];
+const KPT_METRICS = [["kpt80", "KPT P80"], ["o2d80", "O2D P80"], ["kptOver", "KPT over 12"], ["o2dOver", "O2D over 30"], ["orders", "Orders"]];
+const KPT_VIEW = { metric: "kpt80" };
+// The value of the chosen metric for a group of orders (m from kptMetrics); null when there is nothing to measure.
+function kptMetricValue(m, metric) {
+  if (!m || !m.n) return null;
+  if (metric === "kpt80") return m.kptP80;
+  if (metric === "o2d80") return m.o2dP80;
+  if (metric === "kptOver") return m.kOver / m.n * 100;
+  if (metric === "o2dOver") return m.o2dN ? m.oOver / m.o2dN * 100 : null;
+  return m.n;
+}
+const KPT_METRIC_NAME = Object.fromEntries(KPT_METRICS);
+function kptMetricText(v, metric) {
+  if (v === null || v === undefined) return "—";
+  if (metric === "kptOver" || metric === "o2dOver") return v.toFixed(1) + "%";
+  if (metric === "orders") return num(v);
+  return v.toFixed(1) + " min";
+}
+// The change from the period before: points for the percentages, minutes for the times, orders for the counts.
+function kptMetricChange(now, before, metric) {
+  if (now === null || before === null) return "—";
+  const d = now - before, sign = d >= 0 ? "+" : "−", a = Math.abs(d);
+  if (metric === "kptOver" || metric === "o2dOver") return sign + a.toFixed(1) + " pts";
+  if (metric === "orders") return sign + num(a);
+  return sign + a.toFixed(1) + " min";
+}
+function kptMetricBar() {
+  return `<div class="kpt-metrics" role="group" aria-label="Metric">` + KPT_METRICS.map(([id, l]) =>
+    `<button data-kpt-metric="${id}" aria-pressed="${KPT_VIEW.metric === id}">${l}</button>`).join("") + `</div>`;
+}
+function kptBars(points, metric) {
+  const vals = points.map(p => p.v).filter(v => v !== null);
+  if (!vals.length) return `<p class="muted">No values for this metric in this period.</p>`;
+  const W = 720, H = 180, TOP = 20, BOT = 26, max = Math.max(...vals) * 1.1 || 1, bw = W / points.length;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(KPT_METRIC_NAME[metric])}">`;
+  points.forEach((p, i) => {
+    const x = i * bw + bw * 0.2, w = bw * 0.6, cx = (x + w / 2).toFixed(1);
+    if (p.v !== null) {
+      const h = (p.v / max) * (H - TOP - BOT), y = H - BOT - h;
+      svg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}" fill="#3B82F6"/>` +
+        `<text x="${cx}" y="${(y - 4).toFixed(1)}" text-anchor="middle" font-size="10" style="fill:var(--ink)">${kptMetricText(p.v, metric)}</text>`;
+    }
+    svg += `<text x="${cx}" y="${H - 8}" text-anchor="middle" font-size="10" style="fill:var(--ink-2)">${esc(p.label)}</text>`;
+  });
+  return svg + `</svg>`;
+}
+// The orders of one group, for the daily and monthly tables: the table rows, latest first, each with its change.
+function kptPeriodTable(heads, items) {
+  const rows = items.slice().reverse().map((x, i, arr) => {
+    const before = i + 1 < arr.length ? arr[i + 1].v : null;
+    return `<tr><td>${esc(x.label)}</td><td>${num(x.m.n)}</td><td>${kptMetricText(x.v, KPT_VIEW.metric)}</td>` +
+      `<td>${kptMetricChange(x.v, before, KPT_VIEW.metric)}</td></tr>`;
+  }).join("");
+  return `<div class="scroll"><table class="tbl"><thead><tr><th>${heads[0]}</th><th>Orders</th><th>${esc(KPT_METRIC_NAME[KPT_VIEW.metric])}</th>` +
+    `<th>${heads[1]}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function kptMonthKey(day) { const dt = toDate(day); return (dt.getUTCFullYear() - 2025) * 12 + dt.getUTCMonth(); }
+const KPT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const kptMonthLabel = k => `${KPT_MON[k % 12]} ${2025 + Math.floor(k / 12)}`;
+// The days of a range, one item each (under the filters): the metric and the orders of the day.
+function kptDailySection(lo, hi) {
+  const byDay = new Map();
+  for (const r of KPT.rows.filter(kptFilter(lo, hi))) { if (!byDay.has(r[0])) byDay.set(r[0], []); byDay.get(r[0]).push(r); }
+  const items = [...byDay.keys()].sort((a, b) => a - b).map(d => { const m = kptMetrics(byDay.get(d));
+    return { label: fmtDay(d), m: m, v: kptMetricValue(m, KPT_VIEW.metric) }; });
+  return `<section class="block"><h2>Daily performance</h2>` +
+    `<p class="sub">Each day of the month to date, under the filters at the top. Choose the metric.</p>${kptMetricBar()}` +
+    (items.length ? kptBars(items, KPT_VIEW.metric) + kptPeriodTable(["Day", "Change vs previous day"], items)
+      : `<p class="muted">No orders in this period.</p>`) + `</section>`;
+}
+// The months of the file, one item each (under the filters): the metric and the orders of the month.
+function kptMonthlySection() {
+  const byM = new Map();
+  for (const r of KPT.rows.filter(kptFilter(0, KPT.lastDay))) { const k = kptMonthKey(r[0]); if (!byM.has(k)) byM.set(k, []); byM.get(k).push(r); }
+  const items = [...byM.keys()].sort((a, b) => a - b).map(k => { const m = kptMetrics(byM.get(k));
+    return { label: kptMonthLabel(k), m: m, v: kptMetricValue(m, KPT_VIEW.metric) }; });
+  return `<section class="block"><h2>Monthly performance</h2>` +
+    `<p class="sub">Each month in the file, under the filters at the top. Choose the metric.</p>` +
+    (items.length ? kptBars(items, KPT_VIEW.metric) + kptPeriodTable(["Month", "Change vs previous month"], items)
+      : `<p class="muted">No orders in the file for this login.</p>`) + `</section>`;
+}
+
 const KPT_LIMIT = { kpt: 12, o2d: 30 };
 let KPT = null, KPT_LOADING = null, KPT_ERROR = null;
 
@@ -112,12 +194,19 @@ function kptView() {
   if (KPT.lastDay === null || !KPT.rows.length) {
     return `<section class="empty"><h2>KPT and O2D</h2><p>No online orders in the file for this login.</p></section>`;
   }
-  const sub = S.sub === "ftd" ? "ftd" : "mtd";
+  const sub = S.sub === "ftd" || S.sub === "monthly" ? S.sub : "mtd";
+  if (sub === "monthly") {
+    return `<p class="sub" style="margin-top:14px">Monthly performance: every month in the file, under the filters at the top. KPT is order to ready, O2D is order to delivery.</p>` +
+      kptMetricBar() + kptMonthlySection();
+  }
   const [lo, hi] = kptRange(sub);
   const rows = KPT.rows.filter(kptFilter(lo, hi));
   const label = sub === "ftd" ? `Day: ${fmtLong(hi)}` : `Month to date: ${fmtDay(lo)} to ${fmtDay(hi)}`;
+  const [mlo, mhi] = kptRange("mtd");
+  const daily = sub === "ftd" ? kptDailySection(mlo, mhi) : "";
   return `<p class="sub" style="margin-top:14px">${label}. KPT is order to ready, O2D is order to delivery. ` +
     `P80 is the time that 80% of orders beat. "Over" counts the orders past the limit.</p>` +
+    daily +
     kptDimTable("brand", rows, 2, KPT.brands) +
     kptDimTable("region", rows, 3, KPT.regions) +
     kptDimTable("source", rows, 4, KPT.sources) +
@@ -147,6 +236,8 @@ renderHeader = function () {
 };
 
 document.addEventListener("click", e => {
+  const mb = e.target.closest("[data-kpt-metric]");
+  if (mb) { KPT_VIEW.metric = mb.getAttribute("data-kpt-metric"); render(); return; }
   if (e.target.closest("[data-kpt-retry]")) { KPT_ERROR = null; render(); return; }
   if (!e.target.closest('[data-top="kpt"]')) return;
   S.sub = "mtd";

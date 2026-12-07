@@ -168,41 +168,66 @@
   // cancelled orders that have the item. The page's filters and channel apply.
   function cxProducts(key, to) {
     const isoFrom = cxIso(key), isoTo = cxIso(to === undefined ? key : to), cats = new Map();
+    // The reason of each cancelled order, from the orders file (the items file has no reason). An order that is not in the
+    // orders file takes the Listed flag as its reason.
+    const reasonOf = new Map();
+    for (const c of CX.rows || []) {
+      if (c.Date < isoFrom || c.Date > isoTo) continue;
+      reasonOf.set(String(c["Invoice No"]), c.Bucket || (c.Listed === "Yes" ? "(listed)" : "Others"));
+    }
+    const fresh = label => ({ label, inv: new Set(), rdc: new Set(), other: new Set(), by: new Map(), net: 0 });
     for (const it of CX.items || []) {
       if (it.Date < isoFrom || it.Date > isoTo || !cxPass(cxAsRow(it, key))) continue;
       const cat = it.Category || "(no category)", name = it["Item Name"] || "(no item)";
-      if (!cats.has(cat)) cats.set(cat, { label: cat, items: new Map(), inv: new Set(), rdc: new Set(), other: new Set(), net: 0 });
+      const inv = String(it["Invoice No"]);
+      const bkt = reasonOf.get(inv) || (it.Listed === "Yes" ? "(listed)" : "Others");
+      if (!cats.has(cat)) cats.set(cat, { ...fresh(cat), items: new Map() });
       const g = cats.get(cat);
-      if (!g.items.has(name)) g.items.set(name, { label: name, inv: new Set(), rdc: new Set(), other: new Set(), net: 0 });
+      if (!g.items.has(name)) g.items.set(name, fresh(name));
       const x = g.items.get(name);
       const net = Number(it["Item Net"]) || 0;
       for (const t of [g, x]) {
-        t.inv.add(it["Invoice No"]);
-        (it.Listed === "Yes" ? t.rdc : t.other).add(it["Invoice No"]);
+        t.inv.add(inv);
+        (it.Listed === "Yes" ? t.rdc : t.other).add(inv);
+        if (!t.by.has(bkt)) t.by.set(bkt, new Set());
+        t.by.get(bkt).add(inv);
         t.net += net;
       }
     }
-    const shape = t => ({ label: t.label, orders: t.inv.size, rdcN: t.rdc.size, otherN: t.other.size, net: t.net });
+    const shape = t => ({ label: t.label, orders: t.inv.size, rdcN: t.rdc.size, otherN: t.other.size, net: t.net,
+                          by: Object.fromEntries([...t.by].map(([k, s]) => [k, s.size])) });
     return [...cats.values()].map(g => ({ ...shape(g), items: [...g.items.values()].map(shape) }))
       .sort((a, b) => b.orders - a.orders);
+  }
+  // The reason columns of the products table: the reasons present, in the order of the Cancelled orders by reason table.
+  const CX_BUCKET_ORDER = ["Item OOS", "Closed in hours", "Auto-disabled", "Device/Power", "Others", "(listed)"];
+  function cxBucketCols(groups) {
+    const seen = new Set();
+    const walk = list => list.forEach(g => { Object.keys(g.by).forEach(k => seen.add(k)); if (g.items) walk(g.items); });
+    walk(groups);
+    const pos = k => (CX_BUCKET_ORDER.indexOf(k) < 0 ? 99 : CX_BUCKET_ORDER.indexOf(k));
+    return [...seen].sort((a, b) => pos(a) - pos(b) || a.localeCompare(b));
   }
   function cxProductsSection(key, to) {
     if (!CX.items) {
       return `<section class="block"><h2>Products on cancellation</h2><p class="muted">${cxEsc(CX.itemsError || "Loading the products.")}</p></section>`;
     }
+    const groups = cxProducts(key, to);
+    const cols = cxBucketCols(groups);
     const row = (label, o, attr, cls) => `<tr class="${cls || ""}"><td>${attr || ""}${cxEsc(label)}${attr ? "</button>" : ""}</td>` +
-      `<td>${cxNum(o.orders)}</td><td>${cxNum(o.rdcN)}</td><td>${cxNum(o.otherN)}</td><td>${cxNum(o.net)}</td></tr>`;
+      `<td>${cxNum(o.orders)}</td>${cols.map(k => `<td>${cxNum(o.by[k] || 0)}</td>`).join("")}<td>${cxNum(o.net)}</td></tr>`;
     let body = "";
-    for (const g of cxProducts(key, to)) {
+    for (const g of groups) {
       const open = CX.openCat.has(g.label);
       body += row(`${open ? "▾" : "▸"} ${g.label}`, g, `<button data-cx-cat="${cxEsc(g.label)}">`);
       if (open) for (const x of g.items) body += row(x.label, x, "", "ins-st");
     }
-    if (!body) body = `<tr><td colspan="5" class="muted">No cancelled items on this day.</td></tr>`;
+    if (!body) body = `<tr><td colspan="${3 + cols.length}" class="muted">No cancelled items on this day.</td></tr>`;
     return `<section class="block"><h2>Products on cancellation</h2>` +
-      `<p class="sub">The cancelled items of the day, by category. Click a category for its items. Orders = distinct cancelled orders with the item.</p>` +
-      `<div class="scroll"><table class="tbl"><thead><tr><th>Category / item</th><th>Cancelled orders</th><th>Cancel (RDC)</th>` +
-      `<th>Other</th><th>Cancelled net sales</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+      `<p class="sub">The cancelled items of the day, by category, split by the reason of the cancelled order. Click a category for its items. Orders = distinct cancelled orders with the item.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Category / item</th><th>Cancelled orders</th>` +
+      cols.map(k => `<th>${cxEsc(CX_BUCKET_LABEL[k] || k)}</th>`).join("") +
+      `<th>Cancelled net sales</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
   }
   function cxRow(label, g, attr, cls) {
     const pct = cxPct(g);

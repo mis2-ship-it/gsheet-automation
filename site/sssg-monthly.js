@@ -225,8 +225,8 @@
     const plain = (key, label, opts, cur) => `<label class="mt-f"><span class="muted">${label}</span><select data-smm="${key}">` +
       opts.map(([v, l]) => `<option value="${v}"${String(cur) === String(v) ? " selected" : ""}>${smmEsc(l)}</option>`).join("") + `</select></label>`;
     const months = [...Array(smmMax() + 1).keys()].map(mi => [mi, smmLabel(mi)]);
-    const cells = [plain("a", kind === "sssg" ? "Month A" : "Current month", months, SMM.a)];
-    if (kind === "sssg") cells.push(plain("b", "Month B (base)", months, SMM.b), plain("from", "Chart from", months, SMM.from),
+    const cells = [plain("a", "Current month", months, SMM.a)];
+    if (kind === "sssg") cells.push(plain("b", "Compare with (base month)", months, SMM.b), plain("from", "Chart from", months, SMM.from),
       plain("to", "Chart to", months, SMM.to), plain("metric", "Chart metric", SMM_METRICS, SMM.metric));
     cells.push(sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), SMM.f.am));
     return `<div class="smm-bar"><div class="smm-row">${cells.join("")}</div></div>`;
@@ -324,13 +324,13 @@
       smmTable(["Store", "Region", "AM", smmLabel(B), smmLabel(A), "SSSG %", "Status"],
         storeRows.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.region)}</td><td>${smmEsc(x.am)}</td><td>${smmRs(x.b)}</td><td>${smmRs(x.a)}</td>${smmGc(x.g)}<td>${smmEsc(x.status)}</td></tr>`));
     return `<section class="block"><h2>SSSG%: ${smmLabel(A)} against ${smmLabel(B)}</h2>` +
-      `<p class="sub">Same stores: stores with sales in both months, under the filters. Sarjapura 3 counts in the overall view only.</p>` +
+      `<p class="sub">Same stores: stores with sales in both months, under the filters. Sarjapura 3 counts in the overall view only.${SMM.swapped ? " The two months were swapped, so the current month is the later one." : ""}</p>` +
       summary + `</section>` +
       `<section class="block">${brandT}</section><section class="block">${regionT}</section>` +
       `<section class="block">${sourceT}</section><section class="block">${sessionT}</section>` +
       `<section class="block">${amT}</section>` +
       `<section class="block">${chart}</section>` +
-      `<section class="block"><h2>SSSG% and YoY%: last 12 months</h2>${smmTrend12(all, A)}</section>` +
+      `<section class="block"><h2>SSSG% and YoY%: the months selected above</h2>${smmTrend12(all, SMM.from, SMM.to)}</section>` +
       `<section class="block">${storeT}</section>`;
   }
 
@@ -493,10 +493,9 @@
   }
   // The last 12 months, for the SSSG tab: the same stores (this year, last year, SSSG %), and the total sales (this year, last
   // year, YoY %). Months with no last year (before January 2025) show a dash.
-  function smmTrend12(all, A) {
+  function smmTrend12(all, from, to) {
     const rows = [];
-    for (let m = A - 11; m <= A; m++) {
-      if (m < 0) continue;
+    for (let m = Math.max(0, from); m <= Math.min(to, smmMax()); m++) {
       const ly = m - 12 >= 0;
       const same = ly ? smmSameYear(all, m) : { thisY: 0, lastY: 0 };
       const sssg = ly && same.lastY ? smmPct(same.thisY, same.lastY) : null;
@@ -533,6 +532,8 @@
   function smmWrap(build) {
     smmInit();
     smmSyncFilters();
+    SMM.swapped = false;
+    if (SMM.b > SMM.a) { const tmp = SMM.a; SMM.a = SMM.b; SMM.b = tmp; SMM.swapped = true; }
     if (window.FB_INS && FB_INS.INS && !FB_INS.INS.loaded) {
       if (FB_INS.insLoad) FB_INS.insLoad();
       return `<section class="block"><p class="muted">Loading the store data.</p></section>`;
