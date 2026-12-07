@@ -103,7 +103,7 @@ const close = (a, b, eps = 0.01) => Math.abs(a - b) < eps;
   SMM.metric = 'net';
 
   const allT = FB.smmAll(SMM.f);
-  const tr = FB.smmTrend12(allT, NOV26);
+  const tr = FB.smmTrend12(allT, NOV26 - 11, NOV26);
   check('12 months: the same stores this year and last year are in separate columns', tr.includes('Same stores: this year') && tr.includes('Same stores: last year'));
   check('November 2026: same stores ₹4,10,000 this year, ₹3,90,000 last year, SSSG +5.1%', tr.includes('₹4,10,000') && tr.includes('₹3,90,000') && tr.includes('+5.1%'));
   check('November 2026: total ₹4,10,000 this year, ₹4,70,000 last year, YoY −12.8%', tr.includes('Total: last year') && tr.includes('₹4,70,000') && tr.includes('−12.8%'));
@@ -119,6 +119,16 @@ const close = (a, b, eps = 0.01) => Math.abs(a - b) < eps;
   check('the food cost summary comes from the Food Cost tab', mp.includes('FCT-SUMMARY'));
   delete ctx.FB_FCT;
   check('without the Food Cost tab, the presentation says food cost is not in the site yet', FB.smmMPView().includes('Food cost is not in this site yet'));
+
+  // 4d. the months: a base later than the current month is swapped; the table follows the selected months
+  SMM.a = 0; SMM.b = NOV26; SMM.from = 0; SMM.to = NOV26; SMM.metric = 'net';
+  const swapped = run("salesPeriodView('sssg')");
+  check('selecting Jan 2025 then Nov 2026 is shown as Nov 2026 against Jan 2025', swapped.includes('SSSG%: Nov 2026 against Jan 2025') && SMM.a === NOV26 && SMM.b === 0);
+  check('the swap is said on the page', swapped.includes('The two months were swapped'));
+  check('Nov 26 against Jan 25: same stores ₹4,10,000 against ₹3,90,000, SSSG +5.1%', swapped.includes('₹4,10,000') && swapped.includes('₹3,90,000') && swapped.includes('+5.1%'));
+  check('the table shows every selected month, from Jan 2025 to Nov 2026', swapped.includes('<td>Jan 2025</td>') && swapped.includes('<td>Nov 2026</td>'));
+  SMM.a = NOV26; SMM.b = NOV25; SMM.from = NOV26 - 11; SMM.to = NOV26;
+  check('the labels: Current month, and Compare with (base month)', run("salesPeriodView('sssg')").includes('Current month') && run("salesPeriodView('sssg')").includes('Compare with (base month)'));
 
   // 5. the tabs and the wrapper
   check('the tabs come after Spike days', JSON.stringify(ctx.SUBS.sales.map(x => x[0])) === JSON.stringify(['daily', 'spike', 'sssg', 'monthlypres', 'monthly']));

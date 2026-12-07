@@ -126,6 +126,26 @@ run("FB_CANCEL.CX.ftd = " + K + "; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.mon
 run("FB_CANCEL.CX.ftd = null; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.month = null");
 check('the default FTD is the latest day with cancelled orders loaded', FB.cxFtdKey() === K);
 check('the FTD date input stops at the latest loaded day', run('FB_CANCEL.cxView()').includes('max="2026-11-20"'));
+// 8b. the reasons: a click on a reason shows the stores behind it
+vm.runInContext("FB_CANCEL.CX.ftd = " + K + "; FB_CANCEL.CX.period = 'ftd'; FB_CANCEL.CX.openReason.clear()", ctx);
+FB.setRows([
+  c('2026-11-20', 'Yelahanka', 'Frozen Bottle', 'KA', 'Swiggy', 'Yes', 'r1'),
+  c('2026-11-20', 'Yelahanka', 'Frozen Bottle', 'KA', 'Swiggy', 'Yes', 'r2'),
+  c('2026-11-20', 'Nagavara', 'Boba Bar', 'KA', 'In Store', 'Yes', 'r3'),
+  c('2026-11-20', 'Vellore', 'Frozen Bottle', 'TN', 'Swiggy', 'No', 'r4')]);
+const reasonsBlock = h => { const a = h.indexOf('Cancelled orders by reason'); return h.slice(a, h.indexOf('</section>', a)); };
+const clickReason = k => (handlers.click || []).forEach(f => f({ target: { closest: s => (s === '[data-cx-reason]' ? { getAttribute: () => k } : null) } }));
+const st = FB.cxReasonStores(FB.cxRecords(K), 'Item OOS');
+check('the stores behind Item OOS: Yelahanka 2, Nagavara 1, largest first', st.length === 2 && st[0].store === 'Yelahanka' && st[0].n === 2 && st[1].store === 'Nagavara' && st[1].n === 1);
+check('the stores add up to the reason total (3)', st.reduce((t, x) => t + x.n, 0) === 3);
+clickReason('Item OOS');
+let rb = reasonsBlock(run('FB_CANCEL.cxView()'));
+check('a click on a reason shows its stores, and not the others', rb.includes('Yelahanka') && rb.includes('Nagavara') && !rb.includes('Vellore'));
+check('each store shows its AM, and its share of all cancels (2 of 4 = 50.0%)', rb.includes('Reazul') && rb.includes('50.0%'));
+clickReason('Item OOS');
+check('a second click closes it', !reasonsBlock(run('FB_CANCEL.cxView()')).includes('Yelahanka'));
+clickReason('Others');
+check('the Others reason shows Vellore', reasonsBlock(run('FB_CANCEL.cxView()')).includes('Vellore'));
 // 9. the file cannot be read: the message, not a blank tab
 vm.runInContext("FB_CANCEL.CX.rows = null; FB_CANCEL.CX.error = 'The cancelled orders could not be read (404).'", ctx);
 check('a missing file shows the reason', run('FB_CANCEL.cxView()').includes('could not be read (404)'));
