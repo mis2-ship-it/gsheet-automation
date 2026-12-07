@@ -152,4 +152,3 @@ jobs:
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
         run: python3 send_exec_report.py --dir exec-report --to vivek@frozenbottle.in
-
