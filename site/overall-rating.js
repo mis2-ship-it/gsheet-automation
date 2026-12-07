@@ -83,36 +83,12 @@
       `<div style="margin-top:12px">${lineChart(months, [{ label: name, color: "#2563eb", values: items.map(x => (x.m ? x.m.avg : null)) }])}</div></section>`;
   }
 
-  // The top tab, and the rating tabs.
-  const renderHeaderBase = renderHeader;
-  renderHeader = function () {
-    renderHeaderBase();
-    const l1 = document.getElementById("l1");
-    if (l1 && !l1.querySelector('[data-top="overall"]')) {
-      l1.insertAdjacentHTML("beforeend", `<button data-top="overall" aria-pressed="${S.top === "overall"}">Overall rating</button>`);
-    }
-  };
-  const renderBaseOverall = render;
-  render = function () {
-    if (S.top !== "overall") return renderBaseOverall();
-    if (!M) return;
-    renderHeader();
-    renderFilters();
-    setPeriodBar("month", null, null, false);
-    renderPeriodBar();
-    document.getElementById("view").innerHTML = overallView();
-    renderNote();
-  };
-  document.addEventListener("click", e => {
-    if (!e.target.closest('[data-top="overall"]')) return;
-    S.top = "overall";
-    render();
-  });
+  // The Rating tab: the overall performance (Swiggy and Zomato) first, then the platform's own content and its monthly table.
   const ratingViewBase = ratingView;
   ratingView = function (platformName) {
     const base = ratingViewBase(platformName);
     if (!M.has_ratings || !RAT) return base;
-    return base + platformMonthly(platformName);
+    return overallView() + base + platformMonthly(platformName);
   };
   window.FB_OV = { overallView, platformMonthly, ovMonths, ovAgg, ovMetrics, ovRows };
 })();
