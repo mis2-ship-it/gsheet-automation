@@ -584,6 +584,8 @@ def main(argv=None):
             f.write(text)
     with open(os.path.join(a.out, "report.json"), "w", encoding="utf-8") as f:
         json.dump(jsonable(rep), f, ensure_ascii=False, indent=1)
+    with gzip.open(os.path.join(a.out, "exec-summary.json.gz"), "wt", encoding="utf-8") as f:
+        json.dump(jsonable(rep), f, ensure_ascii=False, separators=(",", ":"))
     print(f"Report for {rep['day_label']} written to {a.out}/ ({len(rep['rca'])} lines, {len(rep['actions'])} actions)")
     return 0
 

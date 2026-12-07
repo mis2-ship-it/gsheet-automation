@@ -1,44 +1,23 @@
-CANCELLATION REASONS, KPT DAY AND MONTHLY, OVERALL RATING, SSSG MONTHS, PRODUCTS AND COMMENTS
+MD SUMMARY ON THE DASHBOARD, AND OVERALL RATING INSIDE THE RATING TAB
 
 WHAT CHANGED
-  SSSG% (sssg-monthly.js)
-    - The current month is always the later one. Choosing Jan 2025 then Nov 2026 shows "Nov 2026 against Jan 2025", with a note
-      that the months were swapped. Nov 26 against Jan 25 gives the same stores and the SSSG% for that pair.
-    - The 12-month table follows the From and To months you choose (any range from Jan 2025 to Nov 2026).
-    - The selectors are labelled "Current month" and "Compare with (base month)".
-
-  Products on cancellation (cancel.js)
-    - The RDC and Other columns are replaced by one column per cancellation reason (Out of stock, Restaurant closed,
-      Auto-disabled, Device or power, Other reasons). Each order is counted once, under its reason, from the orders file
-      joined on the invoice number. An order missing from the orders file takes the Listed flag as its reason.
-
-  Products and comments (build_site.py)
-    - The build now writes valid JSON: NaN and infinity become null. The browser cannot read NaN, which is the most likely
-      reason the Products and comments section reports that the data could not be loaded. Rebuild the data to create the files
-      again. If the section still fails after a rebuild, send the browser's console message for products.json.gz.
-
-  KPT and O2D (kpt.js)
-    - Day tab: a daily performance section for each day of the month to date (orders, the chosen metric, the change against
-      the day before) with a chart. The brand, region, source and session tables are kept.
-    - Monthly tab (new): monthly performance for every month in the file, with a chart and the change against the month before.
-    - A metric filter (KPT P80, O2D P80, KPT over 12, O2D over 30, Orders) on both views. The page's filters apply to both.
-
-  Overall rating (overall-rating.js, new)
-    - A top tab "Overall rating": Swiggy, Zomato and both together over the whole period, a monthly table and an average-rating
-      chart. The button is added by the script, as the KPT button is; index.html is not changed.
-    - Each rating tab (Swiggy, Zomato, Google) has a monthly performance table and chart: rated orders, average rating, BT,
-      Awesome, and the change against the month before.
+  1. Overall rating has no top tab now. It is the first part of the Rating tab: Swiggy and Zomato together and each,
+     the whole period, a monthly table and a chart. Each platform tab (Swiggy, Zomato, Google) keeps its monthly table and chart.
+  2. MD summary: a new last sub-tab on the Sales tab. It shows yesterday and month to date, the cause of each change (the RCA),
+     the actions, and the stores, channels, brands and regions behind them. It reads data/exec-summary.json.gz, which the
+     nightly job writes into the all-stores login's folder. Other logins see a message.
+  3. Why it did not show before: the nightly job read the data from site/_g/<all>/data, a folder that does not exist. The data
+     is in site/_g/<all>. The report step failed quietly, so no summary and no mail were made. The workflow now uses the right
+     folder, builds the report before the deploy, and copies the summary into the dashboard. The mail goes out after the deploy.
 
 DEPLOY
-  1. Copy site/ into the site folder: sssg-monthly.js, cancel.js, kpt.js, overall-rating.js, am.js.
-     am.js now loads overall-rating.js after the rating feedback script. Nothing else in index.html changes.
-  2. Copy build_site.py into the repo root and run the nightly data build, so the Products and comments files are written again.
+  1. Copy into the site folder: site/am.js, site/overall-rating.js, site/exec-summary.js. Remove any top-tab code for
+     Overall rating from your copy of overall-rating.js (this file replaces it).
+  2. Copy into the repo root: build_exec_report.py, send_exec_report.py, exec-dashboard-template.html.
+  3. Replace .github/workflows/update-sales-dashboard.yml with the one in this package.
+  4. The MD summary is built by the nightly run (01:30 UTC, about 07:00 IST). It appears in Sales > MD summary after that deploy.
 
-CHECK THESE FILES AGAINST YOUR SITE
-  sssg-monthly.js, cancel.js and kpt.js were built against the copies in the project files. If your site has edited versions,
-  send them and the changes can be merged.
-
-TESTS (run from this folder; the cancellation tests need site/index.html copied in, as in the project files)
-  node tests/test_sssg_monthly.js (31)     node tests/test_kpt_views.js (16)      node tests/test_overall_rating.js (13)
-  node tests/test_cancel_reasons.js (10)   node tests/test_cancel_products.js (10)  node tests/test_cancel_tab.js (39)
-  python3 tests/test_json_safe.py (3)
+TESTS (run from this folder)
+  node tests/test_exec_summary.js (13)          node tests/test_overall_in_rating.js (10)
+  python3 tests/test_build_exec_report.py (11)   python3 tests/test_send_exec_report.py (4)
+  node tests/test_exec_dashboard.js (31)
