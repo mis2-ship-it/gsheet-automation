@@ -125,6 +125,18 @@ jobs:
           if [ ! -f functions/_access.json ]; then echo "Access map missing: stopping"; exit 1; fi
           if [ ! -f "functions/data/[[path]].js" ]; then echo "Access function missing: stopping"; exit 1; fi
 
+      # The MD summary for the dashboard, built before the deploy so the page can show it (nightly run only).
+      # The all-stores login's folder is site/_g/<token>: the page reads data/... from there, so the summary goes in that folder.
+      - name: Build the MD summary (nightly run only)
+        id: exec_report
+        if: github.event.schedule == '30 1 * * *'
+        continue-on-error: true
+        run: |
+          ALL=$(python3 -c "import glob,json; print(json.load(open(glob.glob('site/**/_access.json', recursive=True)[0]))['all'])")
+          python3 build_exec_report.py --data "site/_g/$ALL" --cancel data/cancel_orders.csv.gz \
+            --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
+          cp exec-report/exec-summary.json.gz "site/_g/$ALL/exec-summary.json.gz"
+
       - name: Deploy to app.frozenbottle.com
         uses: cloudflare/wrangler-action@v3
         with:
@@ -132,17 +144,8 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name=frozenbottle-sales --branch=main
 
-      # The executive report, once a day after the nightly build (07:00 IST). It cannot block the deploy above.
-      - name: Build the executive report (nightly run only)
-        id: exec_report
-        if: github.event.schedule == '30 1 * * *'
-        continue-on-error: true
-        run: |
-          ALL=$(python3 -c "import glob,json; print(json.load(open(glob.glob('site/**/_access.json', recursive=True)[0]))['all'])")
-          python3 build_exec_report.py --data "site/_g/$ALL/data" --cancel data/cancel_orders.csv.gz \
-            --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
-
-      - name: Mail the executive report to Vivek (nightly run only)
+      # The report by email to Vivek (nightly run only). Runs only if the report was built; cannot block the deploy.
+      - name: Mail the report to Vivek (nightly run only)
         if: github.event.schedule == '30 1 * * *' && steps.exec_report.outcome == 'success'
         continue-on-error: true
         env:
