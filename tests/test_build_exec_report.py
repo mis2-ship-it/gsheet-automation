@@ -198,7 +198,7 @@ class Report(unittest.TestCase):
         rc = B.main(["--data", str(self.tmp / "data"), "--cancel", str(self.tmp / "cancel.csv"), "--ratings", str(self.tmp / "ratings.csv"),
                      "--kpt", str(self.tmp / "kpt.csv"), "--out", str(out), "--template", str(tpl)])
         self.assertEqual(rc, 0)
-        for name in ["exec-dashboard.html", "exec-mail.html", "exec-mail.txt", "report.json"]:
+        for name in ["exec-dashboard.html", "exec-mail.html", "exec-mail.txt", "report.json", "exec-summary.json.gz"]:
             self.assertTrue((out / name).exists(), name)
         mail = (out / "exec-mail.txt").read_text(encoding="utf-8")
         self.assertIn("ACTIONS", mail)
