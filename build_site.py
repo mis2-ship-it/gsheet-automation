@@ -49,36 +49,25 @@ DISC_LABELS = ["0%", "1%-10%", "10%-20%", "20%-30%", "30%-40%", "40%-50%", "50%-
 DISC_EDGES = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
 
 
+def json_safe(o):
+    """The data with NaN and infinity written as null. Browsers cannot read NaN, so a file with it fails to load in the page."""
+    if isinstance(o, float):
+        return None if (o != o or o in (float("inf"), float("-inf"))) else o
+    if isinstance(o, dict):
+        return {k: json_safe(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [json_safe(v) for v in o]
+    return o
+
 def ordered(present, preferred):
     """Preferred order first, then any unexpected values alphabetically."""
     present = set(present)
     return [p for p in preferred if p in present] + sorted(v for v in present if v not in preferred)
 
 
-def parse_sales_dates(values):
-    """
-    Dates in the sales files, in two formats:
-      2026-10-31  ISO: the history up to October, and the daily feed
-      01-11-2026  day first: the monthly files (November is in the history this way)
-    Each value is read with its own format, so 01-11-2026 is 1 November, not 11 January.
-    A date in neither format is reported and its row is left out.
-    """
-    text = values.astype(str).str.strip()
-    is_iso = text.str.match(r"^\d{4}-\d{2}-\d{2}$")
-    iso = pd.to_datetime(text.where(is_iso), format="%Y-%m-%d", errors="coerce")
-    dmy = pd.to_datetime(text.where(~is_iso), format="%d-%m-%Y", errors="coerce")
-    parsed = iso.fillna(dmy)
-    unreadable = parsed.isna() & values.notna()
-    if unreadable.any():
-        examples = sorted(set(values[unreadable].astype(str)))[:5]
-        print(f"WARNING: {int(unreadable.sum())} sales rows have a date in neither format and are left out. Examples: {examples}")
-    return parsed
-
-
 def clean_sales(df):
     df = df.copy()
-    df["Date"] = parse_sales_dates(df["Date"])
-    df = df.dropna(subset=["Date"])
+    df["Date"] = pd.to_datetime(df["Date"])
     df["Branch"] = df["Branch"].astype(str).str.strip()
     df["Brand Name"] = df["Brand Name"].astype(str).str.strip()
     df = df.dropna(subset=["Brand Name", "Source"])
@@ -428,7 +417,7 @@ def main():
         return t[keys + ["net", "gross", "disc", "orders"]]
 
     def dump(path, obj):
-        raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        raw = json.dumps(json_safe(obj), separators=(",", ":"), allow_nan=False).encode("utf-8")
         with gzip.open(path, "wb", compresslevel=9) as f:
             f.write(raw)
 

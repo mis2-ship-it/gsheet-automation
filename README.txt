@@ -1,35 +1,44 @@
-THE DAILY EXECUTIVE REPORT (YESTERDAY, MONTH TO DATE, AND THE RCA)
+CANCELLATION REASONS, KPT DAY AND MONTHLY, OVERALL RATING, SSSG MONTHS, PRODUCTS AND COMMENTS
 
-WHAT IT SENDS
-  To vivek@frozenbottle.in, each morning after the nightly build (about 07:05 IST):
-  - a mail: headline figures (yesterday's net sales, orders, average order, month to date), then the cause of each change.
-    The causes are written as rules, each with its figures: volume against basket size, the largest store, channel, brand and
-    region moves, zero-sales stores, cancellation reasons and the stores behind them, discounts, ratings (one day behind sales),
-    KPT and O2D, and the month to date against last month and last year. Actions are listed at the end.
-  - the dashboard as an attachment (frozen-bottle-dashboard.html): open it in a browser. The page uses a light colour theme.
-    Filters: period (yesterday, last 7 days, month to date), region, brand, store type, source and AM. Show by store, brand,
-    region, source, store type or AM. Metric: net sales, orders, average order or discount %. Works offline; no login.
+WHAT CHANGED
+  SSSG% (sssg-monthly.js)
+    - The current month is always the later one. Choosing Jan 2025 then Nov 2026 shows "Nov 2026 against Jan 2025", with a note
+      that the months were swapped. Nov 26 against Jan 25 gives the same stores and the SSSG% for that pair.
+    - The 12-month table follows the From and To months you choose (any range from Jan 2025 to Nov 2026).
+    - The selectors are labelled "Current month" and "Compare with (base month)".
 
-FILES (repo root, next to build_exec_report.py)
-  build_exec_report.py          computes the report; writes exec-dashboard.html, exec-mail.html, exec-mail.txt, report.json
-  exec-dashboard-template.html  the dashboard (the report puts the data into it)
-  send_exec_report.py           mails the report (or writes a preview with --dry-run)
-  workflows/update-sales-dashboard.yml   the dashboard workflow, with the report steps added after the deploy (nightly only)
+  Products on cancellation (cancel.js)
+    - The RDC and Other columns are replaced by one column per cancellation reason (Out of stock, Restaurant closed,
+      Auto-disabled, Device or power, Other reasons). Each order is counted once, under its reason, from the orders file
+      joined on the invoice number. An order missing from the orders file takes the Listed flag as its reason.
 
-SETUP (once)
-  1. GitHub secrets for the repository: SMTP_HOST, SMTP_PORT (587), SMTP_USER, SMTP_PASSWORD, MAIL_FROM.
-     Use a mail account that can send (for example a Google Workspace app password, or the company's SMTP relay).
-  2. Copy the files above into the repo. Replace .github/workflows/update-sales-dashboard.yml with the new one.
-  3. Check the data folder used by the report: the workflow reads the all-stores login's data (site/_g/<all token>/data).
-     If your all-stores data is somewhere else, change the --data path in the report step.
-  4. Run the workflow once from the Actions tab (mode: nightly) and read the two steps' logs. The mail step says "Sent to ..."
-     or the missing setting it needs.
+  Products and comments (build_site.py)
+    - The build now writes valid JSON: NaN and infinity become null. The browser cannot read NaN, which is the most likely
+      reason the Products and comments section reports that the data could not be loaded. Rebuild the data to create the files
+      again. If the section still fails after a rebuild, send the browser's console message for products.json.gz.
 
-WHAT IS NOT VERIFIED HERE
-  - The real files: the tests use a fixture with hand-worked numbers. The first nightly run is the real test.
-  - The mail server: the send is tested with a stand-in server; nothing was sent from here.
-  - The paths in the workflow (the all-stores data folder, data/cancel_orders.csv.gz, data/ratings.csv, data/kpt_orders.csv).
-  - Data privacy: the mail carries all-India store sales. Confirm that this recipient is allowed to receive it.
+  KPT and O2D (kpt.js)
+    - Day tab: a daily performance section for each day of the month to date (orders, the chosen metric, the change against
+      the day before) with a chart. The brand, region, source and session tables are kept.
+    - Monthly tab (new): monthly performance for every month in the file, with a chart and the change against the month before.
+    - A metric filter (KPT P80, O2D P80, KPT over 12, O2D over 30, Orders) on both views. The page's filters apply to both.
 
-TESTS (run from the repo root)
-  python3 tests/test_build_exec_report.py (10)   node tests/test_exec_dashboard.js (25)   python3 tests/test_send_exec_report.py (4)
+  Overall rating (overall-rating.js, new)
+    - A top tab "Overall rating": Swiggy, Zomato and both together over the whole period, a monthly table and an average-rating
+      chart. The button is added by the script, as the KPT button is; index.html is not changed.
+    - Each rating tab (Swiggy, Zomato, Google) has a monthly performance table and chart: rated orders, average rating, BT,
+      Awesome, and the change against the month before.
+
+DEPLOY
+  1. Copy site/ into the site folder: sssg-monthly.js, cancel.js, kpt.js, overall-rating.js, am.js.
+     am.js now loads overall-rating.js after the rating feedback script. Nothing else in index.html changes.
+  2. Copy build_site.py into the repo root and run the nightly data build, so the Products and comments files are written again.
+
+CHECK THESE FILES AGAINST YOUR SITE
+  sssg-monthly.js, cancel.js and kpt.js were built against the copies in the project files. If your site has edited versions,
+  send them and the changes can be merged.
+
+TESTS (run from this folder; the cancellation tests need site/index.html copied in, as in the project files)
+  node tests/test_sssg_monthly.js (31)     node tests/test_kpt_views.js (16)      node tests/test_overall_rating.js (13)
+  node tests/test_cancel_reasons.js (10)   node tests/test_cancel_products.js (10)  node tests/test_cancel_tab.js (39)
+  python3 tests/test_json_safe.py (3)
