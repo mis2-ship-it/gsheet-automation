@@ -2,22 +2,22 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Frozen Bottle: daily summary</title>
 <style>
-body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#111;background:#fff}
-h1{font-size:20px;margin:0 0 4px} .sub{color:#666;font-size:13px;margin:0 0 12px}
+body{font-family:Arial,Helvetica,sans-serif;margin:16px;color:#1f2937;background:#ffffff}
+h1{font-size:20px;margin:0 0 4px;color:#111827} .sub{color:#6b7280;font-size:13px;margin:0 0 12px}
 .bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin-bottom:14px}
-.bar label{font-size:12px;color:#555;display:flex;flex-direction:column;gap:3px}
-select{padding:5px;font-size:13px;min-width:130px}
+.bar label{font-size:12px;color:#4b5563;display:flex;flex-direction:column;gap:3px}
+select{padding:5px;font-size:13px;min-width:130px;background:#ffffff;color:#111827;border:1px solid #d1d5db;border-radius:4px}
 .cards{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px}
-.card{border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:170px}
-.card .k{font-size:12px;color:#666} .card .v{font-size:20px;font-weight:bold;margin-top:2px}
+.card{border:1px solid #e5e7eb;border-radius:6px;padding:10px 14px;min-width:170px;background:#ffffff}
+.card .k{font-size:12px;color:#6b7280} .card .v{font-size:20px;font-weight:bold;margin-top:2px;color:#111827}
 .card .c{font-size:12px;margin-top:2px}
-.up{color:#0a7d2c} .down{color:#b00020}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{border-bottom:1px solid #eee;padding:6px 8px;text-align:right}
+.up{color:#15803d} .down{color:#b91c1c}
+table{border-collapse:collapse;width:100%;font-size:13px;background:#ffffff;color:#111827}
+th,td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:right}
 th:first-child,td:first-child{text-align:left}
-th{color:#555;font-weight:600;background:#fafafa}
-td.sel{font-weight:bold;background:#f3f7ff}
-.note{font-size:12px;color:#666;margin-top:10px}
+th{color:#ffffff;font-weight:600;background:#2c3e50}
+td.sel{font-weight:bold;background:#eff6ff}
+.note{font-size:12px;color:#6b7280;margin-top:10px}
 </style></head>
 <body>
 <h1>Frozen Bottle: sales summary</h1>
@@ -168,4 +168,5 @@ function init() {
 }
 window.EXEC = {compute: compute, tot: tot, passes: passes, keyOf: keyOf, valueOf: valueOf, inrJS: inrJS, DATA: DATA};
 if (typeof document !== 'undefined' && document.getElementById('table')) init();
-</script></body></html>
+</script>
+</body></html>

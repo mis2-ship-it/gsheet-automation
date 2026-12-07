@@ -6,9 +6,9 @@ WHAT IT SENDS
     The causes are written as rules, each with its figures: volume against basket size, the largest store, channel, brand and
     region moves, zero-sales stores, cancellation reasons and the stores behind them, discounts, ratings (one day behind sales),
     KPT and O2D, and the month to date against last month and last year. Actions are listed at the end.
-  - the dashboard as an attachment (frozen-bottle-dashboard.html): open it in a browser. Filters: period (yesterday, last 7 days,
-    month to date), region, brand, store type, source and AM. Show by store, brand, region, source, store type or AM. Metric:
-    net sales, orders, average order or discount %. Works offline; no login.
+  - the dashboard as an attachment (frozen-bottle-dashboard.html): open it in a browser. The page uses a light colour theme.
+    Filters: period (yesterday, last 7 days, month to date), region, brand, store type, source and AM. Show by store, brand,
+    region, source, store type or AM. Metric: net sales, orders, average order or discount %. Works offline; no login.
 
 FILES (repo root, next to build_exec_report.py)
   build_exec_report.py          computes the report; writes exec-dashboard.html, exec-mail.html, exec-mail.txt, report.json
