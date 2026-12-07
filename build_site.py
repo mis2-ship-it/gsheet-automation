@@ -65,9 +65,30 @@ def ordered(present, preferred):
     return [p for p in preferred if p in present] + sorted(v for v in present if v not in preferred)
 
 
+def parse_sales_dates(values):
+    """
+    Dates in the sales files, in two formats:
+      2026-10-31  ISO: the history up to October, and the daily feed
+      01-11-2026  day first: the monthly files (November is in the history this way)
+    Each value is read with its own format, so 01-11-2026 is 1 November, not 11 January.
+    A date in neither format is reported and its row is left out.
+    """
+    text = values.astype(str).str.strip()
+    is_iso = text.str.match(r"^\d{4}-\d{2}-\d{2}$")
+    iso = pd.to_datetime(text.where(is_iso), format="%Y-%m-%d", errors="coerce")
+    dmy = pd.to_datetime(text.where(~is_iso), format="%d-%m-%Y", errors="coerce")
+    parsed = iso.fillna(dmy)
+    unreadable = parsed.isna() & values.notna()
+    if unreadable.any():
+        examples = sorted(set(values[unreadable].astype(str)))[:5]
+        print(f"WARNING: {int(unreadable.sum())} sales rows have a date in neither format and are left out. Examples: {examples}")
+    return parsed
+
+
 def clean_sales(df):
     df = df.copy()
-    df["Date"] = pd.to_datetime(df["Date"])
+    df["Date"] = parse_sales_dates(df["Date"])
+    df = df.dropna(subset=["Date"])
     df["Branch"] = df["Branch"].astype(str).str.strip()
     df["Brand Name"] = df["Brand Name"].astype(str).str.strip()
     df = df.dropna(subset=["Brand Name", "Source"])
