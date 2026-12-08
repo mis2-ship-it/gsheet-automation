@@ -3,8 +3,6 @@ name: Metrics from the Google Sheet
 # Reads the metrics from the Google Sheet, stores them in the repository as data/metrics.json.gz, and starts the
 # dashboard build. Runs every morning (06:00 IST) and on demand from the Actions tab.
 on:
-  schedule:
-    - cron: "30 0 * * *"
   workflow_dispatch:
 
 permissions:
