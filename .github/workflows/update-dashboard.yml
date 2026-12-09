@@ -3,6 +3,11 @@ name: Update sales dashboard
 on:
   workflow_dispatch:
     inputs:
+      md_report:
+        description: "Build the MD summary now (for testing; it is not mailed)"
+        type: boolean
+        default: false
+        required: false
       mode:
         description: "nightly or live"
         default: "live"
@@ -127,15 +132,21 @@ jobs:
 
       # The MD summary for the dashboard, built before the deploy so the page can show it (nightly run only).
       # The all-stores login's folder is site/_g/<token>: the page reads data/... from there, so the summary goes in that folder.
-      - name: Build the MD summary (nightly run only)
+      - name: Build the MD summary
         id: exec_report
-        if: github.event.schedule == '30 1 * * *'
+        if: github.event.schedule == '30 1 * * *' || inputs.md_report == true
         continue-on-error: true
         run: |
-          ALL=$(python3 -c "import glob,json; print(json.load(open(glob.glob('site/**/_access.json', recursive=True)[0]))['all'])")
+          ACC=$(find . -name _access.json -not -path "./node_modules/*" | head -1)
+          echo "access file: ${ACC:-NOT FOUND}"
+          test -n "$ACC" || { echo "The access file was not found, so the MD summary cannot find the all-stores folder."; exit 1; }
+          ALL=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['all'])" "$ACC")
+          echo "all-stores folder: site/_g/$ALL"
+          ls "site/_g/$ALL" | head -30
           python3 build_exec_report.py --data "site/_g/$ALL" --cancel data/cancel_orders.csv.gz \
             --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
           cp exec-report/exec-summary.json.gz "site/_g/$ALL/exec-summary.json.gz"
+          ls -la "site/_g/$ALL/exec-summary.json.gz"
 
       - name: Deploy to app.frozenbottle.com
         uses: cloudflare/wrangler-action@v3
