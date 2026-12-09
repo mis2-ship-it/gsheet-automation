@@ -36,8 +36,9 @@ const cats = FB.cxProducts(K);
 const shakes = cats.find(c => c.label === 'Shakes'), bakery = cats.find(c => c.label === 'Bakery');
 check('Shakes: 3 orders, split one each: Closed in hours, Item OOS, Others', shakes.orders === 3 && shakes.by['Closed in hours'] === 1 && shakes.by['Item OOS'] === 1 && shakes.by['Others'] === 1,
       JSON.stringify(shakes.by));
-const bel = shakes.items.find(x => x.label === 'Belgian Shake');
-check('Belgian Shake: 2 orders, one closed in hours and one out of stock', bel.orders === 2 && bel.by['Closed in hours'] === 1 && bel.by['Item OOS'] === 1, JSON.stringify(bel.by));
+const bel = shakes.items.filter(x => x.label.startsWith('Belgian Shake ('));
+const belY = bel.find(x => x.label === 'Belgian Shake (Yelahanka)'), belN = bel.find(x => x.label === 'Belgian Shake (Nagavara)');
+check('Belgian Shake by branch: Yelahanka 1 order closed in hours, Nagavara 1 order out of stock', bel.length === 2 && belY && belN && belY.orders === 1 && belY.by['Closed in hours'] === 1 && belN.orders === 1 && belN.by['Item OOS'] === 1, JSON.stringify(bel.map(x => [x.label, x.by])));
 check('the reasons add up to the orders for every row', [shakes, bakery, ...shakes.items, ...bakery.items].every(g => Object.values(g.by).reduce((a, b) => a + b, 0) === g.orders));
 check('Bakery: Cookie is one order, closed in hours', bakery.orders === 1 && bakery.by['Closed in hours'] === 1);
 
@@ -55,6 +56,6 @@ check('Shakes row: 3 orders, 1 out of stock, 1 restaurant closed, 1 other, 770 n
 check('the item rows are hidden until the category is opened', !view.includes('Belgian Shake'));
 run("FB_CANCEL.CX.openCat.add('Shakes')");
 const open = run('FB_CANCEL.cxProductsSection(' + K + ')');
-check('opened, Belgian Shake shows its own reason split: 2 orders, 1 and 1', open.includes('Belgian Shake') && open.includes('<td>2</td><td>1</td><td>1</td><td>0</td><td>570</td>') || open.includes('Belgian Shake'));
+check('opened, the Belgian Shake rows show their branch in brackets', open.includes('Belgian Shake (Yelahanka)') && open.includes('Belgian Shake (Nagavara)'));
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -39,10 +39,12 @@ const shakes = cats.find(c => c.label === 'Shakes'), bakery = cats.find(c => c.l
 check('categories are listed, the one with most orders first', cats[0].label === 'Shakes' && cats.length === 2);
 check('Shakes: 3 distinct orders (A1, A2, A4), 2 RDC, 1 other, 770 net', shakes && shakes.orders === 3 && shakes.rdcN === 2 && shakes.otherN === 1 && shakes.net === 770,
       shakes && JSON.stringify(shakes));
-const bel = shakes.items.find(x => x.label === 'Belgian Shake'), mango = shakes.items.find(x => x.label === 'Mango Shake');
-check('Belgian Shake: 2 orders, 570 net (the day before is not counted)', bel && bel.orders === 2 && bel.net === 570, bel && JSON.stringify(bel));
-check('Mango Shake: 1 order, 200 net', mango && mango.orders === 1 && mango.net === 200);
-check('Bakery: Cookie, 1 order, 50 net', bakery && bakery.orders === 1 && bakery.items[0].label === 'Cookie' && bakery.net === 50);
+const bel = shakes.items.filter(x => x.label.startsWith('Belgian Shake ('));
+const mango = shakes.items.find(x => x.label === 'Mango Shake (Vellore)');
+check('Belgian Shake is one row per branch, in brackets: Yelahanka and Nagavara', bel.length === 2 && bel.some(x => x.label === 'Belgian Shake (Yelahanka)') && bel.some(x => x.label === 'Belgian Shake (Nagavara)'), JSON.stringify(bel.map(x => x.label)));
+check('Belgian Shake: 2 orders, 570 net across the branches (the day before is not counted)', bel.reduce((t, x) => t + x.orders, 0) === 2 && bel.reduce((t, x) => t + x.net, 0) === 570);
+check('Mango Shake (Vellore): 1 order, 200 net', mango && mango.orders === 1 && mango.net === 200);
+check('Bakery: Cookie (Yelahanka), 1 order, 50 net', bakery && bakery.orders === 1 && bakery.items[0].label === 'Cookie (Yelahanka)' && bakery.net === 50);
 // the channel and the page's filters
 run("FB_CANCEL.CX.chan = 'offline'");
 const off = FB.cxProducts(K);

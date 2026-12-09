@@ -141,7 +141,10 @@ check('the stores add up to the reason total (3)', st.reduce((t, x) => t + x.n, 
 clickReason('Item OOS');
 let rb = reasonsBlock(run('FB_CANCEL.cxView()'));
 check('a click on a reason shows its stores, and not the others', rb.includes('Yelahanka') && rb.includes('Nagavara') && !rb.includes('Vellore'));
-check('each store shows its AM, and its share of all cancels (2 of 4 = 50.0%)', rb.includes('Reazul') && rb.includes('50.0%'));
+check('each store shows its AM, its overall orders and its cancel % of them (Yelahanka 2 of 12 = 16.7%, Nagavara 1 of 5 = 20.0%)',
+  rb.includes('Reazul') && rb.includes('<td>2</td><td>12</td><td>16.7%</td>') && rb.includes('<td>1</td><td>5</td><td>20.0%</td>'));
+check('the reason row shows the overall orders of the view (24) and its cancel % (3 of 24 = 12.5%), not a share of cancels',
+  rb.includes('<td>3</td><td>24</td><td>12.5%</td>') && rb.includes('Overall orders') && rb.includes('Cancel % of overall') && !rb.includes('Share of cancels'));
 clickReason('Item OOS');
 check('a second click closes it', !reasonsBlock(run('FB_CANCEL.cxView()')).includes('Yelahanka'));
 clickReason('Others');
