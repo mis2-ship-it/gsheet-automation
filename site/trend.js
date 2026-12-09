@@ -108,9 +108,9 @@ html[data-theme="light"] body{background:#FFFFFF !important}
 html[data-theme="light"] .chg,html[data-theme="light"] .chg-kpi,html[data-theme="light"] .chg-card{background:#FFFFFF !important;color:#111827 !important;border-color:#D6DCE3 !important}
 html[data-theme="light"] .chg .chg-v{color:#111827 !important}
 html[data-theme="light"] .chg .chg-k,html[data-theme="light"] .chg-note,html[data-theme="light"] .chg-legend{color:#4B5563 !important}
-html[data-layout="mobile"] .app{max-width:480px}
-html[data-layout="desktop"] .app{max-width:1120px}
-@media (min-width:900px){html[data-layout="auto"] .app{max-width:1120px}}
+html[data-layout="mobile"] .app{max-width:390px !important;margin-left:auto !important;margin-right:auto !important;min-height:100vh;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+html[data-layout="desktop"] .app{max-width:none !important;width:100% !important;margin-left:0 !important;margin-right:0 !important;padding-left:16px;padding-right:16px;box-sizing:border-box}
+@media (min-width:900px){html[data-layout="auto"] .app{max-width:none !important;width:100% !important;padding-left:16px;padding-right:16px;box-sizing:border-box}}
 .fb-prefs{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:12px 16px 0;font-size:12px;color:var(--ink-2)}
 .fb-lbl{font-weight:600}
 .fb-seg{display:inline-flex;gap:3px;padding:3px;border-radius:10px;background:var(--line)}

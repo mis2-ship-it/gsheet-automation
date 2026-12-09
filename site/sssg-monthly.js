@@ -13,7 +13,7 @@
   const OVERALL_ONLY = ["sarjapura 3"];
   const SMM_METRICS = [["net", "Net sales"], ["orders", "Orders"], ["dis", "Dis %"], ["off", "Offline sales"], ["on", "Online sales"]];
   const SMM = {
-    a: null, b: null, from: null, to: null, metric: "net",
+    a: null, b: null, from: null, to: null, metric: "net", tm: {},
     f: { brand: "all", region: "all", type: "all", am: "all", channel: "all", store: "all" },
     amOpen: new Set(), storeOpen: new Set()
   };
@@ -30,6 +30,42 @@
   const smmLk = v => (v === null || v === undefined || !isFinite(v) ? "—" : "₹" + (v / 1e5).toFixed(2) + " L");
   const smmNum = v => (v === null || v === undefined || !isFinite(v) ? "—" : Math.round(v).toLocaleString("en-IN"));
   const smmGc = g => `<td style="color:${smmC(g)}">${smmP(g)}</td>`;
+  // Metric for the tables: Net Sales, Orders, Discount, Dis % (discount over gross) and AOV (net over orders).
+  const SMM_TM = [["net", "Net Sales"], ["orders", "Orders"], ["disc", "Discount"], ["discPct", "Dis %"], ["aov", "AOV"]];
+  const smmTMName = m => (SMM_TM.find(x => x[0] === m) || SMM_TM[0])[1];
+  const smmTMOf = key => (SMM.tm && SMM.tm[key]) || "net";
+  // The totals of some stores in one month: net, orders, discount and gross (rupees), from the per-store figures.
+  const smmZero = () => ({ net: 0, ord: 0, disc: 0, gross: 0 });
+  function smmTot(g, stores, m) {
+    const t = smmZero();
+    if (!g) return t;
+    for (const i of stores) {
+      const sm = g.stores.get(i), x = g.extra ? g.extra.get(i) : null;
+      if (sm) t.net += sm[m];
+      if (x) { t.ord += x.ord[m]; t.disc += x.disc[m]; t.gross += x.gross[m]; }
+    }
+    return t;
+  }
+  // A table's figure for a metric, from the totals (the ratios are worked out from the totals, not averaged).
+  const smmTV = (t, metric) => (metric === "orders" ? t.ord : metric === "disc" ? t.disc :
+    metric === "discPct" ? (t.gross ? (t.disc / t.gross) * 100 : null) : metric === "aov" ? (t.ord ? t.net / t.ord : null) : t.net);
+  // The growth of a metric: a percentage, or the change in points for Dis %.
+  const smmTG = (metric, cur, base) => {
+    if (cur === null || base === null || cur === undefined || base === undefined || !isFinite(cur) || !isFinite(base)) return null;
+    return metric === "discPct" ? cur - base : (base ? (cur / base - 1) * 100 : null);
+  };
+  const smmTF = (metric, v) => (v === null || v === undefined || !isFinite(v) ? "—" : metric === "orders" ? smmNum(v) :
+    metric === "discPct" ? v.toFixed(1) + "%" : smmRs(v));
+  // A growth cell. For Dis % a rise is a worse result, so it shows red.
+  const smmTGc = (metric, g, bold) => {
+    if (g === null || g === undefined || !isFinite(g)) return `<td style="color:var(--ink-2)">—</td>`;
+    const good = metric === "discPct" ? g <= 0 : g >= 0;
+    const txt = metric === "discPct" ? (g >= 0 ? "+" : "−") + Math.abs(g).toFixed(1) + " pts" : smmP(g);
+    return `<td style="color:${good ? "var(--up)" : "var(--down)"}">${bold ? "<b>" + txt + "</b>" : txt}</td>`;
+  };
+  // The metric choice of one table, on its own row.
+  const smmTMSel = (key, metric) => `<div class="smm-tm"><label class="mt-f"><span class="muted">Metric</span><select data-smm-tm="${key}">` +
+    SMM_TM.map(([v, l]) => `<option value="${v}"${v === metric ? " selected" : ""}>${l}</option>`).join("") + `</select></label></div>`;
   const smmMax = () => smmMonOf(M.last_day);
   const smmOff = () => M.sources.indexOf("In Store");
   const smmSess = idx => String((M.sessions || [])[idx] || "Unknown").trim() || "Unknown";
@@ -188,7 +224,7 @@
     return num;
   }
   // A store's brand-by-channel figures for Month X and Month Y, under the filters.
-  function smmStoreDetail(i, X, Y, f) {
+  function smmStoreDetail(i, X, Y, f, metric) {
     const off = smmOff(), rows = STORE_ROWS.get(i) || [];
     const cell = {};
     for (const r of rows) {
@@ -196,13 +232,15 @@
       const mi = smmMonOf(r[0]);
       if (mi !== X && mi !== Y) continue;
       const k = r[2] + "|" + (r[5] === off ? "off" : "on");
-      const c = cell[k] || (cell[k] = { x: 0, y: 0 });
-      if (mi === X) c.x += r[7] / 100; else c.y += r[7] / 100;
+      const c = cell[k] || (cell[k] = { x: smmZero(), y: smmZero() });
+      const v = mi === X ? c.x : c.y;
+      v.net += r[7] / 100; v.ord += r[10]; v.disc += r[9] / 100; v.gross += r[8] / 100;
     }
     const brands = [...new Set(Object.keys(cell).map(k => +k.split("|")[0]))].sort((p, q) => p - q);
-    const pair = c => `<td>${smmRs(c.y)}</td><td>${smmRs(c.x)}</td>${smmGc(smmPct(c.x, c.y))}`;
+    const pair = c => `<td>${smmTF(metric, smmTV(c.y, metric))}</td><td>${smmTF(metric, smmTV(c.x, metric))}</td>` +
+      smmTGc(metric, smmTG(metric, smmTV(c.x, metric), smmTV(c.y, metric)));
     const body = brands.map(b => {
-      const o = cell[b + "|off"] || { x: 0, y: 0 }, n = cell[b + "|on"] || { x: 0, y: 0 };
+      const o = cell[b + "|off"] || { x: smmZero(), y: smmZero() }, n = cell[b + "|on"] || { x: smmZero(), y: smmZero() };
       return `<tr><td>${smmEsc(smmBrand(b))}</td>${pair(o)}${pair(n)}</tr>`;
     }).join("");
     return `<div class="scroll"><table class="tbl"><thead><tr><th>Brand</th><th>Offline: ${smmLabel(Y)}</th>` +
@@ -229,7 +267,8 @@
     if (kind === "sssg") cells.push(plain("b", "Compare with (base month)", months, SMM.b), plain("from", "Chart from", months, SMM.from),
       plain("to", "Chart to", months, SMM.to), plain("metric", "Chart metric", SMM_METRICS, SMM.metric));
     cells.push(sel("am", "AM", (M.ams || []).map((a, i) => [i, a]), SMM.f.am));
-    return `<div class="smm-bar"><div class="smm-row">${cells.join("")}</div></div>`;
+    const note = kind === "sssg" ? `<p class="sub">Current month ends the 12 months shown; Compare with starts them; Chart from and Chart to set any range. Every table below follows these.</p>` : "";
+    return `<div class="smm-bar"><div class="smm-row">${cells.join("")}</div>${note}</div>`;
   }
 
   // The chart: the live base (stores with sales in Month B) over the chosen months, for the chosen metric, with the growth on
@@ -258,48 +297,59 @@
     const A = SMM.a, B = SMM.b, f = SMM.f;
     const all = smmAll(f);
     const { same, liveY } = smmSame(all, A, B);
-    const total = smmGroupRow(all, same, A, B);
+    // Summary: the live and same stores, the metric of the same stores in each month, and its growth.
+    const mS = smmTMOf("summary");
+    const sumB = smmTV(smmTot(all, same, B), mS), sumA = smmTV(smmTot(all, same, A), mS);
     const summary = smmTable(["Measure", "Value"], [
       `<tr><td>Live stores in ${smmLabel(B)} (the base)</td><td>${smmNum(liveY.length)}</td></tr>`,
       `<tr><td>Same stores (sales in both months)</td><td>${smmNum(same.length)}</td></tr>`,
-      `<tr><td>Sales of the same stores, ${smmLabel(B)}</td><td>${smmRs(total.y)}</td></tr>`,
-      `<tr><td>Sales of the same stores, ${smmLabel(A)}</td><td>${smmRs(total.x)}</td></tr>`,
-      `<tr><td><b>SSSG% (${smmLabel(A)} against ${smmLabel(B)})</b></td><td style="color:${smmC(total.growth)}"><b>${smmP(total.growth)}</b></td></tr>`
+      `<tr><td>${smmTMName(mS)} of the same stores, ${smmLabel(B)}</td><td>${smmTF(mS, sumB)}</td></tr>`,
+      `<tr><td>${smmTMName(mS)} of the same stores, ${smmLabel(A)}</td><td>${smmTF(mS, sumA)}</td></tr>`,
+      `<tr><td><b>${mS === "discPct" ? "Change in Dis %" : "SSSG%"} (${smmLabel(A)} against ${smmLabel(B)})</b></td>` +
+        smmTGc(mS, smmTG(mS, sumA, sumB), true) + `</tr>`
     ]);
-    const groupTable = (title, keyOf, nameOf) => {
-      const g = smmPass(f, keyOf, false);
-      const rows = [...g.keys()].map(k => ({ k, name: nameOf(k), r: smmGroupRow(g.get(k), same, A, B) }))
-        .sort((p, q) => q.r.y - p.r.y)
-        .map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmNum(x.r.count)}</td><td>${smmRs(x.r.y)}</td><td>${smmRs(x.r.x)}</td>${smmGc(x.r.growth)}</tr>`);
-      return `<h2>${title}</h2>` + smmTable(["", "Stores", smmLabel(B), smmLabel(A), "SSSG %"], rows);
+    // A group table (brand, region, source, session): the stores in Month B, the metric in B and A, and its growth.
+    const grp = (key, title, keyOf, nameOf) => {
+      const m = smmTMOf(key), g = smmPass(f, keyOf, true);
+      const rows = [...g.keys()].map(k => {
+        const x = g.get(k), stores = [...x.stores.keys()];
+        const count = stores.filter(i => x.stores.get(i)[B] > 0).length;
+        const y = smmTV(smmTot(x, same, B), m), v = smmTV(smmTot(x, same, A), m);
+        return { name: nameOf(k), count, y, v, g: smmTG(m, v, y), sort: y || 0 };
+      }).sort((p, q) => q.sort - p.sort)
+        .map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmNum(x.count)}</td><td>${smmTF(m, x.y)}</td><td>${smmTF(m, x.v)}</td>${smmTGc(m, x.g)}</tr>`);
+      return `<h2>${title}</h2>${smmTMSel(key, m)}` + smmTable(["", "Stores", smmLabel(B), smmLabel(A), m === "discPct" ? "Change (pts)" : "SSSG %"], rows);
     };
     const off = smmOff();
-    const brandT = groupTable("By brand", r => r[2], k => smmBrand(k));
-    const regionT = groupTable("By region", r => r[4], k => M.regions[k]);
-    const sourceT = groupTable("By source", r => (r[5] === off ? "offline" : "online"),
+    const brandT = grp("brand", "By brand", r => r[2], k => smmBrand(k));
+    const regionT = grp("region", "By region", r => r[4], k => M.regions[k]);
+    const sourceT = grp("source", "By source", r => (r[5] === off ? "offline" : "online"),
       k => (k === "offline" ? "Offline (In Store)" : "Online (other sources)"));
-    const sessionT = groupTable("Session-wise performance", r => smmSess(r[6]), k => k);
+    const sessionT = grp("session", "Session-wise performance", r => smmSess(r[6]), k => k);
     // AM: each manager opens to its stores; each store opens to its brand-by-source figures.
-    const amG = smmPass(f, (r, s) => s.a, false);
+    const mA = smmTMOf("am"), amG = smmPass(f, (r, s) => s.a, true);
     const amRows = [];
     for (const [a, g] of [...amG.entries()].sort((p, q) => q[1].net[A] - p[1].net[A])) {
-      const r = smmGroupRow(g, same, A, B);
+      const stores = [...g.stores.keys()];
+      const count = stores.filter(i => g.stores.get(i)[B] > 0).length;
+      const y = smmTV(smmTot(g, same, B), mA), v = smmTV(smmTot(g, same, A), mA);
       const open = SMM.amOpen.has(a);
       amRows.push(`<tr class="ins-am"><td><button data-smm-am="${a}">${open ? "▾" : "▸"} ${smmEsc(M.ams[a] || "Unassigned")}</button></td>` +
-        `<td>${smmNum(r.count)}</td><td>${smmRs(r.y)}</td><td>${smmRs(r.x)}</td>${smmGc(r.growth)}</tr>`);
+        `<td>${smmNum(count)}</td><td>${smmTF(mA, y)}</td><td>${smmTF(mA, v)}</td>${smmTGc(mA, smmTG(mA, v, y))}</tr>`);
       if (open) {
         for (const [i, sm] of [...all.stores.entries()].filter(([i]) => smmStoreById(i).a === a)) {
           if (sm[B] <= 0 && sm[A] <= 0) continue;
-          const name = smmStoreById(i).name;
-          const sOpen = SMM.storeOpen.has(i);
+          const name = smmStoreById(i).name, sOpen = SMM.storeOpen.has(i);
+          const sy = smmTV(smmTot(all, [i], B), mA), sv = smmTV(smmTot(all, [i], A), mA);
           amRows.push(`<tr class="ins-st"><td><button data-smm-store="${i}">${sOpen ? "▾" : "▸"} ${smmEsc(name)}</button></td>` +
-            `<td>${sm[B] > 0 ? "1" : "0"}</td><td>${smmRs(sm[B])}</td><td>${smmRs(sm[A])}</td>${smmGc(sm[B] > 0 && sm[A] > 0 ? smmPct(sm[A], sm[B]) : null)}</tr>`);
-          if (sOpen) amRows.push(`<tr class="ins-st"><td colspan="5">${smmStoreDetail(i, A, B, f)}</td></tr>`);
+            `<td>${sm[B] > 0 ? "1" : "0"}</td><td>${smmTF(mA, sy)}</td><td>${smmTF(mA, sv)}</td>` +
+            smmTGc(mA, sm[B] > 0 && sm[A] > 0 ? smmTG(mA, sv, sy) : null) + `</tr>`);
+          if (sOpen) amRows.push(`<tr class="ins-st"><td colspan="5">${smmStoreDetail(i, A, B, f, mA)}</td></tr>`);
         }
       }
     }
     const amT = `<h2>By area manager</h2><p class="sub">Click a manager to see its stores. Click a store to see its brand and source figures.</p>` +
-      smmTable(["Area manager / store", "Stores", smmLabel(B), smmLabel(A), "SSSG %"], amRows);
+      smmTMSel("am", mA) + smmTable(["Area manager / store", "Stores", smmLabel(B), smmLabel(A), mA === "discPct" ? "Change (pts)" : "SSSG %"], amRows);
     // Chart: the live base over the chosen months, for the chosen metric, with the growth on the same month last year.
     const metric = SMM.metric || "net";
     const metricName = (SMM_METRICS.find(x => x[0] === metric) || SMM_METRICS[0])[1];
@@ -314,23 +364,27 @@
     const chart = `<h2>Live stores: ${smmEsc(metricName)} and growth</h2>` +
       `<p class="sub">The stores live in ${smmLabel(B)}. Growth is against the same month last year${metric === "dis" ? " (in points for Dis %)" : ""}.</p>` +
       smmChart(pts, metric);
-    // Store-wise performance, after the chart.
-    const storeRows = [...all.stores.entries()].map(([i, sm]) => {
-      const s = smmStoreById(i), b = sm[B], a = sm[A];
-      return { name: s.name, region: M.regions[s.region] || s.region || "", am: (M.ams || [])[s.a] || "Unassigned", b, a,
-               g: b > 0 && a > 0 ? smmPct(a, b) : null, status: b > 0 && a <= 0 ? "Closed in " + smmShort(A) : b <= 0 && a > 0 ? "New in " + smmShort(A) : "Live" };
-    }).filter(x => x.b > 0 || x.a > 0).sort((p, q) => (q.g === null ? -1e9 : q.g) - (p.g === null ? -1e9 : p.g));
-    const storeT = `<h2>Store-wise performance</h2><p class="sub">Every store with sales in either month, under the filters. Ranked by SSSG%.</p>` +
-      smmTable(["Store", "Region", "AM", smmLabel(B), smmLabel(A), "SSSG %", "Status"],
-        storeRows.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.region)}</td><td>${smmEsc(x.am)}</td><td>${smmRs(x.b)}</td><td>${smmRs(x.a)}</td>${smmGc(x.g)}<td>${smmEsc(x.status)}</td></tr>`));
+    // Store-wise performance, after the chart: every store with sales in either month, ranked by its growth.
+    const mT = smmTMOf("store");
+    const storeRows = [...all.stores.entries()].filter(([, sm]) => sm[B] > 0 || sm[A] > 0).map(([i, sm]) => {
+      const s = smmStoreById(i), by = smmTV(smmTot(all, [i], B), mT), av = smmTV(smmTot(all, [i], A), mT);
+      const b = sm[B], a = sm[A];
+      return { name: s.name, region: M.regions[s.region] || s.region || "", am: (M.ams || [])[s.a] || "Unassigned", by, av,
+               g: b > 0 && a > 0 ? smmTG(mT, av, by) : null, status: b > 0 && a <= 0 ? "Closed in " + smmShort(A) : b <= 0 && a > 0 ? "New in " + smmShort(A) : "Live" };
+    }).sort((p, q) => (q.g === null ? -1e9 : q.g) - (p.g === null ? -1e9 : p.g));
+    const storeT = `<h2>Store-wise performance</h2><p class="sub">Every store with sales in either month, under the filters. Ranked by growth.</p>` +
+      smmTMSel("store", mT) + smmTable(["Store", "Region", "AM", smmLabel(B), smmLabel(A), mT === "discPct" ? "Change (pts)" : "SSSG %", "Status"],
+        storeRows.map(x => `<tr><td>${smmEsc(x.name)}</td><td>${smmEsc(x.region)}</td><td>${smmEsc(x.am)}</td><td>${smmTF(mT, x.by)}</td>` +
+          `<td>${smmTF(mT, x.av)}</td>${smmTGc(mT, x.g)}<td>${smmEsc(x.status)}</td></tr>`));
+    const mTr = smmTMOf("trend");
     return `<section class="block"><h2>SSSG%: ${smmLabel(A)} against ${smmLabel(B)}</h2>` +
       `<p class="sub">Same stores: stores with sales in both months, under the filters. Sarjapura 3 counts in the overall view only.${SMM.swapped ? " The two months were swapped, so the current month is the later one." : ""}</p>` +
-      summary + `</section>` +
+      smmTMSel("summary", mS) + summary + `</section>` +
       `<section class="block">${brandT}</section><section class="block">${regionT}</section>` +
       `<section class="block">${sourceT}</section><section class="block">${sessionT}</section>` +
       `<section class="block">${amT}</section>` +
       `<section class="block">${chart}</section>` +
-      `<section class="block"><h2>SSSG% and YoY%: the months selected above</h2>${smmTrend12(all, SMM.from, SMM.to)}</section>` +
+      `<section class="block"><h2>SSSG% and YoY%: the months selected above</h2>${smmTMSel("trend", mTr)}${smmTrend12(all, SMM.from, SMM.to, mTr)}</section>` +
       `<section class="block">${storeT}</section>`;
   }
 
@@ -491,20 +545,23 @@
     for (const [, sm] of all.stores) if (sm[m] > 0 && sm[m - 12] > 0) { thisY += sm[m]; lastY += sm[m - 12]; }
     return { thisY, lastY };
   }
-  // The last 12 months, for the SSSG tab: the same stores (this year, last year, SSSG %), and the total sales (this year, last
-  // year, YoY %). Months with no last year (before January 2025) show a dash.
-  function smmTrend12(all, from, to) {
-    const rows = [];
+  // The months from..to, for the SSSG tab, for the chosen metric: the same stores (this year, last year, growth) and the total
+  // (this year, last year, growth). Months with no last year (before January 2025) show a dash.
+  function smmTrend12(all, from, to, metric) {
+    const rows = [], allStores = [...all.stores.keys()], pts = metric === "discPct";
     for (let m = Math.max(0, from); m <= Math.min(to, smmMax()); m++) {
       const ly = m - 12 >= 0;
-      const same = ly ? smmSameYear(all, m) : { thisY: 0, lastY: 0 };
-      const sssg = ly && same.lastY ? smmPct(same.thisY, same.lastY) : null;
-      const totLast = ly ? all.net[m - 12] : null;
-      const yoy = ly && totLast ? smmPct(all.net[m], totLast) : null;
-      rows.push(`<tr><td>${smmLabel(m)}</td><td>${ly ? smmRs(same.thisY) : "—"}</td><td>${ly ? smmRs(same.lastY) : "—"}</td>${smmGc(sssg)}` +
-        `<td>${ly ? smmRs(totLast) : "—"}</td><td>${smmRs(all.net[m])}</td>${smmGc(yoy)}</tr>`);
+      const same = ly ? allStores.filter(i => { const sm = all.stores.get(i); return sm[m] > 0 && sm[m - 12] > 0; }) : [];
+      const thisY = ly ? smmTV(smmTot(all, same, m), metric) : null;
+      const lastY = ly ? smmTV(smmTot(all, same, m - 12), metric) : null;
+      const totLast = ly ? smmTV(smmTot(all, allStores, m - 12), metric) : null;
+      const totThis = smmTV(smmTot(all, allStores, m), metric);
+      rows.push(`<tr><td>${smmLabel(m)}</td><td>${ly ? smmTF(metric, thisY) : "—"}</td><td>${ly ? smmTF(metric, lastY) : "—"}</td>` +
+        `${smmTGc(metric, ly ? smmTG(metric, thisY, lastY) : null)}<td>${ly ? smmTF(metric, totLast) : "—"}</td>` +
+        `<td>${smmTF(metric, totThis)}</td>${smmTGc(metric, ly ? smmTG(metric, totThis, totLast) : null)}</tr>`);
     }
-    return smmTable(["Month", "Same stores: this year", "Same stores: last year", "SSSG %", "Total: last year", "Total: this year", "YoY %"], rows);
+    return smmTable(["Month", "Same stores: this year", "Same stores: last year", pts ? "Change (pts)" : "SSSG %",
+      "Total: last year", "Total: this year", pts ? "Change (pts)" : "YoY %"], rows);
   }
   // The last 12 months, for the Monthly Presentation: the trading stores, the total sales (this year, last year, YoY %), the same
   // stores (this year, last year, SSSG %) and the change against the month before.
@@ -561,12 +618,14 @@
 
   document.addEventListener("change", e => {
     const t = e.target;
+    if (t && t.dataset && t.dataset.smmTm !== undefined) { SMM.tm[t.dataset.smmTm] = t.value; render(); return; }
     if (!t || !t.dataset || t.dataset.smm === undefined) return;
     const k = t.dataset.smm, v = t.value;
-    if (["a", "b", "from", "to"].includes(k)) {
-      SMM[k] = +v;
-      if (SMM.from > SMM.to) SMM.to = SMM.from;
-    } else if (k === "metric") {
+    if (k === "a") { SMM.a = +v; SMM.to = SMM.a; SMM.from = Math.max(0, SMM.a - 11); }
+    else if (k === "b") { SMM.b = +v; SMM.from = Math.min(SMM.b, SMM.to); }
+    else if (k === "from") { SMM.from = +v; if (SMM.from > SMM.to) SMM.to = SMM.from; }
+    else if (k === "to") { SMM.to = +v; if (SMM.from > SMM.to) SMM.from = SMM.to; }
+    else if (k === "metric") {
       SMM.metric = v;
     } else if (k === "am") {
       SMM.f.am = v;
