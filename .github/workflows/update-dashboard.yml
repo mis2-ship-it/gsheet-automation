@@ -153,7 +153,7 @@ jobs:
           ALL=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['all'])" "$ACC")
           echo "all-stores folder: site/_g/$ALL"
           ls "site/_g/$ALL" | head -30
-          python3 build_exec_report.py --data "site/_g/$ALL" --cancel data/cancel_orders.csv.gz \
+          python3 md_report/build_exec_report.py --data "site/_g/$ALL" --cancel data/cancel_orders.csv.gz \
             --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
           cp exec-report/exec-summary.json.gz "site/_g/$ALL/exec-summary.json.gz"
           ls -la "site/_g/$ALL/exec-summary.json.gz"
@@ -170,10 +170,8 @@ jobs:
         if: (github.event.schedule == '30 1 * * *' || inputs.md_mail == true) && steps.exec_report.outcome == 'success'
         continue-on-error: true
         env:
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
-          MAIL_FROM: ${{ secrets.MAIL_FROM }}
-        run: python3 send_exec_report.py --dir exec-report --to "${{ inputs.md_mail_to || 'vivek@frozenbottle.in' }}"
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          EMAIL_CC: ${{ secrets.EMAIL_CC }}
+        run: python3 md_report/send_exec_report.py --dir exec-report --to "${{ inputs.md_mail_to || 'vivek@frozenbottle.in' }}"
 
