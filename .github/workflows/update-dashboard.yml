@@ -8,6 +8,16 @@ on:
         type: boolean
         default: false
         required: false
+      md_mail:
+        description: "Build the MD summary and mail it now"
+        type: boolean
+        default: false
+        required: false
+      md_mail_to:
+        description: "Recipient for the MD mail (leave empty for Vivek)"
+        type: string
+        default: ""
+        required: false
       mode:
         description: "nightly or live"
         default: "live"
@@ -134,7 +144,7 @@ jobs:
       # The all-stores login's folder is site/_g/<token>: the page reads data/... from there, so the summary goes in that folder.
       - name: Build the MD summary
         id: exec_report
-        if: github.event.schedule == '30 1 * * *' || inputs.md_report == true
+        if: github.event.schedule == '30 1 * * *' || inputs.md_report == true || inputs.md_mail == true
         continue-on-error: true
         run: |
           ACC=$(find . -name _access.json -not -path "./node_modules/*" | head -1)
@@ -156,8 +166,8 @@ jobs:
           command: pages deploy site --project-name=frozenbottle-sales --branch=main
 
       # The report by email to Vivek (nightly run only). Runs only if the report was built; cannot block the deploy.
-      - name: Mail the report to Vivek (nightly run only)
-        if: github.event.schedule == '30 1 * * *' && steps.exec_report.outcome == 'success'
+      - name: Mail the report
+        if: (github.event.schedule == '30 1 * * *' || inputs.md_mail == true) && steps.exec_report.outcome == 'success'
         continue-on-error: true
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
@@ -165,4 +175,5 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
-        run: python3 send_exec_report.py --dir exec-report --to vivek@frozenbottle.in
+        run: python3 send_exec_report.py --dir exec-report --to "${{ inputs.md_mail_to || 'vivek@frozenbottle.in' }}"
+
