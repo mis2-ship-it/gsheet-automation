@@ -74,7 +74,14 @@ def fmt_day(d):
 
 
 def day_of(value):
-    return (dt.date.fromisoformat(str(value).strip()[:10]) - EPOCH).days
+    """The day index of a date written as 2026-11-20, 20-11-2026 or 20/11/2026 (with or without a time)."""
+    s = str(value).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d"):
+        try:
+            return (dt.datetime.strptime(s, fmt).date() - EPOCH).days
+        except ValueError:
+            pass
+    raise ValueError(f"unreadable date: {value!r}")
 
 
 def month_bounds(d):
@@ -142,18 +149,25 @@ class Names:
 def load_cancels(path):
     if not path or not os.path.exists(path):
         return None
-    out = []
+    out, skipped = [], 0
     for row in read_table(path):
+        try:
+            d = day_of(row["Date"])
+        except (KeyError, ValueError):
+            skipped += 1
+            continue
         bucket = (row.get("Bucket") or "").strip() or "Others"
-        out.append({"d": day_of(row["Date"]), "store": (row.get("Branch") or "").strip() or "Unmatched",
+        out.append({"d": d, "store": (row.get("Branch") or "").strip() or "Unmatched",
                     "bucket": bucket, "listed": (row.get("Listed") or "").strip() == "Yes"})
+    if skipped:
+        print(f"cancel file: {skipped} row(s) with an unreadable date were left out")
     return out
 
 
 def load_ratings(path):
     if not path or not os.path.exists(path):
         return None
-    out = []
+    out, skipped = [], 0
     for row in read_table(path):
         if (row.get("Platform") or "").strip() not in ("Swiggy", "Zomato"):
             continue
@@ -161,10 +175,14 @@ def load_ratings(path):
             continue
         try:
             rating = float(row.get("Avg Rating"))
-        except (TypeError, ValueError):
+            d = day_of(row["Date"])
+        except (KeyError, TypeError, ValueError):
+            skipped += 1
             continue
-        out.append({"d": day_of(row["Date"]), "rating": rating, "group": (row.get("Comments Group") or "").strip(),
+        out.append({"d": d, "rating": rating, "group": (row.get("Comments Group") or "").strip(),
                     "item": (row.get("Item Name") or "").strip(), "store": (row.get("Store Name") or "").strip()})
+    if skipped:
+        print(f"ratings file: {skipped} row(s) left out (unreadable date or rating)")
     return out
 
 
