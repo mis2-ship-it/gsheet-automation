@@ -173,6 +173,7 @@ def main():
     ap.add_argument("--cancel-items", help="data/cancel_items.csv.gz: cut to each login's stores")
     ap.add_argument("--product", help="data/product: the day files of the product sales, cut to each login's stores")
     ap.add_argument("--target", help="data/target.csv.gz: the monthly targets, cut to each login's stores")
+    ap.add_argument("--daily-target", help="data/daily_target.csv.gz: the company's daily targets (all-stores login only)")
     ap.add_argument("--food-cost", help="data/food_cost_monthly.json.gz: cut to each login's stores")
     ap.add_argument("--ratings-items", help="data/ratings_items.json.gz: company-level, the all-stores login only")
     ap.add_argument("--discounts")
@@ -246,6 +247,10 @@ def main():
             product_for_group(args.product, os.path.join(out, "product_items.csv.gz"), stores)
         if args.target and os.path.exists(args.target):
             target_for_group(args.target, os.path.join(out, "target.csv.gz"), stores)
+        if args.daily_target and os.path.exists(args.daily_target) and stores is None:
+            os.makedirs(out, exist_ok=True)
+            shutil.copyfile(args.daily_target, os.path.join(out, "daily_target.csv.gz"))
+            print("daily target: all-stores login only")
         if args.food_cost and os.path.exists(args.food_cost):
             food_cost_for_group(args.food_cost, os.path.join(out, "food_cost_monthly.json.gz"), stores)
         if args.ratings_items and os.path.exists(args.ratings_items) and stores is None:
