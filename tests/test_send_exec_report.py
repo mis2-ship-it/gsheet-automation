@@ -1,107 +1,121 @@
-"""The mail: the message's headers, the two body parts and the dashboard attachment; the dry run; the send (with a stand-in for the
-mail server, so nothing is sent); and what happens when a setting or a file is missing. Run: python3 tests/test_send_exec_report.py"""
-import sys
-sys.dont_write_bytecode = True   # no __pycache__ folder next to the scripts
-import email
+"""The MD summary mail: the same secrets and Gmail settings as the live dashboard mail (EMAIL_USER, EMAIL_PASS, EMAIL_CC).
+Run from md_report: python3 tests/test_send_exec_report.py"""
 import json
 import os
-import shutil
+import pathlib
 import sys
 import tempfile
 import unittest
 from email import policy
-from pathlib import Path
+from email.parser import BytesParser
+from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
+sys.dont_write_bytecode = True
+HERE = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(HERE))
 import send_exec_report as S  # noqa: E402
+
+MAIL_KEYS = ["EMAIL_USER", "EMAIL_PASS", "EMAIL_CC", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM"]
 
 
 class FakeSMTP:
-    calls = []
+    created = []
 
     def __init__(self, host, port, timeout=None):
-        FakeSMTP.calls.append(("connect", host, port))
+        self.host, self.port = host, port
+        self.logins, self.sent, self.tls = [], [], False
+        FakeSMTP.created.append(self)
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *a):
+    def __exit__(self, *exc):
         return False
 
     def starttls(self, context=None):
-        FakeSMTP.calls.append(("starttls",))
+        self.tls = True
 
     def login(self, user, password):
-        FakeSMTP.calls.append(("login", user, password))
+        self.logins.append((user, password))
 
     def send_message(self, msg):
-        FakeSMTP.calls.append(("send", msg["To"], msg["Subject"]))
+        self.sent.append(msg)
 
 
-class Mail(unittest.TestCase):
+def report_folder(root):
+    folder = pathlib.Path(root) / "exec-report"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "report.json").write_text(json.dumps({"day_label": "20 Nov 2026"}), encoding="utf-8")
+    (folder / "exec-mail.txt").write_text("Yesterday: net sales up.", encoding="utf-8")
+    (folder / "exec-mail.html").write_text("<p>Yesterday: net sales up.</p>", encoding="utf-8")
+    (folder / "exec-dashboard.html").write_text("<html>dashboard</html>", encoding="utf-8")
+    return folder
+
+
+class SendExecReport(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.folder = self.tmp / "exec-report"
-        self.folder.mkdir()
-        (self.folder / "exec-mail.txt").write_text("Net sales ₹13,000\n\nACTIONS\n- check Gamma\n", encoding="utf-8")
-        (self.folder / "exec-mail.html").write_text("<html><body><li>Net sales ₹13,000</li></body></html>", encoding="utf-8")
-        (self.folder / "exec-dashboard.html").write_text("<html><script>const DATA = {};</script></html>", encoding="utf-8")
-        (self.folder / "report.json").write_text(json.dumps({"day_label": "20 Nov 2026"}), encoding="utf-8")
-        self.saved = {k: os.environ.get(k) for k in ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASSWORD", "MAIL_FROM"]}
-        for k in self.saved:
-            os.environ.pop(k, None)
-        FakeSMTP.calls = []
+        self.tmp = tempfile.mkdtemp()
+        self.folder = report_folder(self.tmp)
+        self.saved = {k: os.environ.pop(k) for k in MAIL_KEYS if k in os.environ}
+        FakeSMTP.created = []
 
     def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-        for k, v in self.saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+        for k in MAIL_KEYS:
+            os.environ.pop(k, None)
+        os.environ.update(self.saved)
 
-    def test_the_mail_has_its_headers_both_bodies_and_the_dashboard(self):
-        eml = self.tmp / "preview.eml"
-        rc = S.main(["--dir", str(self.folder), "--dry-run", "--eml", str(eml)])
-        self.assertEqual(rc, 0)
-        msg = email.message_from_bytes(eml.read_bytes(), policy=policy.default)
+    def run_main(self, *args):
+        with mock.patch("smtplib.SMTP", FakeSMTP):
+            return S.main(["--dir", str(self.folder), *args])
+
+    def test_dry_run_writes_the_mail_and_sends_nothing(self):
+        eml = pathlib.Path(self.tmp) / "preview.eml"
+        self.assertEqual(self.run_main("--dry-run", "--eml", str(eml), "--to", "vivek@frozenbottle.in"), 0)
+        msg = BytesParser(policy=policy.default).parsebytes(eml.read_bytes())
         self.assertEqual(msg["To"], "vivek@frozenbottle.in")
         self.assertIn("20 Nov 2026", msg["Subject"])
-        self.assertIn("ACTIONS", msg.get_body(preferencelist=("plain",)).get_content())
-        self.assertIn("Net sales", msg.get_body(preferencelist=("html",)).get_content())
-        names = [p.get_filename() for p in msg.iter_attachments()]
-        self.assertEqual(names, [S.ATTACHMENT])
+        self.assertIsNone(msg["Cc"])
+        self.assertIn("frozen-bottle-dashboard.html", [p.get_filename() for p in msg.iter_attachments()])
+        self.assertEqual(FakeSMTP.created, [])
 
-    def test_the_send_logs_in_with_the_secrets_and_sends_to_vivek(self):
-        os.environ.update({"SMTP_HOST": "smtp.example.com", "SMTP_USER": "reports@frozenbottle.in", "SMTP_PASSWORD": "secret",
-                           "MAIL_FROM": "reports@frozenbottle.in"})
-        real = S.smtplib.SMTP
-        S.smtplib.SMTP = FakeSMTP
-        try:
-            rc = S.main(["--dir", str(self.folder)])
-        finally:
-            S.smtplib.SMTP = real
-        self.assertEqual(rc, 0)
-        self.assertEqual(FakeSMTP.calls[0], ("connect", "smtp.example.com", 587))
-        self.assertIn(("starttls",), FakeSMTP.calls)
-        self.assertIn(("login", "reports@frozenbottle.in", "secret"), FakeSMTP.calls)
-        sent = [c for c in FakeSMTP.calls if c[0] == "send"]
-        self.assertEqual(sent[0][1], "vivek@frozenbottle.in")
+    def test_sends_with_the_live_mail_secrets_through_gmail(self):
+        os.environ.update({"EMAIL_USER": "dashboard@frozenbottle.in", "EMAIL_PASS": "app-pass"})
+        self.assertEqual(self.run_main("--to", "vivek@frozenbottle.in"), 0)
+        (conn,) = FakeSMTP.created
+        self.assertEqual((conn.host, conn.port), ("smtp.gmail.com", 587))
+        self.assertTrue(conn.tls)
+        self.assertEqual(conn.logins, [("dashboard@frozenbottle.in", "app-pass")])
+        (msg,) = conn.sent
+        self.assertEqual(msg["From"], "dashboard@frozenbottle.in")
+        self.assertEqual(msg["To"], "vivek@frozenbottle.in")
+        self.assertIsNone(msg["Cc"])
 
-    def test_without_the_settings_nothing_is_sent(self):
-        real = S.smtplib.SMTP
-        S.smtplib.SMTP = FakeSMTP
-        try:
-            rc = S.main(["--dir", str(self.folder)])
-        finally:
-            S.smtplib.SMTP = real
+    def test_email_cc_is_copied_on_the_mail(self):
+        os.environ.update({"EMAIL_USER": "dashboard@frozenbottle.in", "EMAIL_PASS": "app-pass",
+                           "EMAIL_CC": "ops@frozenbottle.in; finance@frozenbottle.in"})
+        self.assertEqual(self.run_main("--to", "vivek@frozenbottle.in"), 0)
+        (msg,) = FakeSMTP.created[0].sent
+        self.assertEqual(msg["Cc"], "ops@frozenbottle.in, finance@frozenbottle.in")
+
+    def test_missing_secrets_are_named_and_nothing_is_sent(self):
+        rc = self.run_main("--to", "vivek@frozenbottle.in")
         self.assertEqual(rc, 2)
-        self.assertEqual(FakeSMTP.calls, [])
+        self.assertEqual(FakeSMTP.created, [])
 
-    def test_a_missing_report_file_stops_it(self):
-        (self.folder / "exec-dashboard.html").unlink()
-        self.assertEqual(S.main(["--dir", str(self.folder), "--dry-run", "--eml", str(self.tmp / "x.eml")]), 1)
+    def test_only_the_password_missing_is_named(self):
+        os.environ["EMAIL_USER"] = "dashboard@frozenbottle.in"
+        out = []
+        with mock.patch("builtins.print", side_effect=lambda *a, **k: out.append(" ".join(map(str, a)))):
+            self.assertEqual(self.run_main("--to", "vivek@frozenbottle.in"), 2)
+        self.assertIn("EMAIL_PASS", out[0])
+        self.assertNotIn("EMAIL_USER", out[0])
+
+    def test_missing_report_files_stop_before_mail(self):
+        (self.folder / "exec-mail.html").unlink()
+        self.assertEqual(self.run_main("--to", "vivek@frozenbottle.in"), 1)
+
+    def test_no_recipient_stops(self):
+        self.assertEqual(self.run_main("--to", " , "), 1)
 
 
 if __name__ == "__main__":
