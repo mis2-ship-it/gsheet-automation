@@ -200,7 +200,7 @@ check('Month B\'s growth labels use the comparison colour class', (html.includes
 const css = head.children.find(c => c.id === 'chg-style').textContent;
 check('dropdowns use the theme colours (light text on the surface, not black on black)', css.includes('.chg select{background:var(--surface);color:var(--ink)'));
 check('dark mode sets the page colour scheme to dark', css.includes('html[data-theme="dark"]{color-scheme:dark'));
-check('desktop width rule is in the styles (Desktop layout uses 1120px)', css.includes('html[data-layout="desktop"] .app{max-width:1120px}'));
+check('desktop width rule is in the styles (Desktop layout uses the full width)', css.includes('html[data-layout="desktop"] .app{max-width:none !important;width:100% !important'));
 check('the chart legend shows Month A, Month B and Forecast', html.includes('(Month A)') && html.includes('(Month B)') && html.includes('lg-cmp'));
 check('the summary shows the Month B card', html.includes('Month B · ') && html.includes('same days:'));
 check('week cards: one per Mon–Sun week of Month A', (html.match(/class="chg-card"/g) || []).length === gN.weeks.length);
