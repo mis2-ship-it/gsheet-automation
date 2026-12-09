@@ -19,6 +19,9 @@ Ratings run one day behind sales: the rating section shows the latest rating day
     python build_exec_report.py --data site/_g/<all-token>/data --cancel data/cancel_orders.csv.gz \
         --ratings data/ratings.csv --kpt data/kpt_orders.csv --out exec-report
 """
+import sys
+sys.dont_write_bytecode = True   # no __pycache__ folder next to the scripts
+
 import argparse
 import csv
 import gzip

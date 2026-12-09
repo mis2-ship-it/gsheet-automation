@@ -9,6 +9,9 @@ filters and metrics work offline.
 Environment (the GitHub secrets of the scheduled job): SMTP_HOST, SMTP_PORT (default 587), SMTP_USER, SMTP_PASSWORD, and MAIL_FROM
 (default: SMTP_USER). Without SMTP_HOST, SMTP_USER and SMTP_PASSWORD the mail is not sent, and the script says what is missing.
 """
+import sys
+sys.dont_write_bytecode = True   # no __pycache__ folder next to the scripts
+
 import argparse
 import json
 import os
