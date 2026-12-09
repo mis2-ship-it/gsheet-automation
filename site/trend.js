@@ -28,11 +28,18 @@ function chgApplyPrefs() {
     if (l === "mobile" || l === "desktop" || l === "auto") layout = l;
   } catch (e) { /* storage blocked: defaults */ }
   root.setAttribute("data-theme", theme);
+  chgEffective(theme);
   root.setAttribute("data-layout", layout);
+}
+// Light or dark in use: Auto follows the device. The light-mode rules below key on data-eff.
+function chgEffective(theme) {
+  const dark = theme === "dark" || (theme === "auto" && !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches));
+  document.documentElement.setAttribute("data-eff", dark ? "dark" : "light");
 }
 function chgSetPref(kind, value) {
   try { localStorage.setItem(kind === "theme" ? CHG_PREF.theme : CHG_PREF.layout, value); } catch (e) { /* not saved */ }
   document.documentElement.setAttribute("data-" + kind, value);
+  if (kind === "theme") chgEffective(value);
 }
 function chgIsWide() {
   const layout = document.documentElement.getAttribute("data-layout");
@@ -63,6 +70,31 @@ function chgPrefBar() {
   app.insertBefore(bar, app.firstChild);
 }
 
+const CHG_LIGHT_CSS = `
+html[data-eff="light"][data-theme]{--bg:#FFFFFF;--surface:#FFFFFF;--ink:#111827;--ink-2:#374151;--line:#D1D5DB;--brand:#1F2937;--up:#15803D;--down:#B91C1C;color-scheme:light}
+html[data-eff="light"][data-theme] body{background:#FFFFFF !important;color:#111827}
+html[data-eff="light"][data-theme] h1,html[data-eff="light"][data-theme] h2,html[data-eff="light"][data-theme] h3,html[data-eff="light"][data-theme] h4{color:#111827}
+html[data-eff="light"][data-theme] .muted,html[data-eff="light"][data-theme] .sub,html[data-eff="light"][data-theme] .scope,html[data-eff="light"][data-theme] .fb-prefs,html[data-eff="light"][data-theme] .fb-lbl,html[data-eff="light"][data-theme] .chg-note,html[data-eff="light"][data-theme] .chg-legend,html[data-eff="light"][data-theme] .chg-months,html[data-eff="light"][data-theme] .cx-chips{color:#374151}
+html[data-eff="light"][data-theme] .app button{background-color:#FFFFFF;color:#111827;box-shadow:inset 0 0 0 1px #1F2937}
+html[data-eff="light"][data-theme] .app button[aria-pressed="true"],html[data-eff="light"][data-theme] .app button[aria-current="page"],html[data-eff="light"][data-theme] .app .cx-chip.on{background-color:#111827;color:#FFFFFF}
+html[data-eff="light"][data-theme] select{background:#FFFFFF;color:#111827;border:1px solid #1F2937}
+html[data-eff="light"][data-theme] select option{background:#FFFFFF;color:#111827}
+html[data-eff="light"][data-theme] .l1{background:#FFFFFF;box-shadow:inset 0 0 0 1px #1F2937}
+html[data-eff="light"][data-theme] .l1 button{color:#111827}
+html[data-eff="light"][data-theme] .l1 button[aria-pressed="true"]{background:#111827;color:#FFFFFF}
+html[data-eff="light"][data-theme] .seg3,html[data-eff="light"][data-theme] .kindseg,html[data-eff="light"][data-theme] .fb-seg{background:#F3F4F6;box-shadow:inset 0 0 0 1px #1F2937}
+html[data-eff="light"][data-theme] .seg3 button,html[data-eff="light"][data-theme] .kindseg button,html[data-eff="light"][data-theme] .fb-seg button{background:transparent;box-shadow:none;color:#374151}
+html[data-eff="light"][data-theme] .seg3 button[aria-pressed="true"],html[data-eff="light"][data-theme] .kindseg button[aria-pressed="true"],html[data-eff="light"][data-theme] .fb-seg button[aria-pressed="true"]{background:#111827;color:#FFFFFF}
+html[data-eff="light"][data-theme] .l2{border-bottom:1px solid #1F2937}
+html[data-eff="light"][data-theme] .l2 button{background:transparent;box-shadow:none;color:#374151}
+html[data-eff="light"][data-theme] .l2 button[aria-current="page"],html[data-eff="light"][data-theme] .l2 button[aria-pressed="true"]{color:#111827;font-weight:600}
+html[data-eff="light"][data-theme] .l2 button[aria-current="page"]::after{background:#111827}
+html[data-eff="light"][data-theme] .tbl th,html[data-eff="light"][data-theme] .tbl td{color:#111827}
+html[data-eff="light"][data-theme] .tbl th{color:#374151;border-bottom:1px solid #1F2937}
+html[data-eff="light"][data-theme] .tbl td{border-top:1px solid #1F2937}
+html[data-eff="light"][data-theme] .tbl tr:last-child td{border-bottom:1px solid #1F2937}
+html[data-eff="light"][data-theme] .tbl td:first-child,html[data-eff="light"][data-theme] .tbl th:first-child{background:#FFFFFF}
+`;
 (function chgStyle() {
   if (document.getElementById("chg-style")) return;
   const st = document.createElement("style");
@@ -132,6 +164,10 @@ html[data-layout="desktop"] .app{max-width:1120px}
 .chg-note{font-size:11px;color:var(--ink-2);margin:8px 0 0;line-height:1.5}
 .chg-selline{color:var(--ink)}`;
   document.head.appendChild(st);
+  const light = document.createElement("style");
+  light.id = "chg-light-style";
+  light.textContent = CHG_LIGHT_CSS;
+  document.head.appendChild(light);
 })();
 
 // Every month with data, the current one included (the last one may still be in progress).
@@ -491,6 +527,13 @@ if (window.matchMedia) {
   const again = () => { if (document.documentElement.getAttribute("data-layout") === "auto") render(); };
   if (mq.addEventListener) mq.addEventListener("change", again);
   else if (mq.addListener) mq.addListener(again);
+}
+
+if (window.matchMedia) {
+  const sch = window.matchMedia("(prefers-color-scheme: dark)");
+  const onScheme = () => { if (document.documentElement.getAttribute("data-theme") === "auto") chgEffective("auto"); };
+  if (sch.addEventListener) sch.addEventListener("change", onScheme);
+  else if (sch.addListener) sch.addListener(onScheme);
 }
 
 // Start: the saved light or dark mode and layout, the switch at the top, then the block.
