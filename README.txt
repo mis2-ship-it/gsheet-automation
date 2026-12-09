@@ -1,23 +1,31 @@
-MD SUMMARY ON THE DASHBOARD, AND OVERALL RATING INSIDE THE RATING TAB
+SSSG%: PERIOD CONTROLS, A METRIC ON EVERY TABLE, AND THE LAYOUT (DESKTOP FULL WIDTH, MOBILE PHONE WIDTH)
 
-WHAT CHANGED
-  1. Overall rating has no top tab now. It is the first part of the Rating tab: Swiggy and Zomato together and each,
-     the whole period, a monthly table and a chart. Each platform tab (Swiggy, Zomato, Google) keeps its monthly table and chart.
-  2. MD summary: a new last sub-tab on the Sales tab. It shows yesterday and month to date, the cause of each change (the RCA),
-     the actions, and the stores, channels, brands and regions behind them. It reads data/exec-summary.json.gz, which the
-     nightly job writes into the all-stores login's folder. Other logins see a message.
-  3. Why it did not show before: the nightly job read the data from site/_g/<all>/data, a folder that does not exist. The data
-     is in site/_g/<all>. The report step failed quietly, so no summary and no mail were made. The workflow now uses the right
-     folder, builds the report before the deploy, and copies the summary into the dashboard. The mail goes out after the deploy.
+SSSG% PERIOD
+  Current month ends the 12 months shown (12 months back from it).
+  Compare with starts the period at that month.
+  Chart from and Chart to set any range; the table follows them.
+  Changing Chart to to a month earlier than Chart from moves Chart from back to it (it used to push Chart to forward).
+  Every SSSG table follows these controls.
+
+SSSG% METRICS
+  Each SSSG table has its own Metric dropdown: Net Sales, Orders, Discount, Dis % and AOV.
+  Tables: summary, by brand, by region, by source, session-wise, by area manager (with stores), SSSG% and YoY% by month,
+  store-wise performance.
+  Dis % shows its growth as a change in points (for example +0.4 pts), and a rise is shown in red.
+  AOV and Dis % are worked out from the totals, not averaged.
+  Not changed: the chart (it has its own Chart metric) and the Monthly Presentation tables.
+
+LAYOUT (site/trend.js)
+  Desktop: the full width of the screen.
+  Mobile: a column 390px wide, centred, with a frame, so it looks like a phone.
+  Auto: the full width on a wide screen; on a phone it is the phone's own width.
 
 DEPLOY
-  1. Copy into the site folder: site/am.js, site/overall-rating.js, site/exec-summary.js. Remove any top-tab code for
-     Overall rating from your copy of overall-rating.js (this file replaces it).
-  2. Copy into the repo root: build_exec_report.py, send_exec_report.py, exec-dashboard-template.html.
-  3. Replace .github/workflows/update-sales-dashboard.yml with the one in this package.
-  4. The MD summary is built by the nightly run (01:30 UTC, about 07:00 IST). It appears in Sales > MD summary after that deploy.
+  Replace site/sssg-monthly.js and site/trend.js in the site folder.
 
-TESTS (run from this folder)
-  node tests/test_exec_summary.js (13)          node tests/test_overall_in_rating.js (10)
-  python3 tests/test_build_exec_report.py (11)   python3 tests/test_send_exec_report.py (4)
-  node tests/test_exec_dashboard.js (31)
+TESTS (from the repo root)
+  node tests/test_sssg_metrics.js   21 checks: the period controls, the metric on each table, hand-worked figures
+  node tests/test_sssg_monthly.js   31 checks (unchanged)
+  node tests/test_layout.js          7 checks: the layout choices and the width rules
+  node tests/test_chart.js          69 checks (the desktop width rule is now the full width)
+  node tests/test_light_theme.js    22 checks (from the light theme package)
