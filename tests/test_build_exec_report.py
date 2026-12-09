@@ -49,6 +49,32 @@ RATINGS = [("2026-11-19", "Swiggy", "Beta", "1", "5", "", "Mango Sundae"), ("202
 KPT = [("2026-11-20", 10, 25), ("2026-11-20", 14, 35), ("2026-11-20", 16, 40), ("2026-11-13", 8, 20), ("2026-11-13", 9, 22)]
 
 
+class DateFormats(unittest.TestCase):
+    def test_day_and_month_first_dates_are_read(self):
+        self.assertEqual(B.day_of("2026-11-20"), Y)
+        self.assertEqual(B.day_of("20-11-2026"), Y)
+        self.assertEqual(B.day_of("20/11/2026"), Y)
+        self.assertEqual(B.day_of("2026-11-20 10:30:00"), Y)
+        with self.assertRaises(ValueError):
+            B.day_of("not a date")
+
+    def test_a_cancel_row_with_a_bad_date_is_left_out_not_fatal(self):
+        import csv
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            path = tmp / "cancel.csv"
+            with open(path, "w", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                w.writerow(["Date", "Branch", "Bucket", "Listed"])
+                w.writerow(["20-11-2026", "Gamma", "Closed in hours", "Yes"])
+                w.writerow(["bad", "Alpha", "Others", "No"])
+            rows = B.load_cancels(str(path))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["d"], Y)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 class Report(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
