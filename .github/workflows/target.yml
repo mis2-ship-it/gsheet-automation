@@ -22,6 +22,7 @@ jobs:
     env:
       GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
       TARGET_SHEET_ID: 1wLXQhFqJNU0p_wVK4MN2LH3EnNS3976D
+      DAILY_TARGET_SHEET_ID: 1CVUS-BSBfDIoQI4Yk2GB4_Zp1CIJRF-9YRfpvCih-FM
     steps:
       - uses: actions/checkout@v4
 
@@ -35,15 +36,21 @@ jobs:
       - name: Check the reader
         run: python tests/test_build_target.py
 
+      - name: Test the daily target reader
+        run: python tests/test_build_daily_target.py
+
       # Fails the run with the reason if the file cannot be read.
       - name: Read the TGT vs ACHD file
         run: python build_target.py --gsheet "$TARGET_SHEET_ID" --out data/target.csv.gz
+
+      - name: Read the daily target (Target Sheet tab)
+        run: python build_daily_target.py --gsheet "$DAILY_TARGET_SHEET_ID" --tab "Target Sheet" --out data/daily_target.csv.gz
 
       - name: Store the target in the repository
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/target.csv.gz
+          git add data/target.csv.gz data/daily_target.csv.gz
           if git diff --cached --quiet; then
             echo "no change to the target"
             exit 0
