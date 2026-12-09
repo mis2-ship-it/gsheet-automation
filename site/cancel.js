@@ -179,12 +179,14 @@
     for (const it of CX.items || []) {
       if (it.Date < isoFrom || it.Date > isoTo || !cxPass(cxAsRow(it, key))) continue;
       const cat = it.Category || "(no category)", name = it["Item Name"] || "(no item)";
+      const branch = it.Branch || "Unmatched";
+      const label = `${name} (${branch})`;
       const inv = String(it["Invoice No"]);
       const bkt = reasonOf.get(inv) || (it.Listed === "Yes" ? "(listed)" : "Others");
       if (!cats.has(cat)) cats.set(cat, { ...fresh(cat), items: new Map() });
       const g = cats.get(cat);
-      if (!g.items.has(name)) g.items.set(name, fresh(name));
-      const x = g.items.get(name);
+      if (!g.items.has(label)) g.items.set(label, fresh(label));
+      const x = g.items.get(label);
       const net = Number(it["Item Net"]) || 0;
       for (const t of [g, x]) {
         t.inv.add(inv);
@@ -224,7 +226,7 @@
     }
     if (!body) body = `<tr><td colspan="${3 + cols.length}" class="muted">No cancelled items on this day.</td></tr>`;
     return `<section class="block"><h2>Products on cancellation</h2>` +
-      `<p class="sub">The cancelled items of the day, by category, split by the reason of the cancelled order. Click a category for its items. Orders = distinct cancelled orders with the item.</p>` +
+      `<p class="sub">The cancelled items of the day, by category, split by the reason of the cancelled order. Click a category for its items; each item shows its branch in brackets. Orders = distinct cancelled orders with the item.</p>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>Category / item</th><th>Cancelled orders</th>` +
       cols.map(k => `<th>${cxEsc(CX_BUCKET_LABEL[k] || k)}</th>`).join("") +
       `<th>Cancelled net sales</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
@@ -279,21 +281,29 @@
       } else body += cxRow(g.label, g, "");
     }
     const buckets = cxBuckets(recs);
-    const bucketTotal = buckets.reduce((t, b) => t + b.n, 0);
+    // Cancel % is on overall orders (closed + cancelled): for a reason, the overall orders of the whole view; for a store under
+    // an opened reason, that store's own overall orders.
+    const scopeOverall = cxOverall(total);
+    const overallOf = new Map(cxGroups(recs, "store").map(g => [g.label, cxOverall(g)]));
+    const pctOf = (n, base) => (base ? ((n / base) * 100).toFixed(1) + "%" : "—");
     const bucketRows = buckets.map(b => {
       const open = CX.openReason.has(b.bucket);
       const head = `<tr><td><button type="button" data-cx-reason="${cxEsc(b.bucket)}">${open ? "▾" : "▸"} ${cxEsc(b.label)}</button></td>` +
-        `<td>${cxNum(b.n)}</td><td>${bucketTotal ? ((b.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`;
+        `<td>${cxNum(b.n)}</td><td>${cxNum(scopeOverall)}</td><td>${pctOf(b.n, scopeOverall)}</td><td>${cxEsc(b.bucket)}</td></tr>`;
       if (!open) return head;
       const stores = cxReasonStores(recs, b.bucket);
-      const rows = stores.map(s => `<tr class="ins-st"><td>${cxEsc(s.store)}${s.am ? ` <span class="muted">· ${cxEsc(s.am)}</span>` : ""}</td>` +
-        `<td>${cxNum(s.n)}</td><td>${bucketTotal ? ((s.n / bucketTotal) * 100).toFixed(1) + "%" : "—"}</td><td>${cxEsc(b.bucket)}</td></tr>`).join("");
+      const rows = stores.map(s => {
+        const ov = overallOf.get(s.store) || 0;
+        return `<tr class="ins-st"><td>${cxEsc(s.store)}${s.am ? ` <span class="muted">· ${cxEsc(s.am)}</span>` : ""}</td>` +
+          `<td>${cxNum(s.n)}</td><td>${cxNum(ov)}</td><td>${pctOf(s.n, ov)}</td><td>${cxEsc(b.bucket)}</td></tr>`;
+      }).join("");
       return head + (rows || `<tr class="ins-st"><td colspan="4" class="muted">No stores for this reason.</td></tr>`);
     }).join("") || `<tr><td colspan="4" class="muted">No cancelled orders for these filters.</td></tr>`;
     const bucketSec = `<section class="block"><h2>Cancelled orders by reason</h2>` +
-      `<p class="sub">Each cancelled order is counted once, under its bucket. Click a reason to see the stores it came from.</p>` +
-      `<div class="scroll"><table class="tbl"><thead><tr><th>Reason</th><th>Cancelled orders</th><th>Share of cancels</th>` +
-      `<th>Bucket</th></tr></thead><tbody>${bucketRows}</tbody></table></div></section>`;
+      `<p class="sub">Each cancelled order is counted once, under its bucket. Cancel % = cancelled orders ÷ overall orders ` +
+      `(closed + cancelled). Click a reason to see the stores it came from, with each store's own overall orders.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Reason</th><th>Cancelled orders</th><th>Overall orders</th>` +
+      `<th>Cancel % of overall</th><th>Bucket</th></tr></thead><tbody>${bucketRows}</tbody></table></div></section>`;
     return `<section class="block"><h2>Cancellation: by ${label.toLowerCase()}</h2>` +
       `<p class="sub">Overall orders = closed + cancelled. Cancel orders (RDC) = cancelled with a listed reason. ` +
       `Other orders = cancelled with no listed reason. Cancel orders % = RDC ÷ overall. ${periodText}.</p>${note}${cover}` +
