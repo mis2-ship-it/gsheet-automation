@@ -1,5 +1,7 @@
 """The mail: the message's headers, the two body parts and the dashboard attachment; the dry run; the send (with a stand-in for the
 mail server, so nothing is sent); and what happens when a setting or a file is missing. Run: python3 tests/test_send_exec_report.py"""
+import sys
+sys.dont_write_bytecode = True   # no __pycache__ folder next to the scripts
 import email
 import json
 import os

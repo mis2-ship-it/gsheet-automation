@@ -1,6 +1,8 @@
 """The executive report: the yesterday and month-to-date numbers, the driver split, the cancellation reasons, the ratings (one day
 behind), the KPT and O2D, the RCA sentences, the mail and the dashboard data. Every expected figure is worked out by hand from the
 fixture below. Run from the repo root: python3 tests/test_build_exec_report.py"""
+import sys
+sys.dont_write_bytecode = True   # no __pycache__ folder next to the scripts
 import gzip
 import json
 import os
