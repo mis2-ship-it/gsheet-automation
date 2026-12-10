@@ -6,6 +6,7 @@ the same Invoice No, Branch and Date replaces the stored row, so a run can be re
 Usage: python merge_cancel.py --new data/cancel/cancel_invoices_2025-04-01_2025-04-30.csv --master data/cancel_orders.csv.gz
 """
 import argparse
+import gzip
 import os
 
 import pandas as pd
@@ -42,8 +43,17 @@ def main(argv=None):
         return 0
     before = len(master)
     out = merge(master, new, [k.strip() for k in a.key.split(",") if k.strip()])
+    text = out.to_csv(index=False)
+    # Nothing to add (the rows are already stored): leave the file as it is, so git sees no change and makes no commit.
+    if os.path.exists(a.master):
+        with gzip.open(a.master, "rt", encoding="utf-8", newline="") as f:
+            if f.read() == text:
+                print(f"cancel orders: this run adds nothing new; {a.master} unchanged")
+                return 0
     os.makedirs(os.path.dirname(a.master) or ".", exist_ok=True)
-    out.to_csv(a.master, index=False, compression="gzip")
+    # mtime=0: the same content always gives the same file (a gzip file otherwise carries the time it was written).
+    with gzip.GzipFile(a.master, "wb", mtime=0) as gz:
+        gz.write(text.encode("utf-8"))
     print(f"cancel orders stored: {len(out)} (before {before}, from this run {len(new)}) -> {a.master}")
     return 0
 
