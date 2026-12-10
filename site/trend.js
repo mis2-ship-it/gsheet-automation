@@ -108,6 +108,9 @@ html[data-theme="light"] body{background:#FFFFFF !important}
 html[data-theme="light"] .chg,html[data-theme="light"] .chg-kpi,html[data-theme="light"] .chg-card{background:#FFFFFF !important;color:#111827 !important;border-color:#D6DCE3 !important}
 html[data-theme="light"] .chg .chg-v{color:#111827 !important}
 html[data-theme="light"] .chg .chg-k,html[data-theme="light"] .chg-note,html[data-theme="light"] .chg-legend{color:#4B5563 !important}
+.periodbar{display:flex;flex-wrap:nowrap;align-items:center;gap:8px}
+.periodbar .plabel{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
+.periodbar .arrow,.periodbar .latest{flex:0 0 auto}
 html[data-layout="mobile"] .app{max-width:390px !important;margin-left:auto !important;margin-right:auto !important;min-height:100vh;border-left:1px solid var(--line);border-right:1px solid var(--line)}
 html[data-layout="desktop"] .app{max-width:none !important;width:100% !important;margin-left:0 !important;margin-right:0 !important;padding-left:16px;padding-right:16px;box-sizing:border-box}
 @media (min-width:900px){html[data-layout="auto"] .app{max-width:none !important;width:100% !important;padding-left:16px;padding-right:16px;box-sizing:border-box}}
