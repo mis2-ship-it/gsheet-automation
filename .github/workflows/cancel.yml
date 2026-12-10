@@ -6,14 +6,14 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: "First business day, YYYY-MM-DD"
-        default: "2025-04-01"
-        required: true
+        description: "First business day, YYYY-MM-DD (leave both dates empty for yesterday)"
+        default: ""
+        required: false
         type: string
       to:
-        description: "Last business day, YYYY-MM-DD"
-        default: "2025-04-30"
-        required: true
+        description: "Last business day, YYYY-MM-DD (leave both dates empty for yesterday)"
+        default: ""
+        required: false
         type: string
       branches:
         description: "Optional comma list of branch codes (leave empty for all active branches)"
@@ -56,6 +56,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 # Its own group, so a cancellation pull never waits for, or blocks, the sales dashboard job.
 concurrency:
@@ -75,15 +76,20 @@ jobs:
       REASON_FIELD: ${{ inputs.reason_field || 'auto' }}
       STATUS_FIELD: ${{ inputs.status_field || 'auto' }}
       WORKERS: ${{ inputs.workers || '12' }}
-      FRESH: ${{ inputs.fresh || 'false' }}
+      FRESH: ${{ inputs.fresh || (github.event_name == 'schedule' && 'true') || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Work out the days
         run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
+            # 06:00 IST: the last two business days
             TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
             FROM=$(date -d "$TO -1 day" +%F)
+          elif [ -z "${{ inputs.from }}" ] && [ -z "${{ inputs.to }}" ]; then
+            # Run by hand with the dates left empty: yesterday's business day only
+            TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
+            FROM="$TO"
           else
             TO="${{ inputs.to }}"
             FROM="${{ inputs.from }}"
@@ -122,6 +128,7 @@ jobs:
 
       # Branch-days already pulled by an earlier run are kept in the cache, so a run that stops can carry on.
       - name: Restore the saved branch-days
+        if: ${{ github.event_name != 'schedule' }}
         uses: actions/cache/restore@v4
         with:
           path: data/cancel/raw
@@ -181,22 +188,15 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Add the cancelled orders to the stored file
+      - name: Store the cancelled orders and push them
+        id: store
         if: inputs.probe != true
         run: |
-          python merge_cancel.py --new "data/cancel/cancel_invoices_${FROM_DAY}_${TO_DAY}.csv" --master data/cancel_orders.csv.gz
-          python merge_cancel.py --new "data/cancel/cancel_items_${FROM_DAY}_${TO_DAY}.csv" --master data/cancel_items.csv.gz --key "Invoice No,Branch,Date,Line"
+          bash commit_cancel.sh "data/cancel/cancel_invoices_${FROM_DAY}_${TO_DAY}.csv" "data/cancel/cancel_items_${FROM_DAY}_${TO_DAY}.csv" "cancel orders ${FROM_DAY} to ${TO_DAY}" "${TO_DAY}"
 
-      - name: Commit the stored file to the repository
-        if: inputs.probe != true
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/cancel_orders.csv.gz data/cancel_items.csv.gz
-          if git diff --cached --quiet; then
-            echo "no change to the stored cancel orders"
-            exit 0
-          fi
-          git commit -m "cancel orders ${FROM_DAY} to ${TO_DAY}"
-          git pull --rebase origin "${GITHUB_REF_NAME}"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+      - name: Refresh the dashboard when the data changed
+        if: steps.store.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run update-sales-dashboard.yml --ref "$GITHUB_REF_NAME" || echo "could not start the dashboard build; the next scheduled run will show the data"
