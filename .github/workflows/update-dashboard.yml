@@ -8,16 +8,6 @@ on:
         type: boolean
         default: false
         required: false
-      md_mail:
-        description: "Build the MD summary and mail it now"
-        type: boolean
-        default: false
-        required: false
-      md_mail_to:
-        description: "Recipient for the MD mail (leave empty for Vivek)"
-        type: string
-        default: ""
-        required: false
       mode:
         description: "nightly or live"
         default: "live"
@@ -145,7 +135,7 @@ jobs:
       # The all-stores login's folder is site/_g/<token>: the page reads data/... from there, so the summary goes in that folder.
       - name: Build the MD summary
         id: exec_report
-        if: github.event.schedule == '30 1 * * *' || inputs.md_report == true || inputs.md_mail == true
+        if: github.event.schedule == '30 1 * * *' || inputs.md_report == true
         continue-on-error: true
         run: |
           ACC=$(find . -name _access.json -not -path "./node_modules/*" | head -1)
@@ -159,20 +149,20 @@ jobs:
           cp exec-report/exec-summary.json.gz "site/_g/$ALL/exec-summary.json.gz"
           ls -la "site/_g/$ALL/exec-summary.json.gz"
 
+      # The MD summary is saved as an artifact, so the separate mail workflow ("Send the MD summary mail") can send it.
+      - name: Save the MD summary for the mail
+        if: steps.exec_report.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: exec-report
+          path: exec-report/
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Deploy to app.frozenbottle.com
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name=frozenbottle-sales --branch=main
-
-      # The report by email to Vivek (nightly run only). Runs only if the report was built; cannot block the deploy.
-      - name: Mail the report
-        if: (github.event.schedule == '30 1 * * *' || inputs.md_mail == true) && steps.exec_report.outcome == 'success'
-        continue-on-error: true
-        env:
-          EMAIL_USER: ${{ secrets.EMAIL_USER }}
-          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
-          EMAIL_CC: ${{ secrets.EMAIL_CC }}
-        run: python3 md_report/send_exec_report.py --dir exec-report --to "${{ inputs.md_mail_to || 'vivek@frozenbottle.in' }}"
 
