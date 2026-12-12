@@ -91,8 +91,8 @@ const NOTE = 'The cause analysis, the actions and the driver tables are for all 
   const no = makeCtx(() => Promise.reject(new Error('Failed to fetch')));
   view(no);
   await tick();
-  check('no file for this login: the tab says the summary is not available, with the reason',
-    view(no).includes('not available for this login') && view(no).includes('Failed to fetch'));
+  check('no file for this login: the headline still shows, and the cause analysis says it is not available yet',
+    view(no).includes('₹13,000') && view(no).includes('not available for this login yet') && !view(no).includes('Failed to fetch'));
 
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
