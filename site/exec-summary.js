@@ -69,17 +69,18 @@
   }
   function view() {
     load();
-    if (!EXS.loaded) return `<section class="block"><p class="muted">Loading the MD summary.</p></section>`;
-    if (EXS.error || !EXS.data) {
-      return `<section class="block"><h2>MD summary</h2><p class="muted">The MD summary is not available for this login (${esc3(EXS.error || "no file")}). ` +
-        `It is built each night for the all-stores view.</p></section>`;
-    }
-    const d = EXS.data;
     const key = PERIOD.key;
-    const allIndia = key === d.Y && FILTERS.every(k => !S[k] || S[k] === "all");
     const L = live(key);
     const head = `<section class="block"><h2>MD summary: ${esc3(dayLabel(key))} and month to date</h2>` +
       `<p class="sub">Headline figures follow the filters and the date you select.</p>${cards(L)}</section>`;
+    // The headline is live, so it shows on every login. The cause analysis comes from the nightly file.
+    const d = EXS.loaded && !EXS.error ? EXS.data : null;
+    if (!d) {
+      const why = !EXS.loaded ? "Loading the cause analysis." :
+        "The cause analysis is built each night for the all-stores login, and is not available for this login yet.";
+      return head + `<section class="block"><p class="muted">${why}</p></section>`;
+    }
+    const allIndia = key === d.Y && FILTERS.every(k => !S[k] || S[k] === "all");
     if (!allIndia) {
       return head + `<section class="block"><p class="muted">The cause analysis, the actions and the driver tables are for all India on ` +
         `${esc3(d.day_label)}. They are shown with no filter set and that date selected.</p></section>`;
