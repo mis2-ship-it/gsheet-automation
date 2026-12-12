@@ -1,0 +1,87 @@
+name: Send the MD summary mail
+
+# Mails the MD summary that the nightly "Update sales dashboard" run saves as an artifact. It runs after each dashboard run
+# finishes. Only a run that saved the MD summary sends a mail; the live runs do not, so they are skipped quietly.
+# Run by hand: pick a nightly run id, or leave it empty for the latest nightly run.
+on:
+  workflow_run:
+    workflows: ["Update sales dashboard"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run id of a nightly Update sales dashboard run (empty = the latest one that saved the MD summary)"
+        required: false
+        default: ""
+        type: string
+      to:
+        description: "Recipient(s), comma separated (empty = vivek@frozenbottle.in)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: md-mail
+  cancel-in-progress: false
+
+jobs:
+  mail:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      EMAIL_USER: ${{ secrets.EMAIL_USER }}
+      EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+      EMAIL_CC: ${{ secrets.EMAIL_CC }}
+      TO: ${{ inputs.to || 'vivek@frozenbottle.in' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Finds the run that saved the MD summary: the run that triggered this (after a nightly run), or the one typed in.
+      - name: Find the run with the MD summary
+        id: find
+        run: |
+          has_summary() { gh api "repos/$GITHUB_REPOSITORY/actions/runs/$1/artifacts" --jq '.artifacts[] | select(.name == "exec-report") | .id' | head -1; }
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            CANDIDATES="${{ github.event.workflow_run.id }}"
+          elif [ -n "${{ inputs.run_id }}" ]; then
+            CANDIDATES="${{ inputs.run_id }}"
+          else
+            CANDIDATES=$(gh run list --workflow "Update sales dashboard" --event schedule --limit 30 --json databaseId --jq '.[].databaseId')
+          fi
+          RUN=""
+          for id in $CANDIDATES; do
+            if [ -n "$(has_summary "$id")" ]; then RUN="$id"; break; fi
+          done
+          if [ -z "$RUN" ]; then
+            if [ -n "${{ inputs.run_id }}" ]; then
+              echo "::error::Run ${{ inputs.run_id }} did not save an MD summary (only the nightly build does)."
+              exit 1
+            fi
+            echo "No MD summary to mail: this run did not save one (a live run, or the nightly build did not finish)."
+            echo "send=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Mailing the MD summary of run $RUN"
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+          echo "send=true" >> "$GITHUB_OUTPUT"
+
+      - name: Download the MD summary
+        if: steps.find.outputs.send == 'true'
+        run: |
+          rm -rf exec-report
+          gh run download "${{ steps.find.outputs.run }}" -n exec-report -D exec-report
+          ls exec-report
+
+      - name: Send the mail
+        if: steps.find.outputs.send == 'true'
+        run: python3 md_report/send_exec_report.py --dir exec-report --to "$TO"
