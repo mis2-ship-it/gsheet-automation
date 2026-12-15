@@ -1,4 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 import json
 import os
 import re
@@ -23,6 +23,11 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
 ]
+
+
+def log(msg: str) -> None:
+    now_str = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S")
+    print(f"[{now_str}] {msg}", flush=True)
 
 
 def build_gspread_client() -> gspread.Client:
@@ -115,27 +120,26 @@ def load_active_stores(gc: gspread.Client) -> dict[str, dict]:
     return stores
 
 
-def fetch_paginated(endpoint: str, base_params: dict) -> list[dict]:
+def fetch_paginated(session: requests.Session, endpoint: str, base_params: dict) -> list[dict]:
     all_rows = []
     page = 1
     page_size = 50
-    headers = get_rista_headers()
 
-    while True:
+    while page <= 20:
         params = {**base_params, "page": page, "pageSize": page_size}
         try:
-            resp = requests.get(
+            resp = session.get(
                 f"{BASE_URL}/{endpoint}",
-                headers=headers,
+                headers=get_rista_headers(),
                 params=params,
-                timeout=15,
+                timeout=(5, 12),
             )
         except requests.RequestException as exc:
-            print(f"⚠️ Request error on {endpoint} ({base_params.get('branch')}): {exc}")
+            log(f"Request error on {endpoint} ({base_params.get('branch')}): {exc}")
             break
 
         if resp.status_code != 200:
-            print(f"⚠️ {endpoint} ({base_params.get('branch')}) HTTP {resp.status_code}: {resp.text[:160]}")
+            log(f"{endpoint} ({base_params.get('branch')}) HTTP {resp.status_code}: {resp.text[:140]}")
             break
 
         data = resp.json().get("data") or []
@@ -143,24 +147,28 @@ def fetch_paginated(endpoint: str, base_params: dict) -> list[dict]:
         if len(data) < page_size:
             break
         page += 1
+
     return all_rows
 
 
 def fetch_single_branch(branch_code: str, meta: dict, day_str: str, fetched_at: str) -> list[list]:
-    customers = fetch_paginated(
-        "customer/page",
-        {"branch": branch_code, "businessDay": day_str, "day": day_str},
-    )
-    cust_by_phone = {}
-    for c in customers:
-        p10 = normalize_phone_10(c.get("phoneNumber"))
-        if p10:
-            cust_by_phone[p10] = c
+    with requests.Session() as session:
+        customers = fetch_paginated(
+            session,
+            "customer/page",
+            {"branch": branch_code, "businessDay": day_str, "day": day_str},
+        )
+        cust_by_phone = {}
+        for c in customers:
+            p10 = normalize_phone_10(c.get("phoneNumber"))
+            if p10:
+                cust_by_phone[p10] = c
 
-    sales = fetch_paginated(
-        "sales/page",
-        {"branch": branch_code, "day": day_str, "sort": "desc"},
-    )
+        sales = fetch_paginated(
+            session,
+            "sales/page",
+            {"branch": branch_code, "day": day_str, "sort": "desc"},
+        )
 
     branch_rows = []
     for s in sales:
@@ -270,6 +278,7 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
 
     scanner_rows = scanner_ws.get_all_values()[1:]
     if not scanner_rows:
+        log("No Scanner_Data rows to reconcile.")
         return
 
     order_rows = orders_ws.get_all_values()[1:]
@@ -401,6 +410,7 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
     master_ws.batch_clear(["A2:M5000"])
     if out_rows:
         master_ws.update(f"A2:M{len(out_rows) + 1}", out_rows, value_input_option="USER_ENTERED")
+    log(f"Reconciled {len(out_rows)} master records.")
 
 
 def sync_now() -> None:
@@ -409,41 +419,47 @@ def sync_now() -> None:
     day_str = now_ist.strftime("%Y-%m-%d")
     fetched_at = now_ist.strftime("%Y-%m-%d %H:%M:%S")
 
-    print(f"[{fetched_at}] Authenticating with Google...")
+    log("Authenticating with Google...")
     gc = build_gspread_client()
 
-    print(f"[{datetime.now(IST).strftime('%H:%M:%S')}] Loading active stores from Help Sheet...")
+    log("Loading active stores from Help Sheet...")
     stores = load_active_stores(gc)
-    print(f"Loaded {len(stores)} active stores in {time.time() - t0:.1f}s.")
+    log(f"Loaded {len(stores)} active stores ({time.time() - t0:.1f}s).")
 
     sh = get_or_create_monthly_spreadsheet(gc, now_ist)
     orders_ws = sh.worksheet("Rista_Orders")
     existing_invoices = set(orders_ws.col_values(2)[1:])
 
     rows_to_append = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    executor = ThreadPoolExecutor(max_workers=6)
+    try:
         futures = {
-            pool.submit(fetch_single_branch, code, meta, day_str, fetched_at): code
+            executor.submit(fetch_single_branch, code, meta, day_str, fetched_at): code
             for code, meta in stores.items()
         }
-        for fut in as_completed(futures):
-            code = futures[fut]
-            try:
-                for row in fut.result():
-                    if row[1] not in existing_invoices:
-                        rows_to_append.append(row)
-                        existing_invoices.add(row[1])
-            except Exception as exc:
-                print(f"⚠️ Branch {code} failed: {exc}")
+        try:
+            for fut in as_completed(futures, timeout=110):
+                code = futures[fut]
+                try:
+                    for row in fut.result(timeout=15):
+                        if row[1] not in existing_invoices:
+                            rows_to_append.append(row)
+                            existing_invoices.add(row[1])
+                except Exception as exc:
+                    log(f"Branch {code} error: {exc}")
+        except FuturesTimeoutError:
+            log("Timed out waiting for remaining slow branches; proceeding with collected orders.")
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
 
     if rows_to_append:
         orders_ws.append_rows(rows_to_append, value_input_option="USER_ENTERED")
-        print(f"Added {len(rows_to_append)} new customer orders to {sh.title}.")
+        log(f"Added {len(rows_to_append)} new customer orders to {sh.title}.")
     else:
-        print("No new customer orders found.")
+        log("No new customer orders found.")
 
     reconcile_loyalty(sh)
-    print(f"Completed sync in {time.time() - t0:.1f}s.")
+    log(f"Completed sync in {time.time() - t0:.1f}s.")
 
 
 if __name__ == "__main__":
