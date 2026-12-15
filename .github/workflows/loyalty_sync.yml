@@ -3,7 +3,6 @@ name: Rista Loyalty Live Sync
 on:
   workflow_dispatch:
   schedule:
-    # Runs every 5 minutes during store hours (09:00 AM to 11:55 PM IST -> 03:30 to 18:25 UTC)
     - cron: "*/5 3-18 * * *"
 
 concurrency:
@@ -13,7 +12,7 @@ concurrency:
 jobs:
   sync-loyalty:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
 
     steps:
       - name: Checkout repository
@@ -30,7 +29,7 @@ jobs:
           pip install --upgrade pip
           pip install requests PyJWT gspread google-auth
 
-      - name: Run Loyalty Live Sync
+      - name: Run loyalty_live_sync.py
         env:
           API_KEY: ${{ secrets.API_KEY }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
