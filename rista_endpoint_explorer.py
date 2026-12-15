@@ -158,6 +158,9 @@ endpoint_map = {
     "/v1/analytics/category/sales": {"day": "today"},
     "/v1/analytics/channel/sales": {"day": "today"},
 
+    "/v1/customer/customer": {"day": "today"},
+    "/v1/customer/customer/page": {"day": "today"},
+
     "/v1/order/status": {
         "branch": "active_branch",
         "day": "today"
