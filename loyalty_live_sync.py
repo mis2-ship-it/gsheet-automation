@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import re
@@ -7,7 +8,7 @@ from datetime import datetime, timezone, timedelta
 import gspread
 import jwt
 import requests
-from google.oauth2.service_account import Credentials
+from google.oauth2.service_account import Credentials as ServiceAccountCredentials
 
 IST = timezone(timedelta(hours=5, minutes=30))
 FOLDER_ID = "1LeqddrMwWAvahbYlu_heXAiO7urTgMKd"
@@ -18,20 +19,26 @@ BASE_URL = "https://api.ristaapps.com/v1"
 RISTA_API_KEY = os.environ["API_KEY"]
 RISTA_SECRET_KEY = os.environ["SECRET_KEY"]
 
+SCOPES = [
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/drive",
+]
+
 
 def build_gspread_client() -> gspread.Client:
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets",
-        "https://www.googleapis.com/auth/drive",
-    ]
-    raw_creds = os.getenv("GOOGLE_CREDENTIALS", "").strip()
-    if raw_creds.startswith("{"):
-        info = json.loads(raw_creds)
-        creds = Credentials.from_service_account_info(info, scopes=scopes)
-    else:
-        cred_path = raw_creds or "service_account.json"
-        creds = Credentials.from_service_account_file(cred_path, scopes=scopes)
-    return gspread.authorize(creds)
+    raw_sa = os.getenv("GOOGLE_CREDENTIALS", "").strip()
+    if raw_sa:
+        if raw_sa.startswith("{"):
+            creds = ServiceAccountCredentials.from_service_account_info(json.loads(raw_sa), scopes=SCOPES)
+        else:
+            creds = ServiceAccountCredentials.from_service_account_file(raw_sa, scopes=SCOPES)
+        return gspread.authorize(creds)
+
+    if os.path.exists("service_account.json"):
+        creds = ServiceAccountCredentials.from_service_account_file("service_account.json", scopes=SCOPES)
+        return gspread.authorize(creds)
+
+    raise RuntimeError("GOOGLE_CREDENTIALS secret or service_account.json not found.")
 
 
 def normalize_phone_10(raw: str) -> str:
@@ -73,10 +80,6 @@ def get_rista_headers() -> dict:
 
 
 def load_active_stores(gc: gspread.Client) -> dict[str, dict]:
-    """
-    Reads Help Sheet (columns G:M -> Store Name, Ownership, Region, AM Mail, TM Mail, AM Name, branchCode)
-    and returns {branchCode: metadata} for valid stores only.
-    """
     sh = gc.open_by_key(HELP_SHEET_ID)
     ws = sh.worksheet(HELP_TAB_NAME)
     rows = ws.get_all_values()
@@ -86,8 +89,7 @@ def load_active_stores(gc: gspread.Client) -> dict[str, dict]:
     headers = [h.strip() for h in rows[0]]
     col_idx = {name: i for i, name in enumerate(headers) if name}
 
-    required = ["Store Name", "branchCode"]
-    for req in required:
+    for req in ("Store Name", "branchCode"):
         if req not in col_idx:
             raise ValueError(f"Column '{req}' not found in '{HELP_TAB_NAME}'. Found: {headers}")
 
@@ -99,15 +101,8 @@ def load_active_stores(gc: gspread.Client) -> dict[str, dict]:
 
         store_name = cell("Store Name")
         branch_code = cell("branchCode")
-        ownership = cell("Ownership").lower()
-
-        # Skip empty rows or corrupted Excel date-serial branch codes like '46094'
         if not store_name or not branch_code or branch_code.isdigit():
             continue
-
-        # Optional: uncomment next 2 lines if you want COCO stores only
-        # if ownership and ownership != "coco":
-        #     continue
 
         stores[branch_code] = {
             "branchCode": branch_code,
@@ -124,17 +119,25 @@ def fetch_paginated(endpoint: str, base_params: dict) -> list[dict]:
     all_rows = []
     page = 1
     page_size = 50
+    headers = get_rista_headers()
+
     while True:
         params = {**base_params, "page": page, "pageSize": page_size}
-        resp = requests.get(
-            f"{BASE_URL}/{endpoint}",
-            headers=get_rista_headers(),
-            params=params,
-            timeout=30,
-        )
-        if resp.status_code != 200:
-            print(f"⚠️ {endpoint} ({base_params.get('branch')}) HTTP {resp.status_code}: {resp.text[:200]}")
+        try:
+            resp = requests.get(
+                f"{BASE_URL}/{endpoint}",
+                headers=headers,
+                params=params,
+                timeout=15,
+            )
+        except requests.RequestException as exc:
+            print(f"⚠️ Request error on {endpoint} ({base_params.get('branch')}): {exc}")
             break
+
+        if resp.status_code != 200:
+            print(f"⚠️ {endpoint} ({base_params.get('branch')}) HTTP {resp.status_code}: {resp.text[:160]}")
+            break
+
         data = resp.json().get("data") or []
         all_rows.extend(data)
         if len(data) < page_size:
@@ -143,8 +146,63 @@ def fetch_paginated(endpoint: str, base_params: dict) -> list[dict]:
     return all_rows
 
 
+def fetch_single_branch(branch_code: str, meta: dict, day_str: str, fetched_at: str) -> list[list]:
+    customers = fetch_paginated(
+        "customer/page",
+        {"branch": branch_code, "businessDay": day_str, "day": day_str},
+    )
+    cust_by_phone = {}
+    for c in customers:
+        p10 = normalize_phone_10(c.get("phoneNumber"))
+        if p10:
+            cust_by_phone[p10] = c
+
+    sales = fetch_paginated(
+        "sales/page",
+        {"branch": branch_code, "day": day_str, "sort": "desc"},
+    )
+
+    branch_rows = []
+    for s in sales:
+        inv_no = str(s.get("invoiceNumber") or "").strip()
+        if not inv_no:
+            continue
+
+        cust = s.get("customer") or {}
+        p10 = normalize_phone_10(cust.get("phoneNumber"))
+        if not p10 or p10 == "1212121212" or len(set(p10)) == 1:
+            continue
+
+        c_meta = cust_by_phone.get(p10, {})
+        cust_name = (
+            cust.get("name")
+            if cust.get("name") not in (None, "", "IN STORE")
+            else c_meta.get("firstName", "")
+        )
+
+        branch_rows.append([
+            fetched_at,
+            inv_no,
+            s.get("invoiceDate", ""),
+            s.get("invoiceDay", day_str),
+            branch_code,
+            meta["storeName"],
+            meta["region"],
+            meta["amName"],
+            s.get("channel", ""),
+            s.get("fulfillmentStatus", ""),
+            cust.get("id") or c_meta.get("id", ""),
+            cust_name,
+            p10,
+            c_meta.get("phonePrefix", "+91"),
+            c_meta.get("createdDate", ""),
+            float(s.get("billAmount") or s.get("totalAmount") or s.get("grandTotal") or 0),
+        ])
+    return branch_rows
+
+
 def get_or_create_monthly_spreadsheet(gc: gspread.Client, now_ist: datetime) -> gspread.Spreadsheet:
-    title = f"Loyalty_{now_ist.strftime('%b-%y')}"  # e.g. Loyalty_Dec-26, Loyalty_Jan-27
+    title = f"Loyalty_{now_ist.strftime('%b-%y')}"
     try:
         sh = gc.open(title, folder_id=FOLDER_ID)
     except gspread.SpreadsheetNotFound:
@@ -270,7 +328,6 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
             if r[7]:
                 master_map[p]["bday_mmdd"] = normalize_mmdd(r[7])
 
-    # Sort orders by Invoice_Date ascending so first bill enrolls and next bill triggers offer
     sorted_orders = sorted(order_rows, key=lambda x: x[2] if len(x) > 2 else "")
     for o in sorted_orders:
         if len(o) < 16:
@@ -311,7 +368,6 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
                     else "BIRTHDAY_OFFER_ACTIVE"
                 )
 
-    # Batch-update Match_Status in Scanner_Data (Column I)
     status_col = []
     for r in scanner_rows:
         p = normalize_phone_10(r[3] if len(r) > 3 else "")
@@ -323,7 +379,6 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
 
     scanner_ws.update(f"I2:I{len(status_col) + 1}", status_col, value_input_option="USER_ENTERED")
 
-    # Rewrite Loyalty_Master in one batch call
     out_rows = [
         [
             rec["phone_10"],
@@ -349,79 +404,46 @@ def reconcile_loyalty(sh: gspread.Spreadsheet) -> None:
 
 
 def sync_now() -> None:
+    t0 = time.time()
     now_ist = datetime.now(IST)
     day_str = now_ist.strftime("%Y-%m-%d")
     fetched_at = now_ist.strftime("%Y-%m-%d %H:%M:%S")
 
+    print(f"[{fetched_at}] Authenticating with Google...")
     gc = build_gspread_client()
+
+    print(f"[{datetime.now(IST).strftime('%H:%M:%S')}] Loading active stores from Help Sheet...")
     stores = load_active_stores(gc)
-    print(f"Loaded {len(stores)} active stores from '{HELP_TAB_NAME}'.")
+    print(f"Loaded {len(stores)} active stores in {time.time() - t0:.1f}s.")
 
     sh = get_or_create_monthly_spreadsheet(gc, now_ist)
     orders_ws = sh.worksheet("Rista_Orders")
     existing_invoices = set(orders_ws.col_values(2)[1:])
 
     rows_to_append = []
-    for branch_code, meta in stores.items():
-        customers = fetch_paginated(
-            "customer/page",
-            {"branch": branch_code, "businessDay": day_str, "day": day_str},
-        )
-        cust_by_phone = {}
-        for c in customers:
-            p10 = normalize_phone_10(c.get("phoneNumber"))
-            if p10:
-                cust_by_phone[p10] = c
-
-        sales = fetch_paginated(
-            "sales/page",
-            {"branch": branch_code, "day": day_str, "sort": "desc"},
-        )
-        for s in sales:
-            inv_no = str(s.get("invoiceNumber") or "").strip()
-            if not inv_no or inv_no in existing_invoices:
-                continue
-
-            cust = s.get("customer") or {}
-            p10 = normalize_phone_10(cust.get("phoneNumber"))
-            # Skip walk-in dummy numbers like 1212121212
-            if not p10 or p10 == "1212121212" or len(set(p10)) == 1:
-                continue
-
-            c_meta = cust_by_phone.get(p10, {})
-            cust_name = (
-                cust.get("name")
-                if cust.get("name") not in (None, "", "IN STORE")
-                else c_meta.get("firstName", "")
-            )
-
-            rows_to_append.append([
-                fetched_at,
-                inv_no,
-                s.get("invoiceDate", ""),
-                s.get("invoiceDay", day_str),
-                branch_code,
-                meta["storeName"],
-                meta["region"],
-                meta["amName"],
-                s.get("channel", ""),
-                s.get("fulfillmentStatus", ""),
-                cust.get("id") or c_meta.get("id", ""),
-                cust_name,
-                p10,
-                c_meta.get("phonePrefix", "+91"),
-                c_meta.get("createdDate", ""),
-                float(s.get("billAmount") or s.get("totalAmount") or s.get("grandTotal") or 0),
-            ])
-            existing_invoices.add(inv_no)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures = {
+            pool.submit(fetch_single_branch, code, meta, day_str, fetched_at): code
+            for code, meta in stores.items()
+        }
+        for fut in as_completed(futures):
+            code = futures[fut]
+            try:
+                for row in fut.result():
+                    if row[1] not in existing_invoices:
+                        rows_to_append.append(row)
+                        existing_invoices.add(row[1])
+            except Exception as exc:
+                print(f"⚠️ Branch {code} failed: {exc}")
 
     if rows_to_append:
         orders_ws.append_rows(rows_to_append, value_input_option="USER_ENTERED")
-        print(f"[{fetched_at}] Added {len(rows_to_append)} new customer orders to {sh.title}")
+        print(f"Added {len(rows_to_append)} new customer orders to {sh.title}.")
     else:
-        print(f"[{fetched_at}] No new customer orders found.")
+        print("No new customer orders found.")
 
     reconcile_loyalty(sh)
+    print(f"Completed sync in {time.time() - t0:.1f}s.")
 
 
 if __name__ == "__main__":
