@@ -100,6 +100,13 @@ jobs:
           restore-keys: |
             discount-rows-
 
+      # The city of each store (Region_Help_Sheet of POS_Master_Dashboard), for the city tables. A missing file does not stop the build.
+      - name: Store cities from POS_Master_Dashboard
+        continue-on-error: true
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+        run: python sync_city.py --out data/store_city.csv
+
       - name: Build one data set per login
         run: |
           if [ -f data/ratings.csv ]; then python build_ratings_items.py --ratings data/ratings.csv --out data/ratings_items.json.gz; fi
@@ -113,6 +120,7 @@ jobs:
           if [ -d data/product ]; then EXTRA="$EXTRA --product data/product"; fi
           if [ -f data/target.csv.gz ]; then EXTRA="$EXTRA --target data/target.csv.gz"; fi
           if [ -f data/daily_target.csv.gz ]; then EXTRA="$EXTRA --daily-target data/daily_target.csv.gz"; fi
+          if [ -f data/store_city.csv ]; then EXTRA="$EXTRA --store-city data/store_city.csv"; fi
           if [ -f data/food_cost_monthly.json.gz ]; then EXTRA="$EXTRA --food-cost data/food_cost_monthly.json.gz"; fi
           if [ -f data/ratings_items.json.gz ]; then EXTRA="$EXTRA --ratings-items data/ratings_items.json.gz"; fi
           if [ -f data/region_managers.csv ]; then EXTRA="$EXTRA --region-managers data/region_managers.csv"; fi
