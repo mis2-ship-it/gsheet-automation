@@ -1,0 +1,85 @@
+name: KPT and O2D historical
+
+# Fetches KPT and O2D for a date range: the COCO stores, every source except In Store. Run it again with the same dates
+# to carry on: the days already fetched are kept in the cache, and only the failed store-days are fetched again.
+on:
+  workflow_dispatch:
+    inputs:
+      start:
+        description: "First day, YYYY-MM-DD"
+        required: true
+        default: "2026-04-01"
+        type: string
+      end:
+        description: "Last day, YYYY-MM-DD (empty = yesterday)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kpt-o2d-history
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      API_KEY: ${{ secrets.API_KEY }}
+      SECRET_KEY: ${{ secrets.SECRET_KEY }}
+      GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        run: pip install pandas requests pyjwt gspread google-auth
+
+      - name: Restore the days already fetched
+        uses: actions/cache/restore@v4
+        with:
+          path: data/kpt_o2d_days
+          key: kpt-o2d-days-${{ github.run_id }}
+          restore-keys: |
+            kpt-o2d-days-
+
+      - name: Fetch the days
+        id: fetch
+        continue-on-error: true
+        env:
+          START: ${{ inputs.start }}
+          END: ${{ inputs.end }}
+        run: |
+          ARGS=(--start "$START" --out data/kpt_o2d_history.csv.gz --cache data/kpt_o2d_days)
+          if [ -n "$END" ]; then ARGS+=(--end "$END"); fi
+          python kpt_o2d_historical.py "${ARGS[@]}"
+
+      - name: Save the days fetched
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: data/kpt_o2d_days
+          key: kpt-o2d-days-${{ github.run_id }}
+
+      - name: Save the history file
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kpt-o2d-history
+          path: |
+            data/kpt_o2d_history.csv.gz
+            data/kpt_o2d_history.csv.gz.failures.txt
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Report failed store-days
+        if: steps.fetch.outcome == 'failure'
+        run: |
+          echo "::error::Some store-days failed. The failures are in the artifact. Run the workflow again with the same dates."
+          exit 1
