@@ -241,10 +241,81 @@
     TG.loading = false;
     render();
   }
+  // ---- Daily target (the Target Sheet tab): the company's target for each day, against the net sales of that day ----
+  const DT = { rows: null, loading: false, error: null, month: null };
+  const DT_FILTERS = ["type", "brand", "region", "source", "session", "store"];
+  const DT_MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const dtEsc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+  const dtIso = key => new Date(Date.UTC(2025, 0, 1) + key * 86400000).toISOString().slice(0, 10);
+  const dtIdx = iso => Math.round((Date.parse(iso + "T00:00:00Z") - Date.UTC(2025, 0, 1)) / 86400000);
+  const dtMonLabel = ym => DT_MON[+ym.slice(5, 7) - 1] + " " + ym.slice(0, 4);
+  const dtDayLabel = iso => +iso.slice(8, 10) + " " + DT_MON[+iso.slice(5, 7) - 1];
+  const dtRs = v => (v === null || v === undefined || !isFinite(v) ? "—" : "₹" + Math.round(v).toLocaleString("en-IN"));
+  const dtPc = v => (v === null || !isFinite(v) ? "—" : `<span style="color:${v >= 100 ? "var(--up)" : "var(--down)"}">${v.toFixed(1)}%</span>`);
+  const dtNum = v => (v === undefined || v === null || String(v).trim() === "" || isNaN(+v) ? null : +v);
+  async function dtEnsure() {
+    if (DT.rows || DT.loading) return DT.rows;
+    DT.loading = true;
+    try {
+      const res = await fetch("data/daily_target.csv.gz", { credentials: "same-origin", cache: "no-store" });
+      if (!res.ok) throw new Error(`The daily target is not in this login's data (${res.status}). It is built by the TGT vs ACHD workflow, for the all-stores login.`);
+      const text = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text();
+      DT.rows = tgParseCsv(text).map(r => ({ date: String(r.Date || "").trim(), total: dtNum(r["Total Target"]),
+        off: dtNum(r["Offline Target"]), on: dtNum(r["Online Target"]) }))
+        .filter(r => r.date).sort((p, q) => (p.date < q.date ? -1 : p.date > q.date ? 1 : 0));
+    } catch (err) { DT.error = err.message; }
+    DT.loading = false;
+    render();
+    return DT.rows;
+  }
+  // The achieved net sales of each day (all stores), by day index: total, offline (In Store) and online.
+  function dtAchieved() {
+    const off = (M.sources || []).indexOf("In Store"), m = new Map();
+    for (const rows of STORE_ROWS.values()) {
+      for (const r of rows) {
+        if (!salesPass(r)) continue;
+        let a = m.get(r[0]);
+        if (!a) m.set(r[0], a = { net: 0, off: 0, on: 0 });
+        const v = r[7] / 100;
+        a.net += v;
+        if (r[5] === off) a.off += v; else a.on += v;
+      }
+    }
+    return m;
+  }
+  function dtSection() {
+    const head = `<section class="block"><h2>Daily target</h2>`;
+    if (DT.error) return head + `<p class="muted">${dtEsc(DT.error)}</p></section>`;
+    if (!DT.rows) { dtEnsure(); return head + `<p class="muted">Loading the daily target.</p></section>`; }
+    const last = dtIso(M.last_day), ach = dtAchieved();
+    // only months with a closed day can be shown (a future month in the sheet has no achieved sales yet)
+    const months = [...new Set(DT.rows.filter(r => r.date <= last).map(r => r.date.slice(0, 7)))].sort();
+    if (!months.length) return head + `<p class="muted">The Target Sheet has no closed day yet.</p></section>`;
+    const month = months.includes(DT.month) ? DT.month : months[months.length - 1];
+    const sel = `<label class="mt-f"><span class="muted">Month</span><select data-dt="month">` +
+      months.map(x => `<option value="${x}"${x === month ? " selected" : ""}>${dtMonLabel(x)}</option>`).join("") + `</select></label>`;
+    const filtered = DT_FILTERS.some(k => S[k] !== "all");
+    const tot = { t: 0, a: 0, ot: 0, oa: 0, nt: 0, na: 0 };
+    // Targets are for all stores: with a filter set the target cells show a dash, and the achieved figures follow the filter.
+    const cells = (target, got) => `<td>${!filtered ? dtRs(target) : "—"}</td><td>${dtRs(got)}</td><td>${!filtered && target ? dtPc((got / target) * 100) : "—"}</td>`;
+    const body = DT.rows.filter(r => r.date.startsWith(month) && r.date <= last).map(r => {
+      const a = ach.get(dtIdx(r.date)) || { net: 0, off: 0, on: 0 };
+      if (r.total) { tot.t += r.total; tot.a += a.net; }
+      if (r.off) { tot.ot += r.off; tot.oa += a.off; }
+      if (r.on) { tot.nt += r.on; tot.na += a.on; }
+      return `<tr><td>${dtDayLabel(r.date)}</td>${cells(r.total, a.net)}${cells(r.off, a.off)}${cells(r.on, a.on)}</tr>`;
+    }).join("");
+    const totalRow = `<tr class="tot"><td>Month to date</td>${cells(tot.t, tot.a)}${cells(tot.ot, tot.oa)}${cells(tot.nt, tot.na)}</tr>`;
+    const heads = ["Date", "Total target", "Total achieved", "Achieved %", "Offline target", "Offline achieved", "Offline %", "Online target", "Online achieved", "Online %"];
+    return `<section class="block"><h2>Daily target: ${dtMonLabel(month)}</h2>` +
+      `<p class="sub">${filtered ? "Targets are for all stores, so they show with no filter set. The achieved figures follow the filters." : "Achieved is the net sales of the day, all stores."} Offline is In Store; online is every other source.</p>${sel}` +
+      `<div class="scroll"><table class="tbl"><thead><tr>${heads.map(h => `<th>${h}</th>`).join("")}</tr></thead>` +
+      `<tbody>${body || `<tr><td colspan="10" class="muted">No closed days in this month yet.</td></tr>`}${totalRow}</tbody></table></div></section>`;
+  }
   function tgView() {
     setPeriodBar("target", null, null);
     if (!TG.rows && !TG.error) tgLoad();
-    return tgRender({});
+    return tgRender({}) + dtSection();
   }
 
   document.addEventListener("change", e => {
@@ -264,8 +335,12 @@
     }
   });
 
+  document.addEventListener("change", e => {
+    const el = e.target;
+    if (el && el.dataset && el.dataset.dt === "month") { DT.month = el.value; render(); }
+  });
   if (typeof SUBS !== "undefined" && SUBS.sales && !SUBS.sales.some(x => x[0] === "target")) SUBS.sales.push(["target", "TGT vs ACHD"]);
   const salesPeriodViewTg = salesPeriodView;
   salesPeriodView = function (kind) { return kind === "target" ? tgView() : salesPeriodViewTg(kind); };
-  window.FB_TARGET = { TG, tgRowsFrom, tgParseCsv, tgModel, tgRender, tgLoad, tgMonthly, tgSeriesOf };
+  window.FB_TARGET = { TG, tgRowsFrom, tgParseCsv, tgModel, tgRender, tgLoad, tgMonthly, tgSeriesOf, DT, dtEnsure, dtIso, dtState: () => DT, dtSection, dtAchieved };
 })();

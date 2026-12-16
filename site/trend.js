@@ -81,7 +81,7 @@ html[data-eff="light"][data-theme] select{background:#FFFFFF;color:#111827;borde
 html[data-eff="light"][data-theme] select option{background:#FFFFFF;color:#111827}
 html[data-eff="light"][data-theme] .l1{background:#FFFFFF;box-shadow:inset 0 0 0 1px #1F2937}
 html[data-eff="light"][data-theme] .l1 button{color:#111827}
-html[data-eff="light"][data-theme] .l1 button[aria-pressed="true"]{background:#111827;color:#FFFFFF}
+html[data-eff="light"][data-theme] .l1 button[aria-pressed="true"],html[data-eff="light"][data-theme] .l1 button[aria-current="page"],html[data-eff="light"][data-theme] .l2 button[aria-pressed="true"],html[data-eff="light"][data-theme] .l2 button[aria-current="page"],html[data-eff="light"][data-theme] [role="tab"][aria-selected="true"]{background:#E5E7EB !important;color:#111827 !important;box-shadow:inset 0 -2px 0 #111827 !important}
 html[data-eff="light"][data-theme] .seg3,html[data-eff="light"][data-theme] .kindseg,html[data-eff="light"][data-theme] .fb-seg{background:#F3F4F6;box-shadow:inset 0 0 0 1px #1F2937}
 html[data-eff="light"][data-theme] .seg3 button,html[data-eff="light"][data-theme] .kindseg button,html[data-eff="light"][data-theme] .fb-seg button{background:transparent;box-shadow:none;color:#374151}
 html[data-eff="light"][data-theme] .seg3 button[aria-pressed="true"],html[data-eff="light"][data-theme] .kindseg button[aria-pressed="true"],html[data-eff="light"][data-theme] .fb-seg button[aria-pressed="true"]{background:#111827;color:#FFFFFF}

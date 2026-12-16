@@ -40,7 +40,7 @@
   function live(key) {
     const rows = baseSales();
     const m = (a, b) => metrics(aggFor(rows, a, b, salesPass));
-    const figs = t => ({ net: t.net, orders: t.orders, aov: t.orders ? t.net / t.orders : null });
+    const figs = t => ({ net: t.net, orders: t.txn, aov: t.txn ? t.net / t.txn : null });
     const k = DAY_MON[key], start = monStart(k), n = key - start + 1;
     const lmStart = monStart(k - 1), lmEnd = Math.min(lmStart + n - 1, start - 1);
     return { now: figs(m(key, key)), lw: figs(m(key - 7, key - 7)), mtd: figs(m(start, key)), lm: figs(m(lmStart, lmEnd)), days: n };
