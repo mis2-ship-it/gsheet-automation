@@ -18,6 +18,7 @@ const ctx = {
 };
 ctx.window = ctx;
 vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(__dirname, 'fixtures', 'page_helpers.js'), 'utf8'), ctx);   // the page's sales filter (salesPass)
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'site', 'target.js'), 'utf8'), ctx);
 const FB = ctx.window.FB_TARGET;
 const run = s => vm.runInContext(s, ctx);
@@ -47,7 +48,10 @@ check('the month can be chosen (the month control is there)', html.includes('dat
 // the filters: the target is for all stores, so with a filter set the table is not shown
 ctx.S.brand = '1';
 const filtered = FB.dtSection();
-check('with a filter set, the daily target says it is for all stores', filtered.includes('shows only with no filter set') && !filtered.includes('3 May'));
+check('with a filter set, the table still shows, targets are a dash and achieved follows the filter', filtered.includes('Daily target: May 2026') && filtered.includes('Targets are for all stores') && !filtered.includes('₹19,96,000') && filtered.includes('₹0'), filtered.slice(0, 200));
+ctx.S.brand = '0';
+const kept = FB.dtSection();
+check('with brand 0 (Frozen Bottle), achieved is 1 May ₹15,00,000 and the target column is still a dash', kept.includes('₹15,00,000') && !kept.includes('₹19,96,000'));
 ctx.S.brand = 'all';
 
 // a future month in the sheet is not offered (it has no closed day), and a choice of it falls back to the last month shown

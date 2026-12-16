@@ -46,6 +46,11 @@ const NOTE = 'The cause analysis, the actions and the driver tables are for all 
   check('the MD summary is the last sub-tab of the Sales tab', JSON.stringify(ctx.SUBS.sales[ctx.SUBS.sales.length - 1]) === '["mdsummary","MD summary"]');
   check('the other sub-tabs are the page\'s own', vm.runInContext("salesPeriodView('daily')", ctx) === 'BASE:daily');
 
+  // orders and average order come from the same rows: 14 orders, ₹1,30,000 net in the test data for 20 Nov is ₹13,000 over 14 orders = ₹929
+  ctx.PERIOD.key = Y;
+  const headline = view(ctx);
+  check('orders on the headline: 14 (no NaN)', headline.includes('>14</div>') && !headline.includes('NaN'), headline.slice(0, 200));
+  check('average order on the headline: ₹929 (₹13,000 over 14 orders)', headline.includes('₹929'));
   // 2. all India, the report's own day: the headline, the cause analysis and the drivers
   view(ctx);
   await tick();
