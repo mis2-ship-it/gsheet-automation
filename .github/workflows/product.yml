@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: "First business day, YYYY-MM-DD"
+        description: "First business day, YYYY-MM-DD (leave both dates empty for yesterday)"
         default: ""
         required: false
         type: string
       to:
-        description: "Last business day, YYYY-MM-DD"
+        description: "Last business day, YYYY-MM-DD (leave both dates empty for yesterday)"
         default: ""
         required: false
         type: string
