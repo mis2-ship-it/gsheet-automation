@@ -1,8 +1,9 @@
-name: Cancellation pull
+name: Product sales pull
 
-# Pulls voided and cancelled orders (with the reason) from Rista's /sale endpoint for a date range.
-# Kept apart from the Closed sales history. The output is uploaded as an artifact, not committed.
+# The closed item lines of each day, by store, brand, region, store type, source, category and item. One file per
+# day in data/product/. The last 62 days are kept; older day files are removed. Feeds the Product Level tab.
 on:
+
   workflow_dispatch:
     inputs:
       from:
@@ -15,33 +16,13 @@ on:
         default: ""
         required: false
         type: string
-      branches:
-        description: "Optional comma list of branch codes (leave empty for all active branches)"
-        default: ""
-        required: false
-        type: string
       endpoint:
-        description: "Rista endpoint for orders (the same one the discount sync uses)"
+        description: "Rista endpoint for orders"
         default: "/sales/page"
         required: false
         type: string
-      reason_field:
-        description: "Name of the cancel reason field, or auto to find it"
-        default: "auto"
-        required: false
-        type: string
-      status_field:
-        description: "Name of the status field in the response"
-        default: "auto"
-        required: false
-        type: string
-      probe:
-        description: "Only check which request the API accepts (use this first)"
-        default: false
-        required: false
-        type: boolean
       workers:
-        description: "Parallel requests (raise only if the API allows it)"
+        description: "Parallel requests"
         default: "12"
         required: false
         type: string
@@ -51,49 +32,40 @@ on:
         required: false
         type: boolean
 
-  schedule:
-    - cron: "30 0 * * *"      # 06:00 IST every day: the last two business days
-
 permissions:
   contents: write
-  actions: write
 
-# Its own group, so a cancellation pull never waits for, or blocks, the sales dashboard job.
 concurrency:
-  group: cancel-pull
+  group: product-pull
   cancel-in-progress: false
 
 jobs:
   pull:
     runs-on: ubuntu-latest
-    timeout-minutes: 360          # the most GitHub allows: a long range takes hours; re-run the same range to continue
+    timeout-minutes: 360
     env:
       API_KEY: ${{ secrets.API_KEY }}
       SECRET_KEY: ${{ secrets.SECRET_KEY }}
       GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
-      BRANCHES: ${{ inputs.branches }}
       ENDPOINT: ${{ inputs.endpoint || '/sales/page' }}
-      REASON_FIELD: ${{ inputs.reason_field || 'auto' }}
-      STATUS_FIELD: ${{ inputs.status_field || 'auto' }}
       WORKERS: ${{ inputs.workers || '12' }}
-      FRESH: ${{ inputs.fresh || (github.event_name == 'schedule' && 'true') || 'false' }}
+      FRESH: ${{ inputs.fresh || 'false' }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Work out the days
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            # 06:00 IST: the last two business days
-            TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
-            FROM=$(date -d "$TO -1 day" +%F)
-          elif [ -z "${{ inputs.from }}" ] && [ -z "${{ inputs.to }}" ]; then
-            # Run by hand with the dates left empty: yesterday's business day only
-            TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
-            FROM="$TO"
-          else
-            TO="${{ inputs.to }}"
-            FROM="${{ inputs.from }}"
+          YESTERDAY=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
+          TO="${{ inputs.to }}"
+          FROM="${{ inputs.from }}"
+
+          if [ -z "$TO" ]; then
+            TO="$YESTERDAY"
           fi
+          if [ -z "$FROM" ]; then
+            FROM="$TO"
+          fi
+
           echo "FROM_DAY=$FROM" >> "$GITHUB_ENV"
           echo "TO_DAY=$TO" >> "$GITHUB_ENV"
           echo "Days: $FROM to $TO"
@@ -105,98 +77,48 @@ jobs:
       - name: Install
         run: pip install pandas numpy requests pyjwt gspread google-auth
 
-      - name: Check the dates
-        run: |
-          for d in "$FROM_DAY" "$TO_DAY"; do
-            if ! [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-              echo "::error::'$d' is not a date in YYYY-MM-DD form"
-              exit 1
-            fi
-          done
-          if [[ "$FROM_DAY" > "$TO_DAY" ]]; then
-            echo "::error::from ($FROM_DAY) is after to ($TO_DAY)"
-            exit 1
-          fi
-          echo "Pulling $FROM_DAY to $TO_DAY"
-
-      # The script's own checks run first, so a broken script fails before any API calls.
       - name: Check the script
-        run: |
-          python tests/test_cancel_sales.py
-          python tests/test_cancel_speed.py
-          python tests/test_cancel_probe.py
+        run: python tests/test_product_sales.py
 
-      # Branch-days already pulled by an earlier run are kept in the cache, so a run that stops can carry on.
       - name: Restore the saved branch-days
-        if: ${{ github.event_name != 'schedule' }}
         uses: actions/cache/restore@v4
         with:
-          path: data/cancel/raw
-          key: cancel-raw-${{ github.run_id }}
+          path: data/product_pull/raw
+          key: product-raw-${{ github.run_id }}
           restore-keys: |
-            cancel-raw-
+            product-raw-
 
-      - name: Probe the endpoints (first check)
-        if: ${{ inputs.probe }}
+      - name: Pull the closed item lines
         run: |
-          ARGS=(--probe --from "$FROM_DAY" --out data/cancel)
-          if [ -n "$BRANCHES" ]; then ARGS+=(--branches "$BRANCHES"); fi
-          python cancel_sales.py "${ARGS[@]}"
-
-      - name: Pull the cancelled orders
-        id: pull
-        if: ${{ !inputs.probe }}
-        run: |
-          ARGS=(--from "$FROM_DAY" --to "$TO_DAY" --out data/cancel
-                --endpoint "$ENDPOINT" --reason-field "$REASON_FIELD" --status-field "$STATUS_FIELD"
-                --workers "$WORKERS")
-          if [ -n "$BRANCHES" ]; then ARGS+=(--branches "$BRANCHES"); fi
+          ARGS=(--from "$FROM_DAY" --to "$TO_DAY" --out data/product --pull-dir data/product_pull
+                --endpoint "$ENDPOINT" --workers "$WORKERS")
           if [ "$FRESH" = "true" ]; then ARGS+=(--fresh); fi
-          python cancel_sales.py "${ARGS[@]}"
+          python product_sales.py "${ARGS[@]}"
 
       - name: Save the branch-days for the next run
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: data/cancel/raw
-          key: cancel-raw-${{ github.run_id }}
+          path: data/product_pull/raw
+          key: product-raw-${{ github.run_id }}
 
-      # The first lines of the results go to the job log, so the counts are visible without downloading.
-      - name: Show the summary
+      - name: Show the sizes
         if: always()
         run: |
-          if [ -f data/cancel/probe_report.json ]; then echo "== probe report"; cat data/cancel/probe_report.json; fi
-          for f in data/cancel/status_seen_*.csv data/cancel/cancel_reasons_seen_*.csv; do
-            [ -f "$f" ] || continue
-            echo "== $f"
-            head -40 "$f"
-          done
-          if [ -f data/cancel/cancel_errors.csv ]; then
-            echo "== branch-days that failed"
-            cat data/cancel/cancel_errors.csv
+          echo "day files: $(ls data/product 2>/dev/null | wc -l)"
+          du -sh data/product 2>/dev/null || echo "no day files"
+
+      # Adds the new day files and removes the pruned ones. A day with a failed branch-day is not written, so it keeps its old file.
+      - name: Commit the day files to the repository
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/product
+          if git diff --cached --quiet; then
+            echo "no change to the product day files"
+            exit 0
           fi
-
-      # Uploaded even when some branch-days failed, so the results can be checked.
-      - name: Save the results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cancel-${{ github.run_id }}
-          path: |
-            data/cancel/
-            !data/cancel/raw/
-          retention-days: 30
-          if-no-files-found: warn
-
-      - name: Store the cancelled orders and push them
-        id: store
-        if: inputs.probe != true
-        run: |
-          bash commit_cancel.sh "data/cancel/cancel_invoices_${FROM_DAY}_${TO_DAY}.csv" "data/cancel/cancel_items_${FROM_DAY}_${TO_DAY}.csv" "cancel orders ${FROM_DAY} to ${TO_DAY}" "${TO_DAY}"
-
-      - name: Refresh the dashboard when the data changed
-        if: steps.store.outputs.changed == 'true'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run update-sales-dashboard.yml --ref "$GITHUB_REF_NAME" || echo "could not start the dashboard build; the next scheduled run will show the data"
+          git commit -m "product sales ${FROM_DAY} to ${TO_DAY}"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
