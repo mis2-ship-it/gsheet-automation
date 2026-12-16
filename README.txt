@@ -1,26 +1,16 @@
-DAILY TARGET: THE TARGET SHEET TAB UNDER TGT vs ACHD, AND TODAY'S TARGET ON THE LIVE TAB
+FIXES: MD SUMMARY NUMBERS, MAIL JOB SKIPPING, LIGHT-MODE TABS, TGT vs ACHD DAILY UNDER FILTERS
 
-WHAT IS NEW
-  TGT vs ACHD (below the monthly table): Daily target. For each closed day of the month: the total, offline (In Store) and
-  online targets from the Target Sheet tab, against the net sales of that day (all stores). Achieved %, and a month-to-date
-  row. The month can be chosen; only months with a closed day are offered.
-  Live: three cards above the KPIs. All sales, Offline (in store) and Online. Each shows today's target, the net so far,
-  the end-of-day forecast (the Live forecast for that channel), and the Achievable % (forecast against target).
-  Shown only with no filter set, because the target is for all stores.
-
-DATA
-  build_daily_target.py reads the Target Sheet tab of the sheet 1CVUS-BSBfDIoQI4Yk2GB4_Zp1CIJRF-9YRfpvCih-FM through Google Drive,
-  the same way as the TGT vs ACHD file. It writes data/daily_target.csv.gz (Date, Total Target, Offline Target, Online Target).
-  The all-stores login gets the file. Columns are matched by name; a day that appears twice keeps its last row.
-  The service account must be able to read that sheet (share it with the service account email, Viewer is enough).
+1. MD summary (site/exec-summary.js): orders and average order were read from a field that does not exist, so they showed
+   NaN and a dash. They now use the order count from the same figures as the rest of the page.
+2. Mail (send-md-mail.yml): the job had a condition that skipped every manual dashboard run. Every run now starts the job,
+   and only a run that saved the MD summary sends the mail.
+3. Light mode (site/trend.js): the selected tab was a dark fill with white text. It is now a light grey fill with dark text.
+4. TGT vs ACHD daily (site/target.js): the daily table shows with any filter. Achieved follows the filters. Targets are
+   for all stores, so with a filter set the target cells show a dash and a note says so.
 
 DEPLOY
-  1. Copy build_daily_target.py and build_groups.py to the repo root.
-  2. Copy site/target.js and site/live.js into the site folder.
-  3. Replace .github/workflows/target.yml and .github/workflows/update-sales-dashboard.yml.
-  The target workflow (01:00 UTC) reads both targets and commits them; the dashboard build then passes the daily file on.
+  Replace site/exec-summary.js, site/trend.js and site/target.js. Replace .github/workflows/send-md-mail.yml.
 
 TESTS (from the repo root)
-  python3 tests/test_build_daily_target.py   7 checks: the tab, the headers, the dates and numbers, the messy cells
-  node tests/test_daily_target.js            the daily section: achieved, percentages, month to date, the filter, the future months
-  node tests/test_live_target.js             the live cards: the hourly net, the forecast, achievable %, the filter, a day with no target
+  node tests/test_exec_summary.js   18 checks (orders 14, average order ₹929 added)
+  node tests/test_daily_target.js   14 checks (filter behaviour added)
