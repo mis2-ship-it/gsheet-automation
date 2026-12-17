@@ -65,6 +65,16 @@ def clean_name(value):
     return " ".join(str(value).split())
 
 
+def fix_text(value):
+    """Undo text that was saved as UTF-8 but read as Windows-1252, for example 'ðŸŽ‰' -> '🎉'.
+    Text that is not affected (plain text, 'Café', real emoji) is returned as it is."""
+    s = str(value)
+    try:
+        return s.encode("cp1252").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return s
+
+
 def find_column(head, field, required=True):
     exact, words = FIELD_NAMES[field]
     normed = [norm(h) for h in head]
@@ -127,10 +137,16 @@ def parse_platform(platform, values, header_row):
     def text(field):
         return df[cols[field]].astype(str).map(clean_name)
 
-    comments = text("comments") if cols["comments"] else pd.Series("", index=df.index)
-    items = text("item") if cols["item"] else pd.Series("", index=df.index)
-    categories = text("category") if cols["category"] else pd.Series("", index=df.index)
-    reviews = df[cols["review"]].astype(str).map(clean_name) if cols["review"] else pd.Series("", index=df.index)
+    def free_text(field):
+        """Customer text: repaired from the encoding fault, then tidied."""
+        if not cols[field]:
+            return pd.Series("", index=df.index)
+        return df[cols[field]].astype(str).map(lambda v: clean_name(fix_text(v)))
+
+    comments = free_text("comments")
+    items = free_text("item")
+    categories = free_text("category")
+    reviews = free_text("review")
     date_text = df[cols["date"]].astype(str).str.strip()
     formats = GOOGLE_DATE_FORMATS if platform == "Google" else DATE_FORMATS
     dates = parse_dates(date_text, formats)
