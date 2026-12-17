@@ -1,6 +1,8 @@
 import os
+import sys
 import json
 import time
+from getpass import getpass
 import jwt
 import requests
 import pandas as pd
@@ -15,8 +17,20 @@ print("🚀 Rista Endpoint Explorer Started")
 # 🔐 AUTH
 # =====================================================
 
-API_KEY = os.environ["API_KEY"]
-SECRET_KEY = os.environ["SECRET_KEY"]
+API_KEY = os.getenv("API_KEY")
+SECRET_KEY = os.getenv("SECRET_KEY")
+
+if not API_KEY and sys.stdin.isatty():
+    API_KEY = getpass("Enter new Rista API key: ").strip()
+
+if not SECRET_KEY and sys.stdin.isatty():
+    SECRET_KEY = getpass("Enter new Rista secret key: ").strip()
+
+if not API_KEY or not SECRET_KEY:
+    raise RuntimeError(
+        "Set API_KEY and SECRET_KEY environment variables, or run this script "
+        "in a terminal to enter them securely."
+    )
 
 def get_token():
     payload = {
