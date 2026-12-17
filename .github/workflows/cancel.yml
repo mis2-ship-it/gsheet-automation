@@ -1,4 +1,4 @@
-name: Product sales pull
+name: Product Cancel pull
 
 # The closed item lines of each day, by store, brand, region, store type, source, category and item. One file per
 # day in data/product/. The last 62 days are kept; older day files are removed. Feeds the Product Level tab.
