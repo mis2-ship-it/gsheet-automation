@@ -174,3 +174,5 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy site --project-name=frozenbottle-sales --branch=main
 
+      # The report by email to Vivek (nightly run only). Runs only if the report was built; cannot block the deploy.
+
