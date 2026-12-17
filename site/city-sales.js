@@ -56,7 +56,7 @@
     const out = salesPeriodViewCs(kind);
     if (kind !== "daily") return out;
     try {
-      return out + block();
+      return FB_CITY.placeAfterRegion(out, block());
     } catch (err) {
       return out + `<section class="block"><h2>Sales by city</h2><p class="muted">This table could not be built: ${esc(err.message)}</p></section>`;
     }

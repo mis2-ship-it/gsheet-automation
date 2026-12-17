@@ -30,7 +30,17 @@
       });
   }
   load();
+  // The city block goes right after the region section of a tab. A tab with no region section gets it at the bottom.
+  function placeAfterRegion(html, block) {
+    const m = /<h2>[^<]*region[^<]*<\/h2>/i.exec(html);
+    if (!m) return html + block;
+    const close = html.indexOf("</section>", m.index);
+    if (close < 0) return html + block;
+    const at = close + "</section>".length;
+    return html.slice(0, at) + block + html.slice(at);
+  }
   window.FB_CITY = {
+    placeAfterRegion,
     cityOf: name => (CITY.map ? CITY.map.get(norm(name)) || "Unmapped" : "Unmapped"),
     cities: () => (CITY.map ? [...new Set(CITY.map.values())].sort() : []),
     state: () => CITY,
