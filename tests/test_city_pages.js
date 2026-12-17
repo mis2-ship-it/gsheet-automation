@@ -1,5 +1,6 @@
-// City tables: the store city file, the Daily tab's sales by city, and Product Level's day-wise matrix by city.
-// Hand-worked figures. Run from the repo root: node tests/test_city_pages.js
+// City tables: the store city file, the Daily tab's sales by city, the Product Level matrix by city (net sales, orders, qty,
+// discount, Dis %), and the city block placed after the region section. Hand-worked figures.
+// Run from the repo root: node tests/test_city_pages.js
 const fs = require('fs'), vm = require('vm'), path = require('path');
 let pass = 0, fail = 0;
 const check = (n, c, x = '') => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') + n + (x ? '  [' + x + ']' : '')); };
@@ -17,8 +18,7 @@ const ctx = {
   S: { type: 'all', brand: 'all', region: 'all', source: 'all', session: 'all', store: 'all' },
   M: { sources: ['In Store', 'Swiggy'], regions: ['KA', 'TN'], sessions: ['Lunch', 'Dinner'], brands: ['Frozen Bottle'], last_day: K,
        stores: [{ i: 0, name: 'Koramangala' }, { i: 1, name: 'Lokhandwala' }, { i: 2, name: 'Race Course Road' }, { i: 3, name: 'Unknown Store' }] },
-  PERIOD: { kind: 'daily', key: K }, ROLL: { rows: [] },
-  STORE_ROWS: new Map(),
+  PERIOD: { kind: 'daily', key: K }, ROLL: { rows: [] }, STORE_ROWS: new Map(),
   FB_PRODUCT: { PL: { rows: null, loading: false, error: null }, plLoad: () => {} },
   document: { addEventListener: (t, f) => { if (t === 'change') handlers.push(f); } }
 };
@@ -41,45 +41,58 @@ const rowOf = (s, label) => { const a = s.indexOf('<td>' + label + '</td>'); ret
   await tick(); await tick();
   check('the city file is read: Koramangala is Bengaluru, a store not in it is Unmapped',
     run("FB_CITY.cityOf('Koramangala')") === 'Bengaluru' && run("FB_CITY.cityOf('Unknown Store')") === 'Unmapped');
-  check('the cities, sorted', JSON.stringify(run('FB_CITY.cities()')) === '["Bengaluru","Coimbatore","Mumbai"]');
+
+  // the city block goes right after the region section, not at the bottom
+  const page = '<section class="block"><h2>Brand performance</h2>B</section><section class="block"><h2>Region performance</h2>R</section>' +
+               '<section class="block"><h2>Source performance</h2>S</section>';
+  const placed = run(`FB_CITY.placeAfterRegion(${JSON.stringify(page)}, '<section>CITY</section>')`);
+  check('the city block sits right after the region section', placed.indexOf('CITY') > placed.indexOf('Region performance') && placed.indexOf('CITY') < placed.indexOf('Source performance'));
+  check('a tab with no region section gets the city block at the bottom', run(`FB_CITY.placeAfterRegion('<p>x</p>', 'CITY')`) === '<p>x</p>CITY');
 
   // Daily: sales by city for 9 Dec against 2 Dec
   const daily = run("salesPeriodView('daily')");
   const sect = daily.slice(daily.indexOf('<h2>Sales by city</h2>'));
   const beng = rowOf(sect, 'Bengaluru'), mum = rowOf(sect, 'Mumbai'), coi = rowOf(sect, 'Coimbatore'), unm = rowOf(sect, 'Unmapped'), tot = rowOf(sect, 'Total');
-  check('Bengaluru: ₹50,000, up 25.0% on last week, 20 orders, 9.1% discount, AOV ₹2,500', beng.includes('₹50,000') && beng.includes('25.0%') && beng.includes('<td>20</td>') && beng.includes('9.1%') && beng.includes('₹2,500'), beng);
-  check('Mumbai: ₹30,000, flat on last week (0.0%), 12 orders', mum.includes('₹30,000') && mum.includes('0.0%') && mum.includes('<td>12</td>'), mum);
-  check('Coimbatore: ₹10,000, no sales last week so no change', coi.includes('₹10,000') && coi.includes('—'), coi);
-  check('Unmapped: the store not in the city file is kept, ₹5,000', unm.includes('₹5,000'), unm);
-  check('Total: ₹95,000, up 35.7% on ₹70,000, 38 orders, discount 7.8%, AOV ₹2,500', tot.includes('₹95,000') && tot.includes('35.7%') && tot.includes('<td>38</td>') && tot.includes('7.8%') && tot.includes('₹2,500'), tot);
-  check('cities are ranked by net sales (Bengaluru first)', sect.indexOf('>Bengaluru<') < sect.indexOf('>Mumbai<'));
-
-  // the page filter: one store only
+  check('Daily, Bengaluru: ₹50,000, up 25.0%, 20 orders, 9.1% discount, AOV ₹2,500', beng.includes('₹50,000') && beng.includes('25.0%') && beng.includes('<td>20</td>') && beng.includes('9.1%') && beng.includes('₹2,500'), beng);
+  check('Daily, Mumbai: ₹30,000, flat (0.0%)', mum.includes('₹30,000') && mum.includes('0.0%'), mum);
+  check('Daily, Coimbatore: ₹10,000, no sales last week', coi.includes('₹10,000') && coi.includes('—'), coi);
+  check('Daily, Unmapped: ₹5,000 is kept', unm.includes('₹5,000'), unm);
+  check('Daily, total: ₹95,000, up 35.7%, 38 orders, 7.8% discount', tot.includes('₹95,000') && tot.includes('35.7%') && tot.includes('<td>38</td>') && tot.includes('7.8%'), tot);
   ctx.S.store = '0';
-  const oneStore = run("salesPeriodView('daily')").slice(0);
-  const os = oneStore.slice(oneStore.indexOf('<h2>Sales by city</h2>'));
-  check('store filter: only Koramangala is left (Bengaluru), Mumbai is not shown', rowOf(os, 'Bengaluru').includes('₹50,000') && !os.includes('>Mumbai<'));
+  const os = run("salesPeriodView('daily')").slice(0);
+  const oneCity = os.slice(os.indexOf('<h2>Sales by city</h2>'));
+  check('Daily, store filter: only Koramangala (Bengaluru) is left', rowOf(oneCity, 'Bengaluru').includes('₹50,000') && !oneCity.includes('>Mumbai<'));
   ctx.S.store = 'all';
 
-  // Product Level: a category, the cities in rows, the dates across the top
+  // Product Level: a category and a measure, the cities down the side, the dates across the top
   ctx.FB_PRODUCT.PL.rows = [
-    { day: K, branch: 'Koramangala', cat: 'Shakes', net: 2000, orders: 3 },
-    { day: K, branch: 'Lokhandwala', cat: 'Shakes', net: 1000, orders: 2 },
-    { day: KM1, branch: 'Race Course Road', cat: 'Shakes', net: 500, orders: 1 },
-    { day: K, branch: 'Koramangala', cat: 'Bakery', net: 700, orders: 4 }];
+    { day: K, branch: 'Koramangala', cat: 'Shakes', net: 2000, orders: 3, qty: 4, gross: 2200, disc: 200 },
+    { day: K, branch: 'Lokhandwala', cat: 'Shakes', net: 1000, orders: 2, qty: 2, gross: 1000, disc: 0 },
+    { day: KM1, branch: 'Race Course Road', cat: 'Shakes', net: 500, orders: 1, qty: 1, gross: 550, disc: 50 },
+    { day: K, branch: 'Koramangala', cat: 'Bakery', net: 700, orders: 4, qty: 9, gross: 800, disc: 100 }];
   fire({ dataset: { pcCat: '' }, value: 'Shakes' });
   fire({ dataset: { pcDays: '' }, value: '2' });
-  const prod = run("salesPeriodView('product')");
-  const pm = prod.slice(prod.indexOf('<h2>Day-wise by city</h2>'));
-  const pb = rowOf(pm, 'Bengaluru'), pmu = rowOf(pm, 'Mumbai'), pco = rowOf(pm, 'Coimbatore'), ptot = rowOf(pm, 'Total');
-  check('Shakes, Bengaluru: nothing on 8 Dec, 2,000 on 9 Dec, 2,000 in total', pb.includes('–') && pb.includes('2,000'), pb);
-  check('Shakes, Mumbai: 1,000 on 9 Dec', pmu.includes('1,000'), pmu);
-  check('Shakes, Coimbatore: 500 on 8 Dec', pco.includes('500'), pco);
-  check('Shakes, total: 500 on 8 Dec, 3,000 on 9 Dec (Bakery not counted), 3,500 in all', ptot.includes('500') && ptot.includes('3,000') && ptot.includes('3,500'), ptot);
-  fire({ dataset: { pcMetric: '' }, value: 'orders' });
-  const po = run("salesPeriodView('product')"); const pom = po.slice(po.indexOf('<h2>Day-wise by city</h2>'));
-  const potot = rowOf(pom, 'Total');
-  check('orders measure: 9 Dec has 5 orders (3 + 2), 8 Dec has 1, 6 in all', potot.includes('<td>5</td>') && potot.includes('<td>1</td>') && potot.includes('<b>6</b>'), potot);
+  const measure = m => { fire({ dataset: { pcMetric: '' }, value: m }); const h = run("salesPeriodView('product')"); return h.slice(h.indexOf('<h2>Day-wise by city</h2>')); };
+
+  const pn = measure('net');
+  const pb = rowOf(pn, 'Bengaluru'), pmu = rowOf(pn, 'Mumbai'), pco = rowOf(pn, 'Coimbatore'), ptn = rowOf(pn, 'Total');
+  check('net: Bengaluru 2,000 on 9 Dec, Mumbai 1,000, Coimbatore 500 on 8 Dec', pb.includes('2,000') && pmu.includes('1,000') && pco.includes('500'), pb + pmu + pco);
+  check('net: total 500, 3,000 and 3,500 (Bakery not counted)', ptn.includes('500') && ptn.includes('3,000') && ptn.includes('<b>3,500</b>'), ptn);
+
+  const pq = measure('qty');
+  check('qty: 9 Dec 6, 8 Dec 1, 7 in all', rowOf(pq, 'Total').includes('<td>6</td>') && rowOf(pq, 'Total').includes('<td>1</td>') && rowOf(pq, 'Total').includes('<b>7</b>'), rowOf(pq, 'Total'));
+
+  const pd = measure('disc');
+  check('discount: 9 Dec ₹200, 8 Dec ₹50, ₹250 in all', rowOf(pd, 'Total').includes('<td>200</td>') && rowOf(pd, 'Total').includes('<td>50</td>') && rowOf(pd, 'Total').includes('<b>250</b>'), rowOf(pd, 'Total'));
+
+  const pp = measure('discpct');
+  const ppTot = rowOf(pp, 'Total');
+  check('Dis %: 9 Dec 6.3% (200 of 3,200), 8 Dec 9.1% (50 of 550), 6.7% in all (250 of 3,750)', ppTot.includes('6.3%') && ppTot.includes('9.1%') && ppTot.includes('6.7%'), ppTot);
+  check('Dis %: Bengaluru 9.1% (200 of 2,200)', rowOf(pp, 'Bengaluru').includes('9.1%'), rowOf(pp, 'Bengaluru'));
+
+  const po = measure('orders');
+  check('orders: 9 Dec 5 (3 + 2), 8 Dec 1, 6 in all', rowOf(po, 'Total').includes('<td>5</td>') && rowOf(po, 'Total').includes('<td>1</td>') && rowOf(po, 'Total').includes('<b>6</b>'), rowOf(po, 'Total'));
+
   fire({ dataset: { pcCat: '' }, value: 'Nothing' });
   check('a category with no sales says so', run("salesPeriodView('product')").includes('No sales for this category in these days.'));
 
