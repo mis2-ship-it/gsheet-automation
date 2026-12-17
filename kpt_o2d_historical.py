@@ -9,13 +9,19 @@ Kept the same as the daily script:
   - O2D (Mins) = modifiedDate - order time (invoiceDate), clipped at 0
   - item level: one row per item in each order, with the item category and short name
 
-Changed for history:
-  - every source is kept except In Store (Swiggy, Zomato, Ownly, Others and the rest)
-  - a date range instead of yesterday
-  - the days are fetched in parallel, and each day is saved to --cache, so a run that stops can carry on
+Changed:
+  - Source: each channel gets its Source Group from the Region_Help_Sheet of POS_Master_Dashboard (the Channel and Source
+    Group columns), written next to the channel. A channel that is not in that sheet is kept with Source "Unmapped"
+    and listed in the log.
+  - In Store is left out by Source = "In Store" (the Help Sheet decides, not the channel name). Every other source is kept.
+  - a date range instead of yesterday. Days are fetched in parallel, and each day is saved to --cache, so a run that stops
+    can carry on. Cache files carry the version (v2), so days fetched with the old channel-name rule are not reused.
 
-Output: one gzipped CSV, one row per item per order. A day in which any store failed is not saved to the cache, so the next
-run fetches it again. The failures are written to <out>.failures.txt and the exit code is 1.
+Output: one gzipped CSV, one row per item per order, with the columns:
+  invoiceDay, branchCode, Store Name, Region, AM Name, Channel, Source, invoiceNumber, item_categoryName, item_shortName,
+  Order Time, Order Ready Time, Delivery Time, KPT (Mins), O2D (Mins)
+A day in which any store failed is not saved to the cache, so the next run fetches it again. The failures are written to
+<out>.failures.txt and the exit code is 1.
 
     python kpt_o2d_historical.py --start 2026-04-01 --end 2026-12-15 --out data/kpt_o2d_history.csv.gz --cache data/kpt_o2d_days
 
@@ -41,15 +47,17 @@ except ImportError:  # needed only when the API is called
 SALES_URL = "https://api.ristaapps.com/v1/sales/page"
 HELP_SHEET_ID = "19z6KkVBFoLC33_wcNqVhDLyQEC2dDQ8YQE0gE38BhVg"
 HELP_TAB = "Help Sheet"
+POS_SHEET_ID = "1g4vuRZPy7qsUvDzF5yYM60VKWTL2r0VSDvtvNl06hiY"       # POS_Master_Dashboard
+CHANNEL_TAB = "Region_Help_Sheet"
 SHEET_SCOPES = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
 
-# In Store is the only source left out. In-store channel names contain "In Store" (or "Instore" / "Dine In").
-IN_STORE_PATTERN = r"in[\s\-_]*store|dine[\s\-_]*in"
-SOURCE_COLUMNS = ["Channel", "channel", "orderSource", "source", "sourceName"]
+CACHE_VERSION = "v2"
+IN_STORE = "in store"
+UNMAPPED = "Unmapped"
 
-DAY_COLS = ["invoiceDay", "branchCode", "Channel", "invoiceNumber", "item_categoryName", "item_shortName",
+DAY_COLS = ["invoiceDay", "branchCode", "Channel", "Source", "invoiceNumber", "item_categoryName", "item_shortName",
             "Order Time", "Order Ready Time", "Delivery Time", "KPT (Mins)", "O2D (Mins)"]
-FINAL_COLS = ["invoiceDay", "branchCode", "Store Name", "Region", "AM Name", "Channel", "invoiceNumber",
+FINAL_COLS = ["invoiceDay", "branchCode", "Store Name", "Region", "AM Name", "Channel", "Source", "invoiceNumber",
               "item_categoryName", "item_shortName", "Order Time", "Order Ready Time", "Delivery Time", "KPT (Mins)", "O2D (Mins)"]
 RETRY_STATUS = {429, 500, 502, 503, 504}   # retried with a wait; any other error status is not retried
 
@@ -108,6 +116,40 @@ def load_help_sheet():
     creds = Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_CREDENTIALS"]), scopes=SHEET_SCOPES)
     rows = gspread.authorize(creds).open_by_key(HELP_SHEET_ID).worksheet(HELP_TAB).get()
     return coco_branches(rows)
+
+
+# =========================================================
+# SOURCES (Channel -> Source Group, from Region_Help_Sheet)
+# =========================================================
+
+def channel_sources(rows):
+    """Channel -> Source from the Region_Help_Sheet rows (first row is the header). Returns (dict, channels with two sources)."""
+    if not rows:
+        raise ValueError("Region_Help_Sheet is empty")
+    header = [str(h).strip().lower() for h in rows[0]]
+    if "channel" not in header or "source group" not in header:
+        raise ValueError("Region_Help_Sheet needs the Channel and Source Group columns")
+    ci, si = header.index("channel"), header.index("source group")
+    out, conflicts = {}, []
+    for row in rows[1:]:
+        ch = str(row[ci]).strip() if ci < len(row) else ""
+        src = str(row[si]).strip() if si < len(row) else ""
+        if not ch or not src:
+            continue
+        if ch in out:
+            if out[ch] != src and ch not in conflicts:
+                conflicts.append(ch)
+            continue
+        out[ch] = src
+    return out, conflicts
+
+
+def load_channel_sources():
+    import gspread
+    from google.oauth2.service_account import Credentials
+    creds = Credentials.from_service_account_info(json.loads(os.environ["GOOGLE_CREDENTIALS"]), scopes=SHEET_SCOPES)
+    rows = gspread.authorize(creds).open_by_key(POS_SHEET_ID).worksheet(CHANNEL_TAB).get_all_values()
+    return channel_sources(rows)
 
 
 # =========================================================
@@ -171,14 +213,6 @@ def explode_items(df):
     return pd.concat([df.drop(columns=["items"]), items], axis=1)
 
 
-def in_store_mask(df):
-    cols = [c for c in SOURCE_COLUMNS if c in df.columns]
-    if df.empty or not cols:
-        return pd.Series(False, index=df.index, dtype=bool)
-    text = df[cols].astype(str).apply(lambda r: " | ".join(r), axis=1)
-    return text.str.contains(IN_STORE_PATTERN, case=False, regex=True)
-
-
 def _dt(df, col):
     return pd.to_datetime(df[col], errors="coerce") if col in df.columns else pd.Series(pd.NaT, index=df.index)
 
@@ -192,27 +226,34 @@ def add_kpt_o2d(df):
     return df
 
 
-def process_day(raw, day):
-    """The item rows of one day, without In Store. Returns (rows, number of rows left out as In Store)."""
+def process_day(raw, day, sources=None):
+    """The item rows of one day, with Source, without In Store.
+    Returns (rows, number of rows left out as In Store, channels with no Source)."""
+    sources = sources or {}
     if raw is None or raw.empty or "branchCode" not in raw.columns:
-        return empty_rows(), 0
+        return empty_rows(), 0, []
     df = raw.copy()
     df["branchCode"] = df["branchCode"].astype(str).str.strip()
     if "invoiceDay" in df.columns:
         df = df[df["invoiceDay"].astype(str) == day]
     df = explode_items(df)
-    if "Channel" not in df.columns and "channel" in df.columns:
-        df["Channel"] = df["channel"]
-    mask = in_store_mask(df)
-    excluded = int(mask.sum())
-    df = df[~mask]
+    if "Channel" not in df.columns:
+        df["Channel"] = df["channel"] if "channel" in df.columns else ""
+    if df.empty:
+        return empty_rows(), 0, []
+    df["Channel"] = df["Channel"].astype(str).str.strip()
+    df["Source"] = df["Channel"].map(lambda c: sources.get(c, UNMAPPED))
+    unmapped = sorted(df.loc[df["Source"] == UNMAPPED, "Channel"].unique().tolist())
+    in_store = df["Source"].str.strip().str.lower() == IN_STORE
+    excluded = int(in_store.sum())
+    df = df[~in_store]
     df = add_kpt_o2d(df)
     df = df[df["KPT (Mins)"].notna()].copy()
     df["invoiceDay"] = day
     for c in DAY_COLS:
         if c not in df.columns:
             df[c] = ""
-    return df[DAY_COLS].reset_index(drop=True), excluded
+    return df[DAY_COLS].reset_index(drop=True), excluded, unmapped
 
 
 # =========================================================
@@ -227,16 +268,16 @@ def write_csv_gz(df, path):
         gz.write(data)
 
 
-def load_or_fetch_day(day, branches, cache_dir, workers=8, get=requests.get, make_headers=headers, sleep=time.sleep):
-    """Returns (rows, failures, from_cache, in_store_excluded). A day with a failed store is not cached."""
-    path = os.path.join(cache_dir, f"{day}.csv.gz")
+def load_or_fetch_day(day, branches, cache_dir, sources, workers=8, get=requests.get, make_headers=headers, sleep=time.sleep):
+    """Returns (rows, failures, from_cache, in_store_excluded, unmapped channels). A day with a failed store is not cached."""
+    path = os.path.join(cache_dir, f"{day}.{CACHE_VERSION}.csv.gz")
     if os.path.exists(path):
-        return pd.read_csv(path, dtype=str, keep_default_na=False), [], True, 0
+        return pd.read_csv(path, dtype=str, keep_default_na=False), [], True, 0, []
     raw, failures = fetch_day(day, branches, workers, get, make_headers, sleep)
-    rows, excluded = process_day(raw, day)
+    rows, excluded, unmapped = process_day(raw, day, sources)
     if not failures:
         write_csv_gz(rows, path)
-    return rows, failures, False, excluded
+    return rows, failures, False, excluded, unmapped
 
 
 # =========================================================
@@ -244,7 +285,7 @@ def load_or_fetch_day(day, branches, cache_dir, workers=8, get=requests.get, mak
 # =========================================================
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="KPT and O2D over a date range, all sources except In Store, COCO stores.")
+    ap = argparse.ArgumentParser(description="KPT and O2D over a date range: COCO stores, all sources except In Store.")
     ap.add_argument("--start", required=True, help="first day, YYYY-MM-DD")
     ap.add_argument("--end", default=None, help="last day, YYYY-MM-DD (default: yesterday)")
     ap.add_argument("--out", default="data/kpt_o2d_history.csv.gz")
@@ -261,15 +302,18 @@ def main(argv=None):
 
     stores = load_help_sheet()
     branches = stores["branchCode"].tolist()
-    print(f"COCO stores: {len(branches)}. Days: {start} to {end}. Sources: all except In Store.")
+    sources, conflicts = load_channel_sources()
+    for ch in conflicts:
+        print(f"warning: channel {ch!r} has two source groups in Region_Help_Sheet; the first is used")
+    print(f"COCO stores: {len(branches)}. Channels with a Source: {len(sources)}. Days: {start} to {end}. In Store is left out.")
 
-    parts, failures, cached_days, excluded_total = [], [], 0, 0
+    parts, failures, unmapped_all, cached_days = [], [], set(), 0
     day = start
     while day <= end:
         key = day.isoformat()
-        rows, fails, cached, excluded = load_or_fetch_day(key, branches, a.cache, a.workers)
+        rows, fails, cached, excluded, unmapped = load_or_fetch_day(key, branches, a.cache, sources, a.workers)
         cached_days += int(cached)
-        excluded_total += excluded
+        unmapped_all.update(unmapped)
         failures += [f"{key}: {f}" for f in fails]
         parts.append(rows)
         note = " (from the cache)" if cached else f", {excluded} In Store rows left out"
@@ -283,7 +327,9 @@ def main(argv=None):
     write_csv_gz(final, a.out)
     print(f"Saved {len(final)} item rows for {start} to {end} -> {a.out}  ({cached_days} day(s) from the cache)")
     if len(final):
-        print(final["Channel"].astype(str).value_counts().to_string())
+        print(final["Source"].astype(str).value_counts().to_string())
+    if unmapped_all:
+        print("Channels with no Source in Region_Help_Sheet (kept as Unmapped): " + ", ".join(sorted(unmapped_all)))
 
     if failures:
         with open(a.out + ".failures.txt", "w", encoding="utf-8") as fh:

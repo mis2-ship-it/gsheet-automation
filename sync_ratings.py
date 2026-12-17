@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import time
 
 import pandas as pd
 
@@ -183,6 +184,33 @@ def parse_platform(platform, values, header_row):
     return out
 
 
+TEMPORARY = {429, 500, 502, 503, 504}
+
+
+def _status(e):
+    return getattr(getattr(e, "response", None), "status_code", None)
+
+
+def _temporary(e):
+    code = _status(e)
+    if code is not None:
+        return code in TEMPORARY
+    return isinstance(e, OSError) or type(e).__name__ in {"Timeout", "ReadTimeout", "ConnectTimeout", "ChunkedEncodingError"}
+
+
+def with_retry(fn, label, tries=5, wait=10, sleep=time.sleep):
+    """Calls fn(). A temporary Google error (429 or 5xx) or a dropped connection is tried again, waiting longer each time."""
+    for attempt in range(1, tries + 1):
+        try:
+            return fn()
+        except Exception as e:
+            if attempt == tries or not _temporary(e):
+                raise
+            delay = wait * 2 ** (attempt - 1)
+            print(f"{label}: temporary error ({_status(e) or type(e).__name__}); trying again in {delay}s ({attempt}/{tries})")
+            sleep(delay)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/ratings.csv")
@@ -197,8 +225,7 @@ def main():
 
     frames = []
     for platform, cfg in SHEETS.items():
-        ws = gc.open_by_key(cfg["id"]).worksheet(cfg["tab"])
-        values = ws.get_all_values()
+        values = with_retry(lambda cfg=cfg: gc.open_by_key(cfg["id"]).worksheet(cfg["tab"]).get_all_values(), f"{platform} sheet")
         part = parse_platform(platform, values, cfg["header_row"])
         print(f"{platform}: {len(part)} rows")
         frames.append(part)
