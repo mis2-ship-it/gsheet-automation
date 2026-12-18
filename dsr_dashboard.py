@@ -157,10 +157,17 @@ class DSRDashboard:
             text = self.df[date_col].astype(str).str.strip()
             
             is_iso = text.str.match(r"^\d{4}-\d{2}-\d{2}$")
-            iso_dates = pd.to_datetime(text.where(is_iso), format="%Y-%m-%d", errors="coerce")
-            dmy_dates = pd.to_datetime(text.where(~is_iso), format="%d-%m-%Y", errors="coerce")
-            
-            self.df['Date'] = iso_dates.fillna(dmy_dates)
+            iso_dates = pd.to_datetime(
+                text.where(is_iso), format="%Y-%m-%d", errors="coerce"
+            )
+            dmy_dates = pd.to_datetime(
+                text.where(~is_iso), format="%d-%m-%Y", errors="coerce"
+            )
+            fallback_dates = pd.to_datetime(
+                text.where(iso_dates.isna() & dmy_dates.isna()),
+                dayfirst=True, errors="coerce"
+            )
+            self.df['Date'] = iso_dates.fillna(dmy_dates).fillna(fallback_dates)
 
             # ------------------------------------------------
             # String columns
@@ -174,7 +181,18 @@ class DSRDashboard:
                 'AOV Bucket'
             ]:
                 if col in self.df.columns:
-                    self.df[col] = self.df[col].astype(str).str.strip()
+                    self.df[col] = self.df[col].fillna('').astype(str).str.strip()
+
+            # Normalize Store Type once so COCO matching is case/space safe.
+            if 'Store Type' not in self.df.columns:
+                raise ValueError("Store Type column not found in sales data")
+            self.df['Store Type'] = (
+                self.df['Store Type'].fillna('').astype(str).str.strip().str.upper()
+            )
+
+            # Normalize Source values for consistent channel calculations.
+            if 'Source' in self.df.columns:
+                self.df['Source'] = self.df['Source'].fillna('').astype(str).str.strip()
 
             # ------------------------------------------------
             # Remove duplicates
@@ -213,6 +231,14 @@ class DSRDashboard:
                 if col in self.df.columns:
                     self.df[col] = pd.to_numeric(self.df[col], errors='coerce').fillna(0)
 
+            logger.info("Store Type distribution: %s", self.df['Store Type'].value_counts(dropna=False).to_dict())
+            coco_check = self.df[self.df['Store Type'].eq('COCO')]
+            logger.info("COCO row count: %s", len(coco_check))
+            logger.info(
+                "Latest COCO sales dates: %s",
+                coco_check.groupby(coco_check['Date'].dt.date)['Net Sales'].sum().tail(10).to_dict()
+                if not coco_check.empty else {}
+            )
             logger.info(f"✓ Data loaded successfully. Report Target Date: {self.today}")
 
         except Exception as e:
@@ -338,7 +364,7 @@ class DSRDashboard:
         yoy = self.calculate_growth(mtd['net_sales'], lytd['net_sales'])
 
         # --- COCO Specific Data ---
-        coco_df = self.df[self.df['Store Type'] == 'COCO']
+        coco_df = self.df[self.df['Store Type'].astype(str).str.strip().str.upper() == 'COCO']
 
         coco_ftd_data = coco_df[coco_df['Date'].dt.date == target_day]
         coco_ftd = self.get_metrics_dict(coco_ftd_data)
@@ -390,7 +416,7 @@ class DSRDashboard:
     def get_summary_table(self, store_type=None) -> pd.DataFrame:
         df_filtered = (
             self.df if store_type is None
-            else self.df[self.df['Store Type'] == store_type]
+            else self.df[self.df['Store Type'].astype(str).str.strip().str.upper() == str(store_type).strip().upper()]
         )
 
         target_day = self.today
@@ -465,7 +491,7 @@ class DSRDashboard:
     # ========================================================
 
     def get_dimension_summary(self, dimension: str) -> pd.DataFrame:
-        data = self.df[self.df['Store Type'] == 'COCO'].copy()
+        data = self.df[self.df['Store Type'].astype(str).str.strip().str.upper() == 'COCO'].copy()
         target_day = self.today
 
         last_week_day = target_day - timedelta(days=7)
@@ -545,7 +571,7 @@ class DSRDashboard:
     # ========================================================
 
     def get_bucket_analysis(self, bucket_col: str) -> pd.DataFrame:
-        data = self.df[self.df['Store Type'] == 'COCO'].copy()
+        data = self.df[self.df['Store Type'].astype(str).str.strip().str.upper() == 'COCO'].copy()
 
         # Helper function to get sum of Orders column
         def get_order_count(df_sub):
@@ -625,7 +651,7 @@ class DSRDashboard:
     # ========================================================
 
     def get_day_level_performance(self) -> pd.DataFrame:
-        data = self.df[self.df['Store Type'] == 'COCO'].copy()
+        data = self.df[self.df['Store Type'].astype(str).str.strip().str.upper() == 'COCO'].copy()
 
         mtd_start = self.today.replace(day=1)
         mtd_data = data[
@@ -658,35 +684,24 @@ class DSRDashboard:
     # TOP / BOTTOM STORES
     # ========================================================
 
-    
     def get_top_bottom_stores(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
-        data = self.df[self.df['Store Type'] == 'COCO'].copy()
-    
+        columns = ['Branch', 'Net Sales', 'Dis%', 'Offline%', 'Online%']
+        data = self.df[self.df['Store Type'].astype(str).str.strip().str.upper().eq('COCO')].copy()
+
         mtd_start = self.today.replace(day=1)
-    
         mtd_data = data[
             (data['Date'].dt.date >= mtd_start) &
             (data['Date'].dt.date <= self.today)
         ]
-    
-        columns = [
-            'Branch', 'Net Sales', 'Dis%',
-            'Offline%', 'Online%'
-        ]
-    
+
         if mtd_data.empty:
-            logger.warning(
-                "No COCO sales data available for current MTD. "
-                "Skipping Top/Bottom Stores."
-            )
-            empty_df = pd.DataFrame(columns=columns)
-            return empty_df.copy(), empty_df.copy()
-    
+            logger.warning("No COCO MTD rows found; Top/Bottom Stores will be empty.")
+            empty = pd.DataFrame(columns=columns)
+            return empty.copy(), empty.copy()
+
         grouped = []
-    
         for branch, b_df in mtd_data.groupby('Branch'):
             m = self.get_metrics_dict(b_df)
-    
             grouped.append({
                 'Branch': branch,
                 'Net Sales': m['net_sales'],
@@ -694,26 +709,16 @@ class DSRDashboard:
                 'Offline%': m['offline_pct'],
                 'Online%': m['online_pct']
             })
-    
+
         summary = pd.DataFrame(grouped, columns=columns)
-    
         if summary.empty:
-            empty_df = pd.DataFrame(columns=columns)
-            return empty_df.copy(), empty_df.copy()
-    
-        summary = summary.sort_values(
-            by='Net Sales',
-            ascending=False
-        )
-    
-        top10 = summary.head(10).copy()
-    
-        bottom10 = summary.tail(10).sort_values(
-            by='Net Sales',
-            ascending=True
+            empty = pd.DataFrame(columns=columns)
+            return empty.copy(), empty.copy()
+
+        summary = summary.sort_values(by='Net Sales', ascending=False)
+        return summary.head(10).copy(), summary.tail(10).sort_values(
+            by='Net Sales', ascending=True
         ).copy()
-    
-        return top10, bottom10
 
     # ========================================================
     # HTML TABLE
@@ -944,7 +949,7 @@ Report Date: <strong>{self.today.strftime('%d %B %Y')}</strong>
             return True
 
         except Exception:
-            logger.exception("❌ Error sending email")
+            logger.exception("❌ Error generating or sending dashboard email")
             return False
 
 
@@ -1140,7 +1145,7 @@ def _gs_apply_filters(dashboard, filters):
         df = df[df["Region"].str.lower() == filters["region"].strip().lower()].copy()
 
     if filters["store_type"] and filters["store_type"].upper() != "ALL":
-        df = df[df["Store Type"].str.lower() == filters["store_type"].strip().lower()].copy()
+        df = df[df["Store Type"].fillna("").astype(str).str.strip().str.lower() == filters["store_type"].strip().lower()].copy()
 
     if filters["source"] and filters["source"].upper() != "ALL":
         df = df[df["Source"].str.lower() == filters["source"].strip().lower()].copy()
@@ -1263,7 +1268,7 @@ def _gs_period_comparison(dashboard, filtered_df, filters):
 def _gs_dimension_summary(filtered_df, dimension, coco_only=True):
     data = filtered_df.copy()
     if coco_only and "Store Type" in data.columns:
-        data = data[data["Store Type"].str.upper() == "COCO"]
+        data = data[data["Store Type"].fillna("").astype(str).str.strip().str.upper() == "COCO"]
 
     if data.empty:
         return pd.DataFrame(columns=[
@@ -1307,7 +1312,7 @@ def _gs_bucket_analysis(filtered_df, bucket_col):
     """
     data = filtered_df.copy()
     if "Store Type" in data.columns:
-        data = data[data["Store Type"].str.upper() == "COCO"]
+        data = data[data["Store Type"].fillna("").astype(str).str.strip().str.upper() == "COCO"]
 
     if data.empty or bucket_col not in data.columns:
         return pd.DataFrame()
@@ -1352,7 +1357,7 @@ def _gs_bucket_analysis(filtered_df, bucket_col):
 def _gs_day_level(filtered_df):
     data = filtered_df.copy()
     if "Store Type" in data.columns:
-        data = data[data["Store Type"].str.upper() == "COCO"]
+        data = data[data["Store Type"].fillna("").astype(str).str.strip().str.upper() == "COCO"]
 
     if data.empty:
         return pd.DataFrame()
@@ -1380,7 +1385,7 @@ def _gs_day_level(filtered_df):
 def _gs_top_bottom_stores(filtered_df):
     data = filtered_df.copy()
     if "Store Type" in data.columns:
-        data = data[data["Store Type"].str.upper() == "COCO"]
+        data = data[data["Store Type"].fillna("").astype(str).str.strip().str.upper() == "COCO"]
 
     if data.empty:
         return pd.DataFrame(), pd.DataFrame()
@@ -1406,43 +1411,26 @@ def _gs_top_bottom_stores(filtered_df):
     return top10, bottom10
 
 
-
 def _gs_write_section(worksheet, title, dataframe, start_row):
-    worksheet.update(
-        range_name=f"A{start_row}",
-        values=[[title]]
-    )
+    worksheet.update(range_name=f"A{start_row}", values=[[title]])
 
     if dataframe is None or dataframe.empty:
-        worksheet.update(
-            range_name=f"A{start_row + 1}",
-            values=[["No data available"]]
-        )
+        worksheet.update(range_name=f"A{start_row + 1}", values=[["No data available"]])
         return start_row + 3
 
     headers = list(dataframe.columns)
     values = _gs_clean_dataframe(dataframe)
     output = [headers] + values
 
-    end_row = start_row + len(output)
+    end_row = start_row + len(output) - 1
     end_col = _gs_col_letter(len(headers))
 
-    # Use keyword arguments for compatibility with current gspread.
-    worksheet.update(
-        range_name=f"A{start_row + 1}:{end_col}{end_row}",
-        values=output
-    )
+    worksheet.update(range_name=f"A{start_row + 1}:{end_col}{end_row}", values=output)
 
+    # Format Section Header Title & Table Column Headers
     worksheet.format(
         f"A{start_row + 1}:{end_col}{start_row + 1}",
-        {
-            "textFormat": {"bold": True},
-            "backgroundColor": {
-                "red": 0.9,
-                "green": 0.95,
-                "blue": 1.0
-            }
-        }
+        {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.95, "blue": 1.0}}
     )
 
     worksheet.format(
@@ -1450,8 +1438,7 @@ def _gs_write_section(worksheet, title, dataframe, start_row):
         {"textFormat": {"bold": True, "fontSize": 12}}
     )
 
-    return end_row + 2
-
+    return end_row + 3
 
 
 def setup_sheet_dropdowns(spreadsheet, worksheet, df):
@@ -1470,9 +1457,9 @@ def setup_sheet_dropdowns(spreadsheet, worksheet, df):
         sources = ["ALL"] + sorted([str(x) for x in df["Source"].dropna().unique() if str(x).strip()]) if "Source" in df.columns else ["ALL"]
 
         lists_ws.clear()
-        lists_ws.update("A1", [["Regions"], *[[r] for r in regions]])
-        lists_ws.update("B1", [["Store Types"], *[[s] for s in store_types]])
-        lists_ws.update("C1", [["Sources"], *[[src] for src in sources]])
+        lists_ws.update(range_name="A1", values=[["Regions"], *[[r] for r in regions]])
+        lists_ws.update(range_name="B1", values=[["Store Types"], *[[s] for s in store_types]])
+        lists_ws.update(range_name="C1", values=[["Sources"], *[[src] for src in sources]])
 
         # Add Data Validation Rules via Google Sheets API
         sheet_id = worksheet.id
@@ -1548,8 +1535,8 @@ def update_google_sheet(self):
         filter_display = [
             ["DATE", "From Date", filters["from_date"], "To Date", filters["to_date"], "Region", filters["region"], "Store Type", filters["store_type"], "Source", filters["source"]]
         ]
-        worksheet.update("B4:L4", filter_display)
-        worksheet.update("A5", [["📊 Daily Sales Report (DSR) Dashboard"]])
+        worksheet.update(range_name="B4:L4", values=filter_display)
+        worksheet.update(range_name="A5", values=[["📊 Daily Sales Report (DSR) Dashboard"]])
         worksheet.format("A5", {"textFormat": {"bold": True, "fontSize": 16}})
 
         current_row = 7
@@ -1558,7 +1545,7 @@ def update_google_sheet(self):
         period_analysis = _gs_period_comparison(self, filtered_df, filters)
         current_row = _gs_write_section(worksheet, "1. Overall Sales Summary", period_analysis, current_row)
 
-        coco_df = filtered_df[filtered_df["Store Type"].str.upper() == "COCO"].copy() if "Store Type" in filtered_df.columns else filtered_df.copy()
+        coco_df = filtered_df[filtered_df["Store Type"].fillna("").astype(str).str.strip().str.upper() == "COCO"].copy() if "Store Type" in filtered_df.columns else filtered_df.copy()
         coco_metrics = _gs_metrics(coco_df)
 
         coco_summary = pd.DataFrame([
