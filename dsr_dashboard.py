@@ -658,19 +658,35 @@ class DSRDashboard:
     # TOP / BOTTOM STORES
     # ========================================================
 
+    
     def get_top_bottom_stores(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
         data = self.df[self.df['Store Type'] == 'COCO'].copy()
-
+    
         mtd_start = self.today.replace(day=1)
+    
         mtd_data = data[
             (data['Date'].dt.date >= mtd_start) &
             (data['Date'].dt.date <= self.today)
         ]
-
+    
+        columns = [
+            'Branch', 'Net Sales', 'Dis%',
+            'Offline%', 'Online%'
+        ]
+    
+        if mtd_data.empty:
+            logger.warning(
+                "No COCO sales data available for current MTD. "
+                "Skipping Top/Bottom Stores."
+            )
+            empty_df = pd.DataFrame(columns=columns)
+            return empty_df.copy(), empty_df.copy()
+    
         grouped = []
+    
         for branch, b_df in mtd_data.groupby('Branch'):
             m = self.get_metrics_dict(b_df)
-
+    
             grouped.append({
                 'Branch': branch,
                 'Net Sales': m['net_sales'],
@@ -678,11 +694,25 @@ class DSRDashboard:
                 'Offline%': m['offline_pct'],
                 'Online%': m['online_pct']
             })
-
-        summary = pd.DataFrame(grouped).sort_values(by='Net Sales', ascending=False)
-        top10 = summary.head(10)
-        bottom10 = summary.tail(10).sort_values(by='Net Sales', ascending=True)
-
+    
+        summary = pd.DataFrame(grouped, columns=columns)
+    
+        if summary.empty:
+            empty_df = pd.DataFrame(columns=columns)
+            return empty_df.copy(), empty_df.copy()
+    
+        summary = summary.sort_values(
+            by='Net Sales',
+            ascending=False
+        )
+    
+        top10 = summary.head(10).copy()
+    
+        bottom10 = summary.tail(10).sort_values(
+            by='Net Sales',
+            ascending=True
+        ).copy()
+    
         return top10, bottom10
 
     # ========================================================
@@ -913,8 +943,8 @@ Report Date: <strong>{self.today.strftime('%d %B %Y')}</strong>
             logger.info("✅ DSR Dashboard email sent successfully to all recipients!")
             return True
 
-        except Exception as e:
-            logger.error(f"❌ Error sending email: {e}")
+        except Exception:
+            logger.exception("❌ Error sending email")
             return False
 
 
@@ -1376,26 +1406,43 @@ def _gs_top_bottom_stores(filtered_df):
     return top10, bottom10
 
 
+
 def _gs_write_section(worksheet, title, dataframe, start_row):
-    worksheet.update(f"A{start_row}", [[title]])
+    worksheet.update(
+        range_name=f"A{start_row}",
+        values=[[title]]
+    )
 
     if dataframe is None or dataframe.empty:
-        worksheet.update(f"A{start_row + 1}", [["No data available"]])
+        worksheet.update(
+            range_name=f"A{start_row + 1}",
+            values=[["No data available"]]
+        )
         return start_row + 3
 
     headers = list(dataframe.columns)
     values = _gs_clean_dataframe(dataframe)
     output = [headers] + values
 
-    end_row = start_row + len(output) - 1
+    end_row = start_row + len(output)
     end_col = _gs_col_letter(len(headers))
 
-    worksheet.update(f"A{start_row + 1}:{end_col}{end_row}", output)
+    # Use keyword arguments for compatibility with current gspread.
+    worksheet.update(
+        range_name=f"A{start_row + 1}:{end_col}{end_row}",
+        values=output
+    )
 
-    # Format Section Header Title & Table Column Headers
     worksheet.format(
         f"A{start_row + 1}:{end_col}{start_row + 1}",
-        {"textFormat": {"bold": True}, "backgroundColor": {"red": 0.9, "green": 0.95, "blue": 1.0}}
+        {
+            "textFormat": {"bold": True},
+            "backgroundColor": {
+                "red": 0.9,
+                "green": 0.95,
+                "blue": 1.0
+            }
+        }
     )
 
     worksheet.format(
@@ -1403,7 +1450,8 @@ def _gs_write_section(worksheet, title, dataframe, start_row):
         {"textFormat": {"bold": True, "fontSize": 12}}
     )
 
-    return end_row + 3
+    return end_row + 2
+
 
 
 def setup_sheet_dropdowns(spreadsheet, worksheet, df):
