@@ -51,8 +51,6 @@ on:
         required: false
         type: boolean
 
-  schedule:
-    - cron: "30 0 * * *"      # 06:00 IST every day: the last two business days
 
 permissions:
   contents: write
