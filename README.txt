@@ -1,28 +1,29 @@
-DASHBOARD LAYOUT (ALL FILES CHANGED FOR IT) AND THE RATINGS TEXT FIX
+ADVANCED DASHBOARD LAYOUT: ONE CONSISTENT LIGHT AND DARK THEME
 
-FILES IN THIS BUNDLE
-  site/layout-shell.js                  NEW. Tabs on the left, filters on the right (sticky), visualizations in the middle
-                                        (the only part that scrolls). Tables fit their content.
-  site/am.js                            CHANGED. The loader also loads layout-shell.js (last in the list).
-  sync_ratings.py                       CHANGED. Customer text (review, comments, item, category) is repaired from the
-                                        encoding fault: 'ðŸŽ‰' becomes the emoji. Other text is left as it is.
-  tests/test_layout_shell.js            15 checks in a real DOM (jsdom).
-  tests/test_sync_ratings_text.py       4 checks: the repair, unchanged text, Google and Swiggy rows.
-  package.json                          jsdom, for the layout test.
+WHAT WAS WRONG
+  layout.css set a fixed dark colour palette with ":root:root:root". That overrode the light/dark choice made in the page
+  (trend.js). In light mode the page kept a dark background while the text used the light-theme colours, so text was faded,
+  and the sidebar's active tab picked up light-theme colours.
+
+WHAT CHANGED
+  site/layout.css     Colour tokens now follow the theme chosen on the page. Light is the default. Dark uses the navy
+                      palette, and the accent is darker so white text on it stays readable.
+  site/layout-shell.js  The sidebar and filter panel use the same tokens. The sidebar stays dark in both themes, its active
+                      tab is always clearly marked, and it has "Sections" and "Tabs" headings. The filter panel heading and
+                      text follow the theme.
+  site/am.js          Loads layout-shell.js again, so the combined layout (top bar from layout.js, sidebar, middle, filters
+                      on the right) is what the page shows.
+
+CHECKED IN A HEADLESS BROWSER (sample figures, real layout.css, layout.js, trend.js and layout-shell.js)
+  Light mode: every checked text element is at least 7.2 : 1 (WCAG AA needs 4.5 : 1).
+  Dark mode:  every checked text element is at least 6.1 : 1 (the active filter button is 6.7 : 1).
+  Screenshots: preview/layout-light.png and preview/layout-dark.png. Open site/layout-check.html to see the page.
 
 DEPLOY
-  1. Copy site/layout-shell.js into the site folder, and replace site/am.js.
-  2. Replace sync_ratings.py in the repo root. The next run of the dashboard update writes the repaired text.
+  Replace in the site folder: layout.css, layout-shell.js and am.js. layout.js and trend.js are unchanged.
 
-BEFORE YOU DEPLOY THE LAYOUT
-  The current Index_4da4ae.html also loads layout.js and layout.css, which were not in the upload. Their rules were not
-  checked against layout-shell.js. Send layout.js and layout.css to confirm they do not conflict (for example, two layouts
-  moving the same elements). If they do, one of them should be removed.
+TESTS (from this folder, after npm install)
+  NODE_PATH=... node tests/test_layout_shell.js     15 checks in a real DOM
 
-TESTS (from the repo root)
-  npm install
-  NODE_PATH=... node tests/test_layout_shell.js     15 checks
-  python3 tests/test_sync_ratings_text.py           4 checks
-
-NOT IN THIS BUNDLE
-  Earlier changes from other sessions (city tables, KPT and O2D history, Daily and Product Level modules) are in their own zips.
+LIMIT
+  The figures in the preview are samples. The check used the page's own stylesheet and scripts, not the live data.
