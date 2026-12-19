@@ -1,0 +1,59 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Dashboard layout check (sample)</title>
+<link rel="stylesheet" href="layout.css">
+<style>
+body{font-family:Arial,Helvetica,sans-serif;margin:0}
+h2{font-size:16px;margin:0 0 6px;color:var(--ink)} .sub{font-size:12px;color:var(--ink-2);margin:0 0 8px}
+.block{border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:0 0 16px;background:var(--surface)}
+table.tbl{border-collapse:collapse;font-size:12px}
+table.tbl th,table.tbl td{padding:6px 9px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap;color:var(--ink)}
+table.tbl th:first-child,table.tbl td:first-child{text-align:left}
+.l1,.l2{display:flex;gap:6px;flex-wrap:wrap} .l1 button,.l2 button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:6px;padding:6px 10px;font-size:12px}
+.seg3{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:6px 0} .seg3 button{flex:1;border:0;background:var(--surface);color:var(--ink);padding:7px;font-size:12px}
+select,input{padding:7px;border:1px solid var(--line);border-radius:6px;font-size:12px;box-sizing:border-box;background:var(--bg);color:var(--ink)}
+.periodbar{display:flex;gap:6px;align-items:center}
+</style></head>
+<body>
+<div class="app">
+  <div class="l1" id="l1"><button aria-pressed="true">Sales</button><button aria-pressed="false">Rating</button><button>KPT and O2D</button><button>Spike Days</button></div>
+  <div class="l2"><button aria-current="page">Live</button><button>Daily</button><button>Weekly</button><button>Monthly</button><button>Month to date</button><button>Cancellation</button><button>TGT vs ACHD</button><button>MD summary</button></div>
+  <div class="seg3"><button aria-pressed="true">All</button><button>COCO</button><button>FOFO</button></div>
+  <div class="periodbar"><button>&lsaquo;</button><span>Wed, 9 Dec 2026</span><input type="date" value="2026-12-09"><button>&rsaquo;</button></div>
+  <label>Brand<select><option>All brands</option></select></label>
+  <label>Region<select><option>All regions</option></select></label>
+  <label>Source<select><option>All sources</option></select></label>
+  <label>Session<select><option>All sessions</option></select></label>
+  <label>Store name<select><option>All stores</option></select></label>
+  <div id="view"><section class="block"><h2>Summary</h2><p class="sub">SAMPLE figures.</p>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+<div class="kpi" style="border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface)"><div class="kl" style="font-size:12px;color:var(--ink-2)">Net sales, 9 Dec</div><div class="kv" style="font-size:22px;font-weight:700;color:var(--ink)">&#8377;18,91,659</div></div>
+<div class="kpi" style="border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface)"><div class="kl" style="font-size:12px;color:var(--ink-2)">Orders</div><div class="kv" style="font-size:22px;font-weight:700;color:var(--ink)">7,448</div></div>
+<div class="kpi" style="border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface)"><div class="kl" style="font-size:12px;color:var(--ink-2)">Average order</div><div class="kv" style="font-size:22px;font-weight:700;color:var(--ink)">&#8377;254</div></div>
+<div class="kpi" style="border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface)"><div class="kl" style="font-size:12px;color:var(--ink-2)">Month to date</div><div class="kv" style="font-size:22px;font-weight:700;color:var(--ink)">&#8377;2,17,02,943</div></div>
+</div></section><section class="block"><h2>Overall</h2><p class="sub">SAMPLE figures for the layout check.</p>
+<div class="scroll"><table class="tbl"><thead><tr><th>Parameters</th><th>Today</th><th>Last Week</th><th>Last 2 Week</th><th>LW GW %</th><th>L2W %</th></tr></thead><tbody>
+<tr><td>Gross (&#8377;)</td><td>27,45,209</td><td>35,04,737</td><td>32,61,174</td><td>-21.7%</td><td>-15.8%</td></tr>
+<tr><td>Discount (&#8377;)</td><td>6,72,132</td><td>10,70,286</td><td>8,83,123</td><td>-37.2%</td><td>-23.9%</td></tr>
+<tr><td>Net (&#8377;)</td><td>21,51,553</td><td>25,37,619</td><td>24,81,501</td><td>-15.2%</td><td>-13.3%</td></tr>
+<tr><td>Txn</td><td>8,039</td><td>10,751</td><td>8,310</td><td>-25.2%</td><td>-13.7%</td></tr>
+</tbody></table></div></section><section class="block"><h2>Day-level performance</h2><p class="sub">SAMPLE figures.</p>
+<div class="scroll"><table class="tbl"><thead><tr><th>Day</th><th>Date</th><th>Sales</th><th>WoW %</th><th>Orders</th><th>Dis %</th></tr></thead><tbody>
+<tr><td>Wed</td><td>9 Dec 2026</td><td>&#8377;1,91,659</td><td>-4.3%</td><td>7,448</td><td>9.8%</td></tr>
+<tr><td>Tue</td><td>8 Dec 2026</td><td>&#8377;1,99,000</td><td>+1.2%</td><td>7,702</td><td>9.5%</td></tr>
+<tr><td>Mon</td><td>7 Dec 2026</td><td>&#8377;1,96,700</td><td>+3.4%</td><td>7,611</td><td>9.9%</td></tr>
+</tbody></table></div></section><section class="block"><h2>Hour by hour</h2><p class="sub">SAMPLE figures.</p>
+<svg class="chart" viewBox="0 0 640 120" width="100%"><rect x="20" y="40" width="40" height="70" fill="#3B82F6"/><rect x="90" y="20" width="40" height="90" fill="#3B82F6"/><rect x="160" y="55" width="40" height="55" fill="#3B82F6"/></svg>
+<table class="tbl"><thead><tr><th>Hour</th><th>Net sales</th><th>Orders</th><th>Growth</th></tr></thead><tbody>
+<tr><td>9 AM</td><td>&#8377;14,200</td><td>52</td><td>(&#9650; 12.4%)</td></tr>
+<tr><td>10 AM</td><td>&#8377;18,900</td><td>71</td><td>(&#9660; 3.1%)</td></tr>
+<tr><td>11 AM</td><td>&#8377;22,450</td><td>88</td><td>(&#9650; 8.0%)</td></tr>
+</tbody></table></section></div>
+</div>
+<script>
+function salesPeriodView(kind){ return ""; }
+function render(){}
+var M = { last_day: 0, live_as_of: "2026-12-18T09:03:00+05:30" }, S = {}, PERIOD = { key: 0 };
+</script>
+<script src="trend.js"></script>
+<script src="layout.js"></script>
+<script src="layout-shell.js"></script>
+</body></html>

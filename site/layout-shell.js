@@ -11,25 +11,32 @@
     "html.fb-on, html.fb-on body { height: 100%; overflow: hidden; }",
     "html.fb-on:not([data-layout=\"mobile\"]) .app { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; height: 100vh; }",
     "html.fb-on[data-layout=\"mobile\"] .app { max-width: 390px !important; margin: 0 auto !important; padding: 0 !important; height: auto; }",
-    ".fb-shell { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; height: 100vh; width: 100%; }",
-    ".fb-side { background: #0b1322 !important; color: #cbd5e1 !important; height: 100vh; overflow-y: auto; padding: 20px 14px; box-sizing: border-box; }",
-    ".fb-brand { padding: 4px 8px 20px; }",
-    ".fb-brand b { display: block; color: #ffffff; font-size: 18px; }",
-    ".fb-brand span { display: block; color: #64748b; font-size: 12px; margin-top: 4px; }",
-    ".fb-nav { display: flex; flex-direction: column; gap: 14px; }",
-    ".fb-nav .l1, .fb-nav .l2 { display: flex !important; flex-direction: column !important; gap: 4px !important; background: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; margin: 0 !important; }",
-    "html.fb-on body .fb-nav button { display: block !important; width: 100% !important; text-align: left !important; background: transparent !important; border: 0 !important; box-shadow: none !important; color: #cbd5e1 !important; padding: 9px 12px !important; border-radius: 8px !important; font-size: 14px !important; font-weight: 500 !important; }",
-    "html.fb-on body .fb-nav .l2 button { padding-left: 26px !important; font-size: 13px !important; }",
-    "html.fb-on body .fb-nav button[aria-pressed=\"true\"], html.fb-on body .fb-nav button[aria-current=\"page\"] { background: #1e293b !important; color: #ffffff !important; }",
-    ".fb-main { height: 100vh; overflow-y: auto; min-width: 0; padding: 18px 22px 40px; box-sizing: border-box; background: var(--bg); }",
+    ".fb-shell { display: grid; grid-template-columns: 252px minmax(0, 1fr) 300px; height: 100vh; width: 100%; }",
+    "html.fb-on .fb-side { background: #0B1322 !important; color: #CBD5E1 !important; height: 100vh; overflow-y: auto; padding: 22px 14px; box-sizing: border-box; }",
+    "html.fb-on .fb-brand { padding: 4px 10px 20px; }",
+    "html.fb-on .fb-brand b { display: block; color: #FFFFFF; font-size: 18px; letter-spacing: 0.2px; }",
+    "html.fb-on .fb-brand span { display: block; color: #64748B; font-size: 12px; margin-top: 4px; }",
+    "html.fb-on .fb-side-h { font-size: 10.5px; letter-spacing: 0.12em; text-transform: uppercase; color: #64748B; padding: 16px 12px 6px; }",
+    ".fb-nav { display: flex; flex-direction: column; gap: 4px; }",
+    "html.fb-on .fb-side .l1, html.fb-on .fb-side .l2 { display: flex !important; flex-direction: column !important; gap: 2px !important; background: none !important; box-shadow: none !important; border: 0 !important; padding: 0 !important; margin: 0 !important; }",
+    "html.fb-on .fb-side .l1 button, html.fb-on .fb-side .l2 button { display: block !important; width: 100% !important; text-align: left !important; background: transparent !important; border: 0 !important; box-shadow: none !important; color: #CBD5E1 !important; padding: 9px 12px !important; border-radius: 8px !important; font-size: 14px !important; font-weight: 500 !important; }",
+    "html.fb-on .fb-side .l1 button::after, html.fb-on .fb-side .l2 button::after { display: none !important; }",
+    "html.fb-on .fb-side .l2 button { padding-left: 26px !important; font-size: 13px !important; color: #94A3B8 !important; }",
+    "html.fb-on .fb-side .l1 button:hover, html.fb-on .fb-side .l2 button:hover { background: #111B2E !important; color: #FFFFFF !important; }",
+    "html.fb-on .fb-side .l1 button[aria-pressed='true'], html.fb-on .fb-side .l1 button[aria-current='page'], html.fb-on .fb-side .l2 button[aria-pressed='true'], html.fb-on .fb-side .l2 button[aria-current='page'] { background: #1E293B !important; color: #FFFFFF !important; box-shadow: inset 3px 0 0 #3B82F6 !important; font-weight: 600 !important; }",
+    ".fb-main { height: 100vh; overflow-y: auto; min-width: 0; padding: 20px 26px 48px; box-sizing: border-box; background: var(--bg); color: var(--ink); }",
     ".fb-main .scroll { display: block; overflow-x: auto; max-width: 100%; }",
     ".fb-main table.tbl { width: auto !important; max-width: 100%; }",
-    ".fb-filters { height: 100vh; overflow-y: auto; position: sticky; top: 0; box-sizing: border-box; background: var(--surface); border-left: 1px solid var(--line); padding: 20px 16px; }",
-    ".fb-filters-h b { display: block; font-size: 16px; }",
-    ".fb-filters-h span { display: block; font-size: 12px; color: var(--ink-2); margin: 2px 0 16px; }",
-    ".fb-filters-body { display: flex; flex-direction: column; gap: 12px; }",
-    ".fb-filters-body select { width: 100%; }",
-    ".fb-filters-body .periodbar { flex-wrap: nowrap; }",
+    ".fb-filters { height: 100vh; overflow-y: auto; position: sticky; top: 0; box-sizing: border-box; background: var(--panel); color: var(--ink); border-left: 1px solid var(--line); padding: 22px 18px; }",
+    "html.fb-on .fb-filters-h b { display: block; font-size: 16px; color: var(--ink); }",
+    "html.fb-on .fb-filters-h span { display: block; font-size: 12px; color: var(--ink-2); margin: 3px 0 18px; }",
+    "html.fb-on .fb-filters-body { display: flex; flex-direction: column; gap: 14px; }",
+    "html.fb-on .fb-filters-body label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; }",
+    "html.fb-on .fb-filters-body select, html.fb-on .fb-filters-body input { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; font-size: 13px; }",
+    "html.fb-on .fb-filters-body .seg3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }",
+    "html.fb-on .fb-filters-body .seg3 button { border: 0; background: transparent; color: var(--ink-2); border-radius: 8px; padding: 7px 0; font-size: 13px; box-shadow: none; }",
+    "html.fb-on .fb-filters-body .seg3 button[aria-pressed='true'] { background: var(--brand); color: #FFFFFF; font-weight: 600; }",
+    "html.fb-on .fb-filters-body .periodbar { flex-wrap: nowrap; }",
     "html[data-layout=\"mobile\"].fb-on, html[data-layout=\"mobile\"].fb-on body { height: auto; overflow: auto; }",
     "html[data-layout=\"mobile\"].fb-on .app { height: auto; }",
     "html[data-layout=\"mobile\"].fb-on .fb-shell { grid-template-columns: 1fr; height: auto; }",
@@ -71,9 +78,19 @@
     for (const child of Array.from(app.children)) {
       if (child !== shell && child.parentElement !== main) main.appendChild(child);
     }
-    // The tab bars go to the left column.
+    // The tab bars go to the left column, under a heading.
+    const heading = (key, text) => {
+      if (nav.querySelector(`.fb-side-h[data-h='${key}']`)) return;
+      const h = document.createElement("div");
+      h.className = "fb-side-h";
+      h.setAttribute("data-h", key);
+      h.textContent = text;
+      nav.appendChild(h);
+    };
     for (const bar of Array.from(main.querySelectorAll(".l1, .l2"))) {
-      if (bar.parentElement !== nav) nav.appendChild(bar);
+      if (bar.parentElement === nav) continue;
+      heading(bar.classList.contains("l1") ? "sections" : "tabs", bar.classList.contains("l1") ? "Sections" : "Tabs");
+      nav.appendChild(bar);
     }
     // The controls outside every section go to the right column (the theme and layout switch stays at the top).
     const found = Array.from(main.querySelectorAll("select, .seg3, .kindseg, .periodbar, .chips"))

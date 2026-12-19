@@ -32,9 +32,16 @@ html.mode-desktop .fgrid { grid-template-columns: repeat(4, 1fr); }
 .refresh:hover { filter: brightness(1.08); }
 .stamp { font-size: 12px; color: var(--ink-2); }
 
-:root:root:root {
-  --bg: #0A1020; --surface: #121C33; --ink: #E7EDF8; --ink-2: #8E9BBA; --line: #22304F;
-  --up: #34D399; --down: #F87171; --brand: #3B82F6;
+/* Colours follow the theme chosen on the page (data-eff set by trend.js). Light is the default.
+   These blocks were a fixed dark palette, which overrode the light theme. */
+html:not([data-eff="dark"]), html[data-eff="light"][data-theme] {
+  --bg: #FFFFFF; --surface: #FFFFFF; --panel: #F7F9FC; --ink: #111827; --ink-2: #4B5563; --line: #D6DCE3;
+  --up: #15803D; --down: #B91C1C; --brand: #2D6A6E;
+  color-scheme: light;
+}
+html[data-eff="dark"][data-theme] {
+  --bg: #0A1020; --surface: #121C33; --panel: #121C33; --ink: #E7EDF8; --ink-2: #8E9BBA; --line: #22304F;
+  --up: #34D399; --down: #F87171; --brand: #1D4ED8;
   color-scheme: dark;
 }
 
