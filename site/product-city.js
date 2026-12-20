@@ -30,6 +30,10 @@
     }
     if (!PL.rows.length) return "";
     const rows = PL.rows, m = PC.metric;
+    // product.js exports plPass; an older product.js without it gets the same rules here.
+    const any = (v, all) => v === undefined || v === "all" || v === all;
+    const pass = P.plPass || ((r, s, from, to) => r.day >= from && r.day <= to &&
+      any(s.brand, r.brand) && any(s.region, r.region) && any(s.type, r.type) && any(s.store, r.branch) && any(s.am, r.am));
     const cats = [...new Set(rows.map(r => r.cat))].filter(Boolean).sort();
     const maxDay = rows.reduce((mx, r) => Math.max(mx, r.day), -Infinity);
     const last = Math.min(typeof PERIOD !== "undefined" && PERIOD && PERIOD.key != null ? PERIOD.key : maxDay, maxDay);
@@ -38,7 +42,8 @@
     const cell = new Map(), byCity = new Map(), byDay = new Map(), grand = acc();
     for (const r of rows) {
       if (PC.cat !== "all" && r.cat !== PC.cat) continue;
-      if (r.day < first || r.day > last) continue;
+      // The Product Level filters (brand, region, store type, store name, area manager) and the day window.
+      if (!pass(r, PL, first, last)) continue;
       const city = FB_CITY.cityOf(r.branch), key = city + "|" + r.day;
       if (!cell.has(key)) cell.set(key, acc());
       addTo(cell.get(key), r);
@@ -63,7 +68,8 @@
       days.map(d => `<td>${show(value(byDay.get(d) || acc(), m), m)}</td>`).join("") + `<td><b>${show(value(grand, m), m)}</b></td></tr>`;
     return `<section class="block"><h2>Day-wise by city</h2>` +
       `<p class="sub">${esc(unit)} of ${PC.cat === "all" ? "all categories" : esc(PC.cat)}, by city, for the last ${PC.days} days to ${dayLabel(last)}. ` +
-      `Orders count an order once for each item line of the category. Dis % is discount over gross sales. Dates run oldest to latest.</p>${controls}` +
+      `Orders count an order once for each item line of the category. Dis % is discount over gross sales. Dates run oldest to latest. ` +
+      `Follows the Product Level filters (brand, region, store type, store name, area manager).</p>${controls}` +
       (cities.length ? `<div class="scroll"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}${total}</tbody></table></div>`
                      : `<p class="muted">No sales for this category in these days.</p>`) + `</section>`;
   }
