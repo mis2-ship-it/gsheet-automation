@@ -65,6 +65,44 @@
     return out;
   }
 
+  // Net by store and then by channel (source), for one day, in the same complete hours. Only the store type, brand, region
+  // and session filters apply here, so every channel of a store shows even when a source filter is set. Source 0 is In Store.
+  function rcaPass(r) {
+    if (S.type !== "all" && r[3] !== +S.type) return false;
+    if (S.brand !== "all" && r[2] !== +S.brand) return false;
+    if (S.region !== "all" && r[4] !== +S.region) return false;
+    if (S.session !== "all" && r[6] !== +S.session) return false;
+    return true;
+  }
+  function storeSourceNet(day, cut) {
+    const m = new Map();
+    for (const r of HOURLY) {
+      if (r[0] !== day || r[7] >= cut || !rcaPass(r)) continue;
+      let s = m.get(r[1]);
+      if (!s) m.set(r[1], s = new Map());
+      let a = s.get(r[5]);
+      if (!a) s.set(r[5], a = blankA());
+      addRow(a, r);
+    }
+    return m;
+  }
+  const rcaSource = k => (k === 0 ? "In store" : nameOf(5, k) || "Source " + k);
+  // Which channels of a store fell, worst first: "Swiggy no sales (last week ₹3,000)" or "Zomato −₹200 (▼ 33.3%)".
+  function rcaText(store, today, last) {
+    const a = today.get(store) || new Map(), b = last.get(store) || new Map();
+    const parts = [];
+    for (const k of new Set([...a.keys(), ...b.keys()])) {
+      const now = a.get(k) || blankA(), before = b.get(k) || blankA();
+      if (!before.net) continue;                       // no sales in these hours last week: nothing dropped
+      if (!now.net) parts.push({ gap: -before.net, text: `${escA(rcaSource(k))} no sales (last week ${liRs(before.net)})` });
+      else if (now.net < before.net) parts.push({ gap: now.net - before.net,
+        text: `${escA(rcaSource(k))} ${liSigned(now.net - before.net)} ${liG(liGrowth(now.net, before.net))}` });
+    }
+    parts.sort((x, y) => x.gap - y.gap);
+    return parts.length ? parts.map(p => p.text).join("; ") : "—";
+  }
+  window.FB_LIVE_RCA = { rcaText, storeSourceNet };
+
   function liView(day, cut) {
     const t = sumHours(hourTotals(day), 0, cut), l = sumHours(hourTotals(day - 7), 0, cut);
     const g = liGrowth(t.net, l.net);
@@ -78,6 +116,7 @@
       .map(st => ({ name: st.name, am: storeAm(st.i), lw: (sb.get(st.i) || blankA()).net }))
       .sort((x, y) => y.lw - x.lw) : [];
     const less = liRows(1, sa, sb).filter(r => r.net > 0 && r.lw > 0 && r.growth < 0).sort(byGrowthAsc);
+    const rcaToday = storeSourceNet(day, cut), rcaLast = storeSourceNet(day - 7, cut);
     const gb = dims.map(d => {
       const ranked = d.rows.filter(r => r.growth !== null && r.net > 0 && r.lw > 0).sort((a, b) => b.growth - a.growth);
       return { label: d.label, good: ranked.filter(r => r.growth > 0).slice(0, 2), bad: ranked.filter(r => r.growth < 0).slice(-2).reverse() };
@@ -112,10 +151,11 @@
         zero.map(z => `<tr><td>${escA(z.name)}</td><td>${escA(z.am)}</td><td>${liRs(z.lw)}</td></tr>`).join(""))
         : `<p class="muted">${live ? "Every live store has sales in these hours." : "Store history is still loading."}</p>`);
     const lessPart = sec(`Stores doing less: ${less.length}`,
-      "Stores with sales in both periods whose net is below last week's same hours. Worst first.",
-      less.length ? tbl(["Store", "Area manager", "Today net", "Last week net", "Growth", "Gap"],
+      "Stores with sales in both periods whose net is below last week's same hours. Worst first. The last column shows which channel fell, or had no sales.",
+      less.length ? tbl(["Store", "Area manager", "Today net", "Last week net", "Growth", "Gap", "Where it dropped (RCA)"],
         less.slice(0, 8).map(r => `<tr><td>${escA(r.name)}</td><td>${escA(storeAm(r.key))}</td><td>${liRs(r.net)}</td>` +
-          `<td>${liRs(r.lw)}</td><td>${liG(r.growth)}</td><td>${liSigned(r.gap)}</td></tr>`).join(""))
+          `<td>${liRs(r.lw)}</td><td>${liG(r.growth)}</td><td>${liSigned(r.gap)}</td>` +
+          `<td>${rcaText(r.key, rcaToday, rcaLast)}</td></tr>`).join(""))
         : `<p class="muted">No store is below last week in these hours.</p>`);
     const lowRows = dims.filter(d => d.label === "Source" || d.label === "Session")
       .flatMap(d => d.rows.slice().sort(byGrowthAsc).map(r => `<tr><td>${d.label}</td><td>${escA(r.name)}</td>` +
