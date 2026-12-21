@@ -37,6 +37,7 @@
     "html.fb-on .fb-filters-body .seg3 button { border: 0; background: transparent; color: var(--ink-2); border-radius: 8px; padding: 7px 0; font-size: 13px; box-shadow: none; }",
     "html.fb-on .fb-filters-body .seg3 button[aria-pressed='true'] { background: var(--brand); color: #FFFFFF; font-weight: 600; }",
     "html.fb-on .fb-filters-body .periodbar { flex-wrap: nowrap; }",
+    "html.fb-on .fb-main .chan-bar { position: sticky; top: 0; z-index: 6; background: var(--bg); padding: 8px 0 6px; }",
     "html.fb-on .fb-filters-body #fields { display: flex !important; flex-direction: column !important; gap: 14px !important; grid-template-columns: none !important; }",
     "html.fb-on .fb-filters-body #fields > * { width: 100% !important; min-width: 0 !important; grid-column: auto !important; }",
     "html.fb-on .fb-filters-body #fields select { width: 100% !important; min-width: 0 !important; font-size: 13px !important; padding: 8px 10px !important; }",

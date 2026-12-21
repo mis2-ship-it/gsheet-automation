@@ -101,7 +101,31 @@
     parts.sort((x, y) => x.gap - y.gap);
     return parts.length ? parts.map(p => p.text).join("; ") : "—";
   }
-  window.FB_LIVE_RCA = { rcaText, storeSourceNet };
+  window.FB_LIVE_RCA = { rcaText, storeSourceNet, liKpi };
+  // The KPI cards on top of the Live tab: net, orders, average order and discount, against last week's same hours.
+  function liKpi(t, l, mt, ml) {
+    if (typeof document !== "undefined" && document.getElementById && !document.getElementById("li-kpi-style")) {
+      const st = document.createElement("style");
+      st.id = "li-kpi-style";
+      st.textContent = ".li-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px}" +
+        ".li-kpi{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface)}" +
+        ".li-kl{font-size:12px;color:var(--ink-2)}.li-kv{font-size:22px;font-weight:700;color:var(--ink);margin-top:4px}" +
+        ".li-kc{font-size:12px;color:var(--ink-2);margin-top:2px}" +
+        "@media (max-width:760px){.li-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}";
+      document.head.appendChild(st);
+    }
+    const card = (label, value, growth) =>
+      `<div class="li-kpi"><div class="li-kl">${label}</div><div class="li-kv">${value}</div>` +
+      `<div class="li-kc">vs last week ${growth}</div></div>`;
+    const aov = t.orders ? t.net / t.orders : 0, aovL = l.orders ? l.net / l.orders : 0;
+    const dPts = mt.discPct - ml.discPct;
+    return `<div class="li-kpis">` +
+      card("Net sales", liRs(t.net), liG(liGrowth(t.net, l.net))) +
+      card("Orders", num(t.orders), liG(liGrowth(t.orders, l.orders))) +
+      card("Average order", liRs(aov), liG(liGrowth(aov, aovL))) +
+      card("Discount %", mt.discPct.toFixed(1) + "%", `${dPts > 0 ? "▲" : "▼"} ${Math.abs(dPts).toFixed(1)} pts`) +
+      `</div>`;
+  }
 
   function liView(day, cut) {
     const t = sumHours(hourTotals(day), 0, cut), l = sumHours(hourTotals(day - 7), 0, cut);
@@ -163,7 +187,7 @@
       .join("");
     const lowPart = sec("Sources and sessions", "Worst first. A source or session below last week's same hours is doing less.",
       tbl(["Dimension", "Name", "Today net", "Last week net", "Growth", "Gap"], lowRows));
-    return dayPart + zeroPart + lessPart + lowPart;
+    return liKpi(t, l, mt, ml) + dayPart + zeroPart + lessPart + lowPart;
   }
 
   const liveViewInsights = salesLiveView;

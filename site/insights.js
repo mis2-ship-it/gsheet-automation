@@ -91,13 +91,13 @@
   // Weekly: the same, and three weeks back (L3W). Monthly: last month (MoM) and the same month last year (YoY); the trailing
   // periods (Last Month, L2M, L4M, L6M) are in insTrailing.
   function insKeys(kind, key) {
-    if (kind === "daily") return { wow: key - 7, l2w: key - 14, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
+    if (kind === "daily") return { wow: key - 7, l2w: key - 14, l3w: key - 21, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
     if (kind === "weekly") return { wow: key - 7, l2w: key - 14, l3w: key - 21, mom: insSameWeekday(key, 1), yoy: insSameWeekday(key, 12) };
     return { wow: null, l2w: null, l3w: null, mom: insBack(key, 1), yoy: insBack(key, 12) };
   }
   // The comparison columns of each tab, in order. The Monthly tab has no week.
   const INS_IDS = {
-    daily: ["wow", "l2w", "mom", "yoy"],
+    daily: ["wow", "l2w", "l3w", "mom", "yoy"],
     weekly: ["wow", "l2w", "l3w", "mom", "yoy"],
     monthly: ["mom", "yoy", "lm", "l2m", "l4m", "l6m"]
   };
@@ -195,13 +195,17 @@
   }
   const rowCmp = (s, ids) => Object.fromEntries(ids.map(id => [id, tblCmp(s, id)]));
   // Sums for a list of stores, for each comparison: only the stores that have both figures, so the growth is like for like.
+  // "shown" is the period's own total over every store that has it, so a trailing month shows its sales even when the
+  // comparison month has no data; the growth still uses only the stores that have both figures.
   function insCmpSum(list, ids, cmpOf) {
     const out = {};
     for (const id of ids) {
-      const pairs = list.map(s => cmpOf(s, id)).filter(c => c && c.base !== null && c.prev !== null);
+      const all = list.map(s => cmpOf(s, id)).filter(c => c && c.base !== null);
+      const pairs = all.filter(c => c.prev !== null);
+      const shown = all.length ? all.reduce((t, c) => t + c.base, 0) : null;
       out[id] = pairs.length
-        ? { base: pairs.reduce((t, c) => t + c.base, 0), prev: pairs.reduce((t, c) => t + c.prev, 0) }
-        : { base: null, prev: null };
+        ? { base: pairs.reduce((t, c) => t + c.base, 0), prev: pairs.reduce((t, c) => t + c.prev, 0), shown }
+        : { base: null, prev: null, shown };
     }
     return out;
   }
@@ -377,7 +381,7 @@
   function regLayout(kind, metric) {
     if (metric === "all") {
       if (kind === "monthly") return [{ t: "sales" }, ...INS_IDS.monthly.map(id => ({ t: "pair", id }))];
-      const weeks = kind === "weekly" ? ["wow", "l2w", "l3w"] : ["wow", "l2w"];
+      const weeks = ["wow", "l2w", "l3w"];
       return [{ t: "sales" }, ...weeks.map(id => ({ t: "pair", id })), { t: "mtd" }, { t: "pair", id: "mom" }, { t: "pair", id: "yoy" }];
     }
     if (metric === "mom" || metric === "yoy") return kind === "monthly" ? [{ t: "sales" }, { t: "pair", id: metric }] : [{ t: "mtd" }, { t: "pair", id: metric }];
@@ -392,7 +396,8 @@
       if (c.t === "mtd") return `<td>${insRs(row.mtdCur)}</td>`;
       const v = row.cmp[c.id] || { base: null, prev: null };
       const g = insG(v.base, v.prev);
-      return `<td>${insRs(REG_TRAIL.includes(c.id) ? v.base : v.prev)}</td><td style="color:${insC(g)}">${insP(g)}</td>`;
+      const shown = REG_TRAIL.includes(c.id) ? (v.shown !== undefined ? v.shown : v.base) : v.prev;
+      return `<td>${insRs(shown)}</td><td style="color:${insC(g)}">${insP(g)}</td>`;
     }).join("");
   }
   function regBlock(kind, key) {
@@ -401,7 +406,7 @@
     const ids = INS_IDS[kind];
     if (REG.metric !== "all" && !ids.includes(REG.metric)) REG.metric = "all";
     const regionOf = new Map(M.stores.map(s => [s.i, s.region || "Unmapped"]));
-    const list = insStores(kind, key).filter(s => s.cur > 0);
+    const list = insStores(kind, key, SALES_CH.value).filter(s => s.cur > 0);
     const groups = new Map();
     for (const s of list) {
       const r = regionOf.get(s.i) || "Unmapped";
@@ -426,8 +431,8 @@
     const sub = kind === "monthly"
       ? "MoM and YoY: the month against the previous month and the same month last year. Last Month, L2M, L4M and L6M: " +
         "the last 1, 2, 4 and 6 months, each against the periods before it."
-      : `WoW, L2W${kind === "weekly" ? " and L3W" : ""}: this period against the same period one${kind === "weekly" ? ", two and three" : " and two"} ` +
-        `week${kind === "weekly" ? "s" : ""} earlier. MoM and YoY: month to date (1st to the selected day) against the same days last month and last year.`;
+      : `WoW, L2W and L3W: this period against the same period one, two and three weeks earlier. ` +
+        `MoM and YoY: month to date (1st to the selected day) against the same days last month and last year.`;
     return `<section class="block"><h2>Region and store performance</h2>` +
       `<p class="sub">${sub}</p>` +
       `<div class="reg-filter">${chips}</div>` +

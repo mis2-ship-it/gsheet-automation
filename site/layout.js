@@ -4,39 +4,40 @@
    Sections titled "Overall" keep their full width. The hour-by-hour chart gets a revenue and growth label under each hour.
    If index.html did not load live.js, this loads it. Loaded last. */
 (function () {
-  const KEY = "fb_view_mode";
   const root = document.documentElement;
 
-  function applyMode(mode) {
+  // One layout setting: the Layout control in the theme bar (trend.js sets data-layout). Auto follows the screen width.
+  const NARROW = window.matchMedia("(max-width: 760px)");
+  function syncMode() {
+    const want = root.getAttribute("data-layout") || "auto";
+    const mode = want === "auto" ? (NARROW.matches ? "mobile" : "desktop") : want;
     root.classList.toggle("mode-mobile", mode === "mobile");
     root.classList.toggle("mode-desktop", mode === "desktop");
-    document.querySelectorAll("[data-mode]").forEach(b =>
-      b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
-  }
-  function startMode() {
-    let saved = null;
-    try { saved = localStorage.getItem(KEY); } catch (e) { saved = null; }
-    if (saved === "mobile" || saved === "desktop") return saved;
-    return window.matchMedia("(max-width: 760px)").matches ? "mobile" : "desktop";
   }
 
   const bar = document.createElement("div");
   bar.className = "topbar";
   bar.innerHTML = '<span class="brand-logo" role="img" aria-label="Frozen Bottle"></span>' +
-    '<div class="modeseg" role="group" aria-label="View mode">' +
-    '<button data-mode="mobile">Mobile</button><button data-mode="desktop">Desktop</button></div>' +
     '<button class="refresh" id="refresh-btn" type="button">Refresh</button>' +
     '<span class="stamp" id="stamp"></span>';
   const l1 = document.getElementById("l1");
   if (l1) l1.parentNode.insertBefore(bar, l1);
   bar.addEventListener("click", e => {
-    if (e.target.closest("#refresh-btn")) { location.reload(); return; }
-    const b = e.target.closest("[data-mode]");
-    if (!b) return;
-    try { localStorage.setItem(KEY, b.dataset.mode); } catch (err) { /* private mode: this visit only */ }
-    applyMode(b.dataset.mode);
+    if (e.target.closest("#refresh-btn")) location.reload();
   });
-  applyMode(startMode());
+
+  // The theme and layout bar (trend.js) moves into this top row, so the top of the page is one row.
+  function joinPrefs() {
+    let prefs = document.getElementById("fb-prefs");
+    if (!prefs && typeof chgPrefBar === "function") { chgPrefBar(); prefs = document.getElementById("fb-prefs"); }
+    if (prefs && prefs.parentNode !== bar) bar.insertBefore(prefs, bar.querySelector("#refresh-btn"));
+  }
+  joinPrefs();
+  syncMode();
+  new MutationObserver(syncMode).observe(root, { attributes: true, attributeFilter: ["data-layout"] });
+  NARROW.addEventListener("change", syncMode);
+  const appRoot = document.querySelector(".app");
+  if (appRoot) new MutationObserver(joinPrefs).observe(appRoot, { childList: true });
 
   // Sign-in notice: shown when a data request is refused or redirected to the sign-in page.
   function signInNotice() {
