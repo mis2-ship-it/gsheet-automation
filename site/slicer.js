@@ -20,9 +20,11 @@ summaryTable = function (kind, key, pos) {
   const rows = baseSales();
   // The comparison columns after the growth on LW, each with its window of days. Daily: L2W, L3W, and LM (the same date
   // last month). Weekly: L2W and L3W. The growth of each is against the current figure.
+  // Same weekday last month (Mon to Mon), from insights.js. Falls back to the same date only if insights.js is not loaded.
+  const lmKey = (window.FB_INS && FB_INS.lmDay) ? FB_INS.lmDay(key) : shiftMonths(key, -1);
   const wins = kind === "daily"
     ? [{ label: "L2W", win: [w.prev[0] - 7, w.prev[1] - 7] }, { label: "L3W", win: [w.prev[0] - 14, w.prev[1] - 14] },
-       { label: "LM", win: [shiftMonths(key, -1), shiftMonths(key, -1)] }]
+       { label: "LM", win: [lmKey, lmKey] }]
     : kind === "weekly"
       ? [{ label: "L2W", win: [w.prev[0] - 7, w.prev[1] - 7] }, { label: "L3W", win: [w.prev[0] - 14, w.prev[1] - 14] }]
       : [];

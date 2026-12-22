@@ -519,5 +519,5 @@
   window.FB_CHAN_OK = chanOk;
   window.FB_CHAN_BAR = chanBar;
   window.FB_SALES_CH = SALES_CH;
-  window.FB_INS = { INS, insSameWeekday, insKeys, insTrailing, insStores, insAmRows, insTopBottom, tblCmp, regCmp, insCmpSum, insAmTable, insDetail, insBlock, insOverlay, insRemoveOldAm, insPlace, insLoad, insNet, insMtdWindows, regLayout, regBlock, INS_IDS, REG_LABEL, REG };
+  window.FB_INS = { INS, insSameWeekday, lyDay: key => insSameWeekday(key, 12), lmDay: key => insSameWeekday(key, 1), insKeys, insTrailing, insStores, insAmRows, insTopBottom, tblCmp, regCmp, insCmpSum, insAmTable, insDetail, insBlock, insOverlay, insRemoveOldAm, insPlace, insLoad, insNet, insMtdWindows, regLayout, regBlock, INS_IDS, REG_LABEL, REG };
 })();
