@@ -44,8 +44,10 @@
     "html[data-layout=\"mobile\"].fb-on, html[data-layout=\"mobile\"].fb-on body { height: auto; overflow: auto; }",
     "html[data-layout=\"mobile\"].fb-on .app { height: auto; }",
     "html[data-layout=\"mobile\"].fb-on .fb-shell { grid-template-columns: 1fr; height: auto; }",
+    "html[data-layout=\"mobile\"].fb-on .fb-shell { display: flex; flex-direction: column; }",
+    "html[data-layout=\"mobile\"].fb-on .fb-side { order: 1; } html[data-layout=\"mobile\"].fb-on .fb-filters { order: 2; } html[data-layout=\"mobile\"].fb-on .fb-main { order: 3; }",
     "html[data-layout=\"mobile\"].fb-on .fb-side, html[data-layout=\"mobile\"].fb-on .fb-main, html[data-layout=\"mobile\"].fb-on .fb-filters { height: auto; overflow: visible; position: static; }",
-    "@media (max-width: 1100px) { html.fb-on, html.fb-on body { height: auto; overflow: auto; } html.fb-on .app { height: auto; } .fb-shell { grid-template-columns: 1fr; height: auto; } .fb-side, .fb-main, .fb-filters { height: auto; overflow: visible; position: static; } }"
+    "@media (max-width: 1100px) { html.fb-on, html.fb-on body { height: auto; overflow: auto; } html.fb-on .app { height: auto; } .fb-shell { display: flex; flex-direction: column; height: auto; } .fb-side { order: 1; } .fb-filters { order: 2; } .fb-main { order: 3; } .fb-side, .fb-main, .fb-filters { height: auto; overflow: visible; position: static; } }"
   ].join("\n");
 
   function addCss() {
