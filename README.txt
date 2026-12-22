@@ -1,36 +1,34 @@
-MONTHLY / DAILY REGION TABLES, LIVE KPI CARDS, ONE TOP ROW, LIGHT-MODE LOGO, CHANNEL ROW ON TOP
+DAILY AND WEEKLY CHARTS WITH RCA, AND MOBILE ORDER: SECTIONS, FILTERS, VISUALISATIONS
 
 WHAT CHANGED
-  site/insights.js       Region and store performance now follows the channel slicer (All / Offline / Online). Before,
-                         the table always showed all sources, so the Monthly table did not change with the slicer.
-                         Trailing months (LM, L2M, L4M, L6M) show the period's own sales even when the comparison months
-                         have no data; the growth still compares only stores that have both.
-                         The Daily region table gets an L3W column (the same weekday three weeks back).
-  site/live-insights.js  Live tab: four KPI cards at the top (net sales, orders, average order, discount %), each against
-                         last week's same hours.
-  site/layout.js         One top row: logo, theme and layout bar, Refresh, live time. The separate Mobile / Desktop buttons
-                         are gone, so there is one layout setting and it cannot disagree with the theme bar.
-  site/layout.css        Logo is inverted in light mode so it shows on white. The theme bar sits in the top row.
-  site/layout-shell.js   The channel row stays at the top of the middle column while it scrolls.
+  site/dimension-charts.js  New. On Daily and Weekly:
+     - Brand: column chart of net, a value on each column.
+     - Region: bar chart of net, a value at the end of each bar.
+     - Source: pie chart of net share, the share in each slice, values in the legend.
+     - Area manager: line chart of net for each manager, every day of the last 7 days (or of the week), a value on each point.
+     Under each chart: an RCA note (net against LW; the main drop and the main gain, each with its share of the net change)
+     and a table of every item with net, LW net, change, growth and share of change.
+  site/layout-shell.js      Mobile and narrow screens: sections first, then filters, then visualisations. Desktop columns are unchanged.
+  site/am.js                Loader also loads dimension-charts.js (last).
+  site/layout.css           Unchanged; included so the preview pages work.
 
-VERIFIED (hand-worked figures)
-  test_insights_region.js  7 checks: channel slicer (all, offline, online), L2M totals and per-store, Daily L3W.
-  test_live_kpi.js         6 checks: the four KPI cards with the figures from the Live example.
-  test_layout_topbar.js    7 checks in a real DOM: one row, one layout control, Mobile/Desktop/Auto, redraw.
-  test_live_rca.js         5 checks (unchanged).
-  test_layout_shell.js     15 checks (unchanged).
+VERIFIED
+  tests/test_dimension_charts.js  17 checks with hand-worked figures: each chart's labels, the RCA sentences and table,
+                                  the pie shares, the 14 area manager points, Weekly, and that Monthly gets no chart.
+  tests/test_layout_shell.js      15 checks (unchanged).
+  Headless browser (390 px and 1440 px): mobile sections y=0, filters y=325, visualisations y=753; desktop columns at x=0, 252, 1140.
 
-NOT IN THIS BUNDLE, AND WHY
-  - Charts (Source pie, Region bar, Session column, Area Manager line, each with data labels): the data behind them
-    needs a definition (which period, and the time axis for the line). Also the session field is not in the store rows
-    I have. Send the period you want and one store row sample.
-  - Daily Brand and Session tables (L3W, LM): these tables are not in insights.js. Also "LM same day" needs a definition:
-    same weekday last month, or the same date last month.
-  - Month to Date, same month last year: the Month to Date view is in a file that was not uploaded.
-  - Overall table KPI cards on Daily, and Weekly charts after Overall: the Overall view is in a file that was not uploaded.
-  - Monthly per-store dashes for L2M: the table shows dashes in the store rows in your screenshot. The code path is tested
-    and shows figures when the store has September and October rows. If the dashes stay after deploying, those stores
-    have no September or October rows in the loaded data; send one store file and I will check.
+NOT COVERED, AND WHY
+  - Monthly, Month to Date and Live: their tables are in view files I do not have. The charts are added wherever the Daily
+    and Weekly summary tables are built, plus the Area manager block at the end of the Daily and Weekly views.
+  - Session chart: not requested in this round, so not built.
+  - Charts use net revenue only. If you want the charts to switch between Net, Orders, Dis % and AOV like the tables, tell me.
+
+CHECK AFTER DEPLOY
+  - The Brand, Region and Source charts use the table's position numbers 2, 4 and 5 (brand, region, source). If a chart
+    shows the wrong names, tell me which table it sits under.
+  - The Area manager block uses storeAm(store index) and the store index in position 1 of each row. If it shows
+    "No area manager" for every row, send one row sample.
 
 DEPLOY
-  Replace site/insights.js, site/live-insights.js, site/layout.js, site/layout.css and site/layout-shell.js.
+  Replace site/layout-shell.js and site/am.js, and add site/dimension-charts.js (it loads after slicer.js).
