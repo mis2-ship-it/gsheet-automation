@@ -13,6 +13,9 @@ const row = (day, store, brand, region, source, net) => rows.push([day, store, b
 row(D, 1, 1, 1, 1, 1000); row(D, 1, 1, 1, 2, 300); row(D, 2, 2, 2, 1, 500);
 row(D - 7, 1, 1, 1, 1, 1400); row(D - 7, 1, 1, 1, 2, 200); row(D - 7, 2, 2, 2, 1, 450);
 const names = { 2: { 1: 'Frozen Bottle', 2: 'Madno' }, 4: { 1: 'KA', 2: 'MH' }, 5: { 1: 'Swiggy', 2: 'Zomato' } };
+// The page's store list (M.stores, with each store's area manager in "a") and each store's rows (STORE_ROWS).
+const M = { stores: [{ i: 1, name: 'Koramangala', a: 'Reazul', region: 'KA' }, { i: 2, name: 'Virar', a: 'Jitendra', region: 'MH' }] };
+const STORE_ROWS = new Map([[1, rows.filter(r => r[1] === 1)], [2, rows.filter(r => r[1] === 2)]]);
 const ctx = {
   console, Math, Number, String, Array, Object, Map, Set, JSON, Date, Intl, Error, Symbol,
   PERIOD: { key: D },
@@ -26,7 +29,7 @@ const ctx = {
     return m;
   },
   nameOf: (pos, k) => (names[pos] || {})[k] || '?',
-  storeAm: s => ({ 1: 'Reazul', 2: 'Jitendra' })[s] || null,
+  M, STORE_ROWS,
   rel: (c, p) => (p ? (c / p - 1) * 100 : null),
   dlt: (g, unit, br) => g === null ? '—' : `${br ? '(' : ''}${g < 0 ? '▼' : '▲'} ${Math.abs(g).toFixed(1)}${unit}${br ? ')' : ''}`,
   inr: x => '₹' + Math.round(x).toLocaleString('en-IN'),
@@ -64,5 +67,11 @@ check('Area manager RCA: main drop Reazul −₹300, main gain Jitendra +₹50',
 check('Area manager line chart: 2 managers × 7 days = 14 labelled points', (view.match(/class="dc-pt"/g) || []).length === 14);
 check('Weekly view gets the Area manager block, Monthly does not', ctx.salesPeriodView('weekly').includes('Area manager: net by day (this week)') && ctx.salesPeriodView('monthly') === 'VIEW:monthly');
 check('no chart is drawn from figures that are not there (no NaN)', !brand.includes('NaN') && !source.includes('NaN') && !view.includes('NaN'));
+check('no global storeAm is needed (the page does not define one)', typeof ctx.storeAm === 'undefined');
+const saved = ctx.STORE_ROWS;
+ctx.STORE_ROWS = undefined;
+const broken = ctx.salesPeriodView('daily');
+ctx.STORE_ROWS = saved;
+check('if a chart fails, the view still loads (the table part is kept)', broken === 'VIEW:daily', broken.slice(0, 80));
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
