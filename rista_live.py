@@ -711,6 +711,11 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df):
     # 🔮 EOD PROJECTION
     # =========================================================
     
+    # Today's growth vs Last Week at the same reporting time
+    growth = (
+        (nt - nl) / max(nl, 1)
+    ) * 100
+    
     # Last Week full-day COCO revenue
     lw_full = final_df[
         (final_df["Date"] == lw_df["Date"].max()) &
@@ -718,18 +723,9 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df):
         (final_df["status"] == "Closed")
     ]["Net Sales"].sum()
     
-    # Today's total COCO revenue
-    today_full = nt
-    
-    # WoW Growth: Today vs Last Week FULL DAY
-    growth = (
-        (today_full - lw_full) / max(lw_full, 1)
-    ) * 100
-    
-    # EOD Projection = Last Week Full Day + Growth
+    # Project full-day revenue using today's growth
     eod = lw_full * (1 + growth / 100)
     
-    # Add projection to KPI table
     df["EOD Projection"] = 0.0
     
     df.loc[
@@ -2271,12 +2267,15 @@ def styled_html(df):
         return "".join(str(name).lower().split())
 
     growth_col_keys = {
-        "lwgw%",       # LW GW %
-        "lwgw",        # fallback if the percent sign is omitted
+        "lwgw%",
+        "lwgw",
         "lwgrowth%",
         "l2wgrowth%",
         "momgrowth%",
-        "lygrowth%"
+        "lygrowth%",
+        "ach%",
+        "achievement%",
+        "achievement"
     }
 
     def is_growth_column(col):
@@ -2303,7 +2302,7 @@ def styled_html(df):
                         f'<div style="background:{bg};color:{color};'
                         f'padding:4px 8px;border-radius:4px;'
                         f'font-weight:bold;text-align:center;white-space:nowrap;">'
-                        f'{val:,.0f}%</div>'
+                        f'{val:,.1f}%</div>'
                     )
                 except (ValueError, TypeError):
                     return ""
