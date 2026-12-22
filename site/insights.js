@@ -244,7 +244,9 @@
   // Area managers, with three column groups side by side: All sales, Offline (In Store) and Online (other sources).
   // Each group shows Net and the comparisons of the tab. Click a manager to see its stores.
   function insAmTable(kind, key, ids) {
-    const groups = [["all", "All sales"], ["offline", "Offline (In Store)"], ["online", "Online (other sources)"]];
+    // One table, for the channel chosen above (All sales, Offline or Online).
+    const ch = SALES_CH.value;
+    const groups = [[ch, ch === "offline" ? "Offline (In Store)" : ch === "online" ? "Online (other sources)" : "All sales"]];
     const per = groups.map(([ch, label]) => {
       const list = insStores(kind, key, ch);
       return { ch, label, list, ams: insAmRows(list, ids) };
@@ -519,5 +521,16 @@
   window.FB_CHAN_OK = chanOk;
   window.FB_CHAN_BAR = chanBar;
   window.FB_SALES_CH = SALES_CH;
+  // The Area manager table, with a chart of the same numbers (net by manager, for the channel chosen above) on top.
+  const insAmTableOne = insAmTable;
+  insAmTable = function (kind, key, ids) {
+    const table = insAmTableOne(kind, key, ids);
+    const ch = SALES_CH.value;
+    const label = ch === "offline" ? "Offline (In Store)" : ch === "online" ? "Online (other sources)" : "All sales";
+    const ams = insAmRows(insStores(kind, key, ch), ids);
+    const top = ams.length && window.FB_DIM_CHARTS && FB_DIM_CHARTS.topChart
+      ? FB_DIM_CHARTS.topChart(ams.map(x => ({ name: x.name, cur: x.cur, prev: 0 })), "Net by area manager, " + label) : "";
+    return top + table;
+  };
   window.FB_INS = { INS, insSameWeekday, lyDay: key => insSameWeekday(key, 12), lmDay: key => insSameWeekday(key, 1), insKeys, insTrailing, insStores, insAmRows, insTopBottom, tblCmp, regCmp, insCmpSum, insAmTable, insDetail, insBlock, insOverlay, insRemoveOldAm, insPlace, insLoad, insNet, insMtdWindows, regLayout, regBlock, INS_IDS, REG_LABEL, REG };
 })();

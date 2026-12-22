@@ -10,7 +10,15 @@
   const W = 560, H = 230;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const colour = i => COLORS[i % COLORS.length];
-  const sgn = v => (v < 0 ? "−" : "+") + inr(Math.abs(v));
+  // Indian units: lakh (L) below one crore, crore (Cr) from one crore. Values here are rupees.
+  const amount = a => (a >= 1e7 ? (a / 1e7).toFixed(2) + " Cr" : (a / 1e5).toFixed(2) + " L");
+  const money = v => (v < 0 ? "−" : "") + "₹" + amount(Math.abs(v));
+  const sgn = v => (v < 0 ? "−" : "+") + "₹" + amount(Math.abs(v));
+  // Tables use Indian grouping with no unit, as the page's own tables do (7,69,983).
+  const tnum = v => (v < 0 ? "−" : "") + num(Math.abs(v));
+  const tchg = v => (v < 0 ? "−" : "+") + num(Math.abs(v));
+  // Store rows hold paise; the page's aggregates and metrics() give rupees.
+  const val = a => (a ? metrics(a).net : 0);
   const svg = (inner, h) => `<svg class="dc-svg" viewBox="0 0 ${W} ${h || H}" width="100%" role="img">${inner}</svg>`;
   const txt = (x, y, s, anchor, cls) => `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="${anchor || "middle"}" class="${cls || "dc-lbl"}">${esc(s)}</text>`;
   const biggest = items => items.filter(x => x.cur > 0).sort((a, b) => b.cur - a.cur);
@@ -25,7 +33,7 @@
     data.forEach((x, i) => {
       const cx = 20 + slot * i + slot / 2, h = (x.cur / max) * (base - topY), bw = Math.min(64, slot * 0.6);
       s += `<rect x="${(cx - bw / 2).toFixed(1)}" y="${(base - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${colour(i)}"/>`;
-      s += txt(cx, base - h - 6, inr(x.cur)) + txt(cx, base + 16, x.name);
+      s += txt(cx, base - h - 6, money(x.cur)) + txt(cx, base + 16, x.name);
     });
     return svg(s + `<line x1="16" y1="${base}" x2="${W - 16}" y2="${base}" class="dc-axis"/>`);
   }
@@ -37,7 +45,7 @@
     data.forEach((x, i) => {
       const y = 12 + i * rowH, w = (x.cur / max) * width;
       s += txt(left - 8, y + 14, x.name, "end") + `<rect x="${left}" y="${y + 2}" width="${w.toFixed(1)}" height="18" fill="${colour(i)}"/>`;
-      s += txt(left + w + 6, y + 15, inr(x.cur), "start");
+      s += txt(left + w + 6, y + 15, money(x.cur), "start");
     });
     return svg(s, 24 + data.length * rowH);
   }
@@ -55,7 +63,7 @@
       }
       const am = (a0 + a1) / 2;
       s += txt(cx + R * 0.62 * Math.cos(am), cy + R * 0.62 * Math.sin(am) + 4, (f * 100).toFixed(1) + "%", "middle", "dc-lbl dc-in");
-      s += `<text x="230" y="${40 + i * 24}" text-anchor="start" class="dc-lbl"><tspan fill="${colour(i)}">■</tspan> ${esc(x.name)}: ${inr(x.cur)} (${(f * 100).toFixed(1)}%)</text>`;
+      s += `<text x="230" y="${40 + i * 24}" text-anchor="start" class="dc-lbl"><tspan fill="${colour(i)}">■</tspan> ${esc(x.name)}: ${money(x.cur)} (${(f * 100).toFixed(1)}%)</text>`;
       a0 = a1;
     });
     return svg(s, 230);
@@ -72,7 +80,7 @@
       s += `<polyline points="${sr.values.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ")}" fill="none" stroke="${colour(k)}" stroke-width="2"/>`;
       sr.values.forEach((v, i) => {
         s += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" fill="${colour(k)}"/>`;
-        s += txt(x(i), y(v) - 7, inr(v), "middle", "dc-pt");
+        s += txt(x(i), y(v) - 7, money(v), "middle", "dc-pt");
       });
     });
     const legend = series.map((sr, k) => `<tspan fill="${colour(k)}">■</tspan> ${esc(sr.name)}`).join("   ");
@@ -91,10 +99,10 @@
     if (gains.length) lines.push(`<li>Main gain: ${esc(gains[0].name)} ${sgn(gains[0].d)}</li>`);
     if (!drops.length && !gains.length) lines.push(`<li>No ${what} moved against LW.</li>`);
     const rowsHtml = moved.slice().sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).map(x =>
-      `<tr><td>${esc(x.name)}</td><td>${inr(x.cur)}</td><td>${inr(x.prev)}</td><td>${sgn(x.d)}</td>` +
+      `<tr><td>${esc(x.name)}</td><td>${tnum(x.cur)}</td><td>${tnum(x.prev)}</td><td>${tchg(x.d)}</td>` +
       `<td>${dlt(rel(x.cur, x.prev), "%", true)}</td><td>${share(x.d)}</td></tr>`).join("");
     return `<div class="dc-rca"><h3>RCA: what moved the net, by ${what}</h3><ul>${lines.join("")}</ul>` +
-      `<div class="scroll"><table class="tbl"><thead><tr><th>${esc(what)}</th><th>Net</th><th>LW net</th><th>Change</th>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>${esc(what)}</th><th>Net (₹)</th><th>LW net (₹)</th><th>Change (₹)</th>` +
       `<th>Growth</th><th>Share of change</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
   }
 
@@ -103,7 +111,7 @@
     const cur = aggByDim(rows, w.cur[0], w.cur[1], pos, salesPass);
     const prev = aggByDim(rows, w.prev[0], w.prev[1], pos, salesPass);
     return [...new Set([...cur.keys(), ...prev.keys()])]
-      .map(k => ({ name: nameOf(pos, k), cur: (cur.get(k) || { net: 0 }).net, prev: (prev.get(k) || { net: 0 }).net }))
+      .map(k => ({ name: nameOf(pos, k), cur: val(cur.get(k)), prev: val(prev.get(k)) }))
       .filter(x => x.cur || x.prev);
   }
 
@@ -117,14 +125,19 @@
   // Area manager: the stores' net, by area manager, for each day of the last 7 days (or the week).
   // Each store's area manager is the field "a" of its entry in M.stores (the same list the insights module reads).
   // The store's own rows come from STORE_ROWS, one list per store.
-  function amOfStore(i) { const st = M.stores.find(s => s.i === i); return (st && st.a) || "No area manager"; }
+  // In M.stores, "a" is the index of the manager in M.ams (the same as the insights module); a name is accepted too.
+  function amOfStore(i) {
+    const st = M.stores.find(s => s.i === i);
+    if (!st) return "No area manager";
+    return (typeof st.a === "number" ? (M.ams || [])[st.a] : st.a) || "No area manager";
+  }
   function amNets(from, to) {
     const m = new Map();
     for (const st of M.stores) {
       const n = amOfStore(st.i);
       for (const r of STORE_ROWS.get(st.i) || []) {
         if (r[0] < from || r[0] > to || !salesPass(r)) continue;
-        m.set(n, (m.get(n) || 0) + r[7]);
+        m.set(n, (m.get(n) || 0) + r[7] / 100);
       }
     }
     return m;
@@ -153,5 +166,7 @@
     const out = basePeriod.apply(this, arguments);
     return (kind === "daily" || kind === "weekly") ? out + safe(() => amBlock(kind, PERIOD.key)) : out;
   };
-  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock };
+  // A chart block for a list of items ({name, cur}), placed above a table. Used by the Area manager table.
+  function topChart(items, title) { return `<section class="block dc-block"><h2>${esc(title)}</h2>${columnChart(items)}</section>`; }
+  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock, money, topChart };
 })();
