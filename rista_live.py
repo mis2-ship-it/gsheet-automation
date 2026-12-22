@@ -706,23 +706,37 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df):
     df["MoM Growth %"] = ((df["Today"]-df["Last Month"]) / df["Last Month"].replace(0,1)) * 100
     df["LY Growth %"] = ((df["Today"]-df["Last Year"]) / df["Last Year"].replace(0,1)) * 100
 
+
     # =========================================================
     # 🔮 EOD PROJECTION
     # =========================================================
-
-    growth = ((nt - nl) / max(nl,1)) * 100
-
+    
+    # Last Week full-day COCO revenue
     lw_full = final_df[
         (final_df["Date"] == lw_df["Date"].max()) &
         (final_df["Store Type"] == "COCO") &
         (final_df["status"] == "Closed")
     ]["Net Sales"].sum()
-
-    eod = lw_full * (1 + growth/100)
-
+    
+    # Today's total COCO revenue
+    today_full = nt
+    
+    # WoW Growth: Today vs Last Week FULL DAY
+    growth = (
+        (today_full - lw_full) / max(lw_full, 1)
+    ) * 100
+    
+    # EOD Projection = Last Week Full Day + Growth
+    eod = lw_full * (1 + growth / 100)
+    
+    # Add projection to KPI table
     df["EOD Projection"] = 0.0
-    df.loc[df["Parameters"]=="Net","EOD Projection"] = round(eod,2)
-
+    
+    df.loc[
+        df["Parameters"] == "Net",
+        "EOD Projection"
+    ] = round(eod, 2)
+    
     return df.round(2), eod
 
     
