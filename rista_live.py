@@ -2285,7 +2285,18 @@ def styled_html(df):
     # =====================================================
     # FORMAT EACH COLUMN
     # =====================================================
+
     for col in df.columns:
+        # Format Achievement percentage separately
+        if normalize_col_name(col) == "ach%":
+            df[col] = df[col].apply(
+                lambda value: (
+                    f"{float(str(value).replace('%', '').replace(',', '').strip()):.1f}%"
+                    if pd.notna(value) and str(value).strip() != ""
+                    else ""
+                )
+            )
+            continue
         if is_growth_column(col):
             def growth_format(value):
                 try:
