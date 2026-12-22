@@ -31,7 +31,9 @@ add(D, 1, 1000, dailyRows); add(D, 2, 500, dailyRows);
 add(D - 7, 1, 800, dailyRows); add(D - 7, 2, 400, dailyRows);
 add(D - 14, 1, 700, dailyRows); add(D - 14, 2, 300, dailyRows);
 add(D - 21, 1, 600, dailyRows); add(D - 21, 2, 200, dailyRows);
-add(shiftMonths(D, -1), 1, 900, dailyRows); add(shiftMonths(D, -1), 2, 450, dailyRows);
+// Last month, the same weekday: Thu 5 Nov 2026 (not the same date, Thu 10 Nov, which must be ignored)
+add(dayOf(2026, 11, 5), 1, 900, dailyRows); add(dayOf(2026, 11, 5), 2, 450, dailyRows);
+add(shiftMonths(D, -1), 1, 5000, dailyRows); add(shiftMonths(D, -1), 2, 5000, dailyRows);
 // Weekly: this week (7 to 13 Dec), the week before, and the two before that
 add(W + 1, 1, 1000, weeklyRows);
 add(W - 3, 1, 800, weeklyRows);
@@ -52,6 +54,7 @@ const ctx = {
   num: x => Math.round(x).toLocaleString('en-IN'), inr: x => '₹' + Math.round(x).toLocaleString('en-IN'),
   nameOf: (pos, k) => ({ 1: 'Frozen Bottle', 2: 'Madno' })[k] || '?',
   shiftMonths, render: () => {},
+  FB_INS: { lmDay: () => dayOf(2026, 11, 5) },
   document: { addEventListener() {} }
 };
 ctx.window = ctx;
@@ -75,7 +78,7 @@ const md = cellsOf(daily, 'Madno');
 check('Daily, Madno: today 500; LW 400 (25.0%); L3W 200 (150.0%); LM 450 (11.1%)',
   md && md[0] === '500' && md[2] === '25.0%' && md[5] === '200' && md[6] === '150.0%' && md[7] === '450' && md[8] === '11.1%', (md || []).join(' | '));
 const tot = cellsOf(daily, 'Total');
-check('Daily total: today 1,500 and L3W 800', tot && tot[0] === '1,500' && tot[5] === '800' && tot[6] === '87.5%', (tot || []).join(' | '));
+check('Daily total: today 1,500, L3W 800 (87.5%), LM 1,350 on the same weekday last month', tot && tot[0] === '1,500' && tot[5] === '800' && tot[6] === '87.5%' && tot[7] === '1,350', (tot || []).join(' | '));
 
 CURRENT = weeklyRows;
 const weekly = ctx.summaryTable('weekly', W, 2);
