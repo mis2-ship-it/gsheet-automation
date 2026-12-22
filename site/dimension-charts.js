@@ -115,13 +115,17 @@
   }
 
   // Area manager: the stores' net, by area manager, for each day of the last 7 days (or the week).
-  function amName(store) { return storeAm(store) || "No area manager"; }
+  // Each store's area manager is the field "a" of its entry in M.stores (the same list the insights module reads).
+  // The store's own rows come from STORE_ROWS, one list per store.
+  function amOfStore(i) { const st = M.stores.find(s => s.i === i); return (st && st.a) || "No area manager"; }
   function amNets(from, to) {
     const m = new Map();
-    for (const r of baseSales()) {
-      if (r[0] < from || r[0] > to || !salesPass(r)) continue;
-      const n = amName(r[1]);
-      m.set(n, (m.get(n) || 0) + r[7]);
+    for (const st of M.stores) {
+      const n = amOfStore(st.i);
+      for (const r of STORE_ROWS.get(st.i) || []) {
+        if (r[0] < from || r[0] > to || !salesPass(r)) continue;
+        m.set(n, (m.get(n) || 0) + r[7]);
+      }
     }
     return m;
   }
@@ -137,15 +141,17 @@
       lineChart(series, days) + rcaBlock(items, "area manager") + `</section>`;
   }
 
+  // A chart that cannot be drawn is left out with a note in the console; the table and the view still load.
+  const safe = fn => { try { return fn(); } catch (e) { console.warn("Daily chart left out: " + e.message); return ""; } };
   const baseSummary = summaryTable;
   summaryTable = function (kind, key, pos) {
     const t = baseSummary(kind, key, pos);
-    return (kind === "daily" || kind === "weekly") && DIMS[pos] ? t + dimBlock(kind, key, pos) : t;
+    return (kind === "daily" || kind === "weekly") && DIMS[pos] ? t + safe(() => dimBlock(kind, key, pos)) : t;
   };
   const basePeriod = salesPeriodView;
   salesPeriodView = function (kind) {
     const out = basePeriod.apply(this, arguments);
-    return (kind === "daily" || kind === "weekly") ? out + amBlock(kind, PERIOD.key) : out;
+    return (kind === "daily" || kind === "weekly") ? out + safe(() => amBlock(kind, PERIOD.key)) : out;
   };
   window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock };
 })();
