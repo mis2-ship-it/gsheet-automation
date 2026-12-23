@@ -84,7 +84,17 @@ def business_day(invoice_date):
 
 
 def days_between(start, end):
-    d0, d1 = datetime.strptime(start, "%Y-%m-%d").date(), datetime.strptime(end, "%Y-%m-%d").date()
+    if not start or not end:
+        raise ValueError("both start and end dates are required in YYYY-MM-DD form")
+    try:
+        d0 = datetime.strptime(start, "%Y-%m-%d").date()
+        d1 = datetime.strptime(end, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError("dates must be valid YYYY-MM-DD values") from exc
+    if d0.strftime("%Y-%m-%d") != start or d1.strftime("%Y-%m-%d") != end:
+        raise ValueError("dates must use exact YYYY-MM-DD form")
+    if d0 > d1:
+        raise ValueError("start date must not be after end date")
     return [(d0 + timedelta(days=i)).strftime("%Y-%m-%d") for i in range((d1 - d0).days + 1)]
 
 

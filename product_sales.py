@@ -117,8 +117,11 @@ def main(argv=None):
     ap.add_argument("--progress-every", type=int, default=25)
     a = ap.parse_args(argv)
     a.end = a.end or a.start
+    try:
+        days = days_between(a.start, a.end)
+    except ValueError as exc:
+        ap.error(str(exc))
     branches = [b.strip() for b in a.branches.split(",") if b.strip()] or active_branches()
-    days = days_between(a.start, a.end)
     maps = load_maps()
     raw_dir = os.path.join(a.pull_dir, "raw", a.endpoint.strip("/").replace("/", "_") or "root")
     raw, errors, stats = pull(days, branches, a.endpoint, a.workers, raw_dir, a.fresh, a.progress_every)

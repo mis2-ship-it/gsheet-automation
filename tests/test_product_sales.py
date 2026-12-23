@@ -56,5 +56,27 @@ check("the day file reads back with the same columns", list(back.columns) == ps.
 work2 = tempfile.mkdtemp()
 ps.write_days(agg, work2, keep_days=62, skip_days={"2026-11-20"})
 check("a day with a failed branch-day is not written", os.listdir(work2) == [], str(os.listdir(work2)))
+
+try:
+    ps.days_between("", "")
+    blank_dates_rejected = False
+except ValueError:
+    blank_dates_rejected = True
+check("blank date ranges are rejected", blank_dates_rejected)
+
+try:
+    ps.days_between("2026-11-21", "2026-11-20")
+    reversed_dates_rejected = False
+except ValueError:
+    reversed_dates_rejected = True
+check("reversed date ranges are rejected", reversed_dates_rejected)
+
+try:
+    ps.days_between("2026-11-20", "2026-2-21")
+    malformed_dates_rejected = False
+except ValueError:
+    malformed_dates_rejected = True
+check("malformed date ranges are rejected", malformed_dates_rejected)
+
 print(f"{PASS} passed, {FAIL} failed")
 sys.exit(1 if FAIL else 0)

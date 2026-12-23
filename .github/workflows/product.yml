@@ -3,6 +3,8 @@ name: Product sales pull
 # The closed item lines of each day, by store, brand, region, store type, source, category and item. One file per
 # day in data/product/. The last 62 days are kept; older day files are removed. Feeds the Product Level tab.
 on:
+  schedule:
+    - cron: "45 0 * * *"        # 06:15 IST: the last two business days
   workflow_dispatch:
     inputs:
       from:
@@ -57,6 +59,12 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
             FROM=$(date -d "$TO -1 day" +%F)
+          elif [ -z "${{ inputs.from }}" ] && [ -z "${{ inputs.to }}" ]; then
+            TO=$(TZ=Asia/Kolkata date -d "yesterday" +%F)
+            FROM="$TO"
+          elif [ -z "${{ inputs.from }}" ] || [ -z "${{ inputs.to }}" ]; then
+            echo "::error::Provide both from and to, or leave both empty."
+            exit 1
           else
             TO="${{ inputs.to }}"
             FROM="${{ inputs.from }}"
@@ -64,6 +72,20 @@ jobs:
           echo "FROM_DAY=$FROM" >> "$GITHUB_ENV"
           echo "TO_DAY=$TO" >> "$GITHUB_ENV"
           echo "Days: $FROM to $TO"
+
+      - name: Check the dates
+        run: |
+          for d in "$FROM_DAY" "$TO_DAY"; do
+            if ! [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -d "$d" +%F >/dev/null 2>&1; then
+              echo "::error::'$d' is not a valid date in YYYY-MM-DD form"
+              exit 1
+            fi
+          done
+          if [[ "$FROM_DAY" > "$TO_DAY" ]]; then
+            echo "::error::from ($FROM_DAY) is after to ($TO_DAY)"
+            exit 1
+          fi
+          echo "Pulling $FROM_DAY to $TO_DAY"
 
       - uses: actions/setup-python@v5
         with:

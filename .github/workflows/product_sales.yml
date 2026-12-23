@@ -60,15 +60,33 @@ jobs:
           FROM="${{ inputs.from }}"
 
           if [ -z "$TO" ]; then
+            if [ -n "$FROM" ]; then
+              echo "::error::Provide both from and to, or leave both empty."
+              exit 1
+            fi
             TO="$YESTERDAY"
-          fi
-          if [ -z "$FROM" ]; then
-            FROM="$TO"
+            FROM="$YESTERDAY"
+          elif [ -z "$FROM" ]; then
+            echo "::error::Provide both from and to, or leave both empty."
+            exit 1
           fi
 
           echo "FROM_DAY=$FROM" >> "$GITHUB_ENV"
           echo "TO_DAY=$TO" >> "$GITHUB_ENV"
           echo "Days: $FROM to $TO"
+
+      - name: Check the dates
+        run: |
+          for d in "$FROM_DAY" "$TO_DAY"; do
+            if ! [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || ! date -d "$d" +%F >/dev/null 2>&1; then
+              echo "::error::'$d' is not a valid date in YYYY-MM-DD form"
+              exit 1
+            fi
+          done
+          if [[ "$FROM_DAY" > "$TO_DAY" ]]; then
+            echo "::error::from ($FROM_DAY) is after to ($TO_DAY)"
+            exit 1
+          fi
 
       - uses: actions/setup-python@v5
         with:
