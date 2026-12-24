@@ -3935,6 +3935,17 @@ push_dashboard_summary(final_df, client)
 # =========================================================
 
 send_email()
+
+# Separate availability-based Revenue Loss email.
+# Failure in this additional report must not stop existing Live Sales reports.
+try:
+    from revenue_loss import run_revenue_loss_report
+    run_revenue_loss_report()
+except Exception as revenue_loss_error:
+    print("⚠️ Revenue Loss email failed:", str(revenue_loss_error))
+    import traceback
+    traceback.print_exc()
+
 send_am_mail()
 send_tm_mail()
 
