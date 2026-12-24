@@ -1,11 +1,11 @@
 """
-Item-Level Availability & Estimated Revenue Loss Email
-------------------------------------------------------
+Item-Level Availability & Estimated Revenue Loss Email (Today vs LW, L2W, L3W)
+------------------------------------------------------------------------------
 Reads item-level Availability % from the 'Today' tab of the availability workbook.
-Uses Rista /v1/sales/page for Today and Last Week item-level sales (Closed, COCO),
-matched at the same business-hour cutoff.
+Uses Rista /v1/sales/page for Today, LW (-7d), L2W (-14d), and L3W (-21d)
+item-level sales (Closed, COCO), matched at the same business-hour cutoff.
 Net Sales = item.netDiscountAmount + item.netAmount
-Estimated loss = Last Week item revenue * (1 - Item Availability %).
+Estimated loss = Baseline item revenue * (1 - Item Availability %).
 
 Required GitHub Actions secrets:
   API_KEY, SECRET_KEY, GOOGLE_CREDENTIALS,
@@ -39,6 +39,10 @@ AVAILABILITY_SHEET_ID = "1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo"
 AVAILABILITY_ITEM_TAB = "Today"
 # Use "Stock Avail %" (excludes store-off min) or change to "Item Avail %"
 ITEM_AVAIL_COL = "Stock Avail %"
+
+# "AVG_3W" uses average of (LW + L2W + L3W) / 3 for Revenue Loss;
+# change to "LW" to use only Last Week revenue.
+LOSS_BASELINE = "AVG_3W"
 
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
@@ -106,14 +110,22 @@ def fetch_branch_sales_page(branch, day, request_headers):
         params = {"branch": branch, "day": day}
         if last_key:
             params["lastKey"] = last_key
-        response = requests.get(
-            "https://api.ristaapps.com/v1/sales/page",
-            headers=request_headers,
-            params=params,
-            timeout=45
-        )
-        response.raise_for_status()
-        payload = response.json()
+        payload = None
+        for attempt in range(3):
+            try:
+                response = requests.get(
+                    "https://api.ristaapps.com/v1/sales/page",
+                    headers=request_headers,
+                    params=params,
+                    timeout=45
+                )
+                response.raise_for_status()
+                payload = response.json()
+                break
+            except requests.RequestException:
+                if attempt == 2:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
         batch = payload.get("data", []) if isinstance(payload, dict) else []
         if batch:
             rows.extend(batch)
@@ -125,7 +137,7 @@ def fetch_branch_sales_page(branch, day, request_headers):
 
 def fetch_sales_page_for_day(branches, day, request_headers):
     all_invoices = []
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=12) as pool:
         futures = [
             pool.submit(fetch_branch_sales_page, branch, day, request_headers)
             for branch in branches
@@ -188,9 +200,9 @@ def prepare_item_sales(invoices, data_type):
 
 def read_master_maps(client):
     ws = client.open(SALES_MASTER_SHEET_NAME).worksheet("Help Sheet")
-    branch_values = ws.get("G:M")
+    branch_values = ws.get("G:N")
     if not branch_values or len(branch_values) < 2:
-        raise ValueError("Help Sheet G:M store master is empty")
+        raise ValueError("Help Sheet G:N store master is empty")
     branch_master = pd.DataFrame(branch_values[1:], columns=branch_values[0])
     branch_master.columns = [str(c).strip() for c in branch_master.columns]
     for col in branch_master.columns:
@@ -199,7 +211,7 @@ def read_master_maps(client):
     required = {"Store Name", "Ownership", "Region"}
     missing = required - set(branch_master.columns)
     if missing:
-        raise ValueError(f"Help Sheet G:M missing columns: {sorted(missing)}")
+        raise ValueError(f"Help Sheet G:N missing columns: {sorted(missing)}")
 
     source_values = ws.get("D:F")
     source_master = pd.DataFrame(source_values[1:], columns=source_values[0])
@@ -213,7 +225,10 @@ def read_master_maps(client):
     region_map = dict(zip(branch_master["Store Name"], branch_master["Region"]))
     city_col = next((c for c in branch_master.columns if c.lower() == "city"), None)
     city_map = (
-        dict(zip(branch_master["Store Name"], branch_master[city_col]))
+        {
+            k: (v if v else "Unmapped")
+            for k, v in zip(branch_master["Store Name"], branch_master[city_col])
+        }
         if city_col else {}
     )
     source_map = dict(zip(source_master["Channel"].str.upper(), source_master["Source Group"]))
@@ -318,7 +333,7 @@ def read_item_availability(client, now):
     return avail_exact, avail_alnum
 
 
-def make_sales_frame(store_type, now):
+def make_sales_frames(store_type, now):
     request_headers = get_api_headers()
     branch_response = requests.get(
         "https://api.ristaapps.com/v1/branch/list",
@@ -342,16 +357,23 @@ def make_sales_frame(store_type, now):
     if not branches:
         raise ValueError("Rista returned no active branches")
 
-    log.info("Fetching /sales/page for %s COCO branches...", len(branches))
     business_day = get_business_day(now)
-    today_str = business_day.strftime("%Y-%m-%d")
-    lw_day = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
+    period_days = {
+        "Today": business_day.strftime("%Y-%m-%d"),
+        "LW": (business_day - timedelta(days=7)).strftime("%Y-%m-%d"),
+        "L2W": (business_day - timedelta(days=14)).strftime("%Y-%m-%d"),
+        "L3W": (business_day - timedelta(days=21)).strftime("%Y-%m-%d"),
+    }
+    log.info(
+        "Fetching /sales/page for %s COCO branches across %s...",
+        len(branches), ", ".join(f"{k}={v}" for k, v in period_days.items())
+    )
 
-    today_raw = fetch_sales_page_for_day(branches, today_str, request_headers)
-    lw_raw = fetch_sales_page_for_day(branches, lw_day, request_headers)
-    today_df = prepare_item_sales(today_raw, "Today")
-    lw_df = prepare_item_sales(lw_raw, "Last Week")
-    return today_df, lw_df
+    frames = {}
+    for label, day_str in period_days.items():
+        raw = fetch_sales_page_for_day(branches, day_str, request_headers)
+        frames[label] = prepare_item_sales(raw, label)
+    return frames
 
 
 def business_hour_cut(df, now):
@@ -367,77 +389,73 @@ def business_hour_cut(df, now):
     ].copy()
 
 
-def build_item_loss_dataset(today_df, lw_df, maps, avail_exact, avail_alnum, now):
+def build_item_loss_dataset(frames, maps, avail_exact, avail_alnum, now):
     store_type, region_map, city_map, source_map, brand_map, has_city = maps
+    key = ["branchName", "Brand", "Source", "Item Key"]
 
-    for df in (today_df, lw_df):
+    def prep_and_agg(df, rev_col, suffix):
         if df.empty:
-            continue
-        df["Store Type"] = df["branchName"].map(store_type).fillna("UNKNOWN")
-        df["Brand"] = df["channel"].map(brand_map).fillna("Unknown")
-        df["Source"] = df["channel"].map(source_map).fillna("Other")
-        df["Region"] = df["branchName"].map(region_map).fillna("UNKNOWN")
-        df["City"] = (
-            df["branchName"].map(city_map).fillna("Unmapped")
-            if has_city else "City mapping required"
+            return pd.DataFrame(columns=key + [
+                rev_col, f"Item Name{suffix}", f"Long Key{suffix}",
+                f"Item Alnum{suffix}", f"Rista Category{suffix}"
+            ])
+        d = df.copy()
+        d["Store Type"] = d["branchName"].map(store_type).fillna("UNKNOWN")
+        d["Brand"] = d["channel"].map(brand_map).fillna("Unknown")
+        d["Source"] = d["channel"].map(source_map).fillna("Other")
+        d = d[
+            (d["Store Type"].str.upper() == "COCO") &
+            (d["status"].str.lower() == "closed") &
+            (d["Brand"].isin(BRANDS))
+        ].copy()
+        d = business_hour_cut(d, now)
+        if d.empty:
+            return pd.DataFrame(columns=key + [
+                rev_col, f"Item Name{suffix}", f"Long Key{suffix}",
+                f"Item Alnum{suffix}", f"Rista Category{suffix}"
+            ])
+        d["Item Key"] = d["shortName"].where(d["shortName"] != "", d["longName"]).apply(norm_text)
+        d["Long Key"] = d["longName"].apply(norm_text)
+        d["Item Alnum"] = d["Item Name"].apply(norm_alnum)
+        return d.groupby(key, dropna=False).agg(
+            **{
+                rev_col: ("Net Sales", "sum"),
+                f"Item Name{suffix}": ("Item Name", "first"),
+                f"Long Key{suffix}": ("Long Key", "first"),
+                f"Item Alnum{suffix}": ("Item Alnum", "first"),
+                f"Rista Category{suffix}": ("Rista Category", "first"),
+            }
+        ).reset_index()
+
+    today_agg = prep_and_agg(frames["Today"], "Today's Rev", "")
+    lw_agg = prep_and_agg(frames["LW"], "LW Rev", "_lw")
+    l2w_agg = prep_and_agg(frames["L2W"], "L2W Rev", "_l2w")
+    l3w_agg = prep_and_agg(frames["L3W"], "L3W Rev", "_l3w")
+
+    items = (
+        today_agg
+        .merge(lw_agg, on=key, how="outer")
+        .merge(l2w_agg, on=key, how="outer")
+        .merge(l3w_agg, on=key, how="outer")
+    )
+
+    for col in ["Today's Rev", "LW Rev", "L2W Rev", "L3W Rev"]:
+        items[col] = items[col].fillna(0.0)
+
+    items["Avg 3W Rev"] = (items["LW Rev"] + items["L2W Rev"] + items["L3W Rev"]) / 3.0
+    items["Baseline Rev"] = items["Avg 3W Rev"] if LOSS_BASELINE == "AVG_3W" else items["LW Rev"]
+
+    for base in ["Item Name", "Long Key", "Item Alnum", "Rista Category"]:
+        items[base] = (
+            items[base]
+            .fillna(items[f"{base}_lw"])
+            .fillna(items[f"{base}_l2w"])
+            .fillna(items[f"{base}_l3w"])
+            .fillna("Uncategorized" if base == "Rista Category" else "")
         )
 
-    def filter_coco(df):
-        if df.empty:
-            return df
-        filtered = df[
-            (df["Store Type"].str.upper() == "COCO") &
-            (df["status"].str.lower() == "closed") &
-            (df["Brand"].isin(BRANDS))
-        ].copy()
-        return business_hour_cut(filtered, now)
-
-    today_df = filter_coco(today_df)
-    lw_df = filter_coco(lw_df)
-
-    # Aggregate at Store x Brand x Source x Item level
-    for df in (today_df, lw_df):
-        if not df.empty:
-            df["Item Key"] = df["shortName"].where(df["shortName"] != "", df["longName"]).apply(norm_text)
-            df["Long Key"] = df["longName"].apply(norm_text)
-            df["Item Alnum"] = df["Item Name"].apply(norm_alnum)
-
-    key = ["branchName", "Brand", "Source", "Item Key"]
-    today_agg = (
-        today_df.groupby(key, dropna=False).agg(
-            **{
-                "Today's Rev": ("Net Sales", "sum"),
-                "Item Name": ("Item Name", "first"),
-                "Long Key": ("Long Key", "first"),
-                "Item Alnum": ("Item Alnum", "first"),
-                "Rista Category": ("Rista Category", "first"),
-            }
-        ).reset_index()
-        if not today_df.empty else pd.DataFrame(columns=key + ["Today's Rev", "Item Name", "Long Key", "Item Alnum", "Rista Category"])
-    )
-    lw_agg = (
-        lw_df.groupby(key, dropna=False).agg(
-            **{
-                "LW Rev": ("Net Sales", "sum"),
-                "Item Name_lw": ("Item Name", "first"),
-                "Long Key_lw": ("Long Key", "first"),
-                "Item Alnum_lw": ("Item Alnum", "first"),
-                "Rista Category_lw": ("Rista Category", "first"),
-            }
-        ).reset_index()
-        if not lw_df.empty else pd.DataFrame(columns=key + ["LW Rev", "Item Name_lw", "Long Key_lw", "Item Alnum_lw", "Rista Category_lw"])
-    )
-
-    items = today_agg.merge(lw_agg, on=key, how="outer")
-    items["Today's Rev"] = items["Today's Rev"].fillna(0.0)
-    items["LW Rev"] = items["LW Rev"].fillna(0.0)
-    items["Item Name"] = items["Item Name"].fillna(items["Item Name_lw"]).fillna("")
-    items["Long Key"] = items["Long Key"].fillna(items["Long Key_lw"]).fillna("")
-    items["Item Alnum"] = items["Item Alnum"].fillna(items["Item Alnum_lw"]).fillna("")
-    items["Rista Category"] = items["Rista Category"].fillna(items["Rista Category_lw"]).fillna("Uncategorized")
     items["Store Key"] = items["branchName"].apply(norm_text)
 
-    # Lookup dictionaries for fast multi-key item matching
     exact_lookup = {
         (r["Store Key"], r["Brand"], r["Item Key"]): (r["Availability %"], r["Sheet Category"])
         for _, r in avail_exact.iterrows()
@@ -467,7 +485,7 @@ def build_item_loss_dataset(today_df, lw_df, maps, avail_exact, avail_alnum, now
     items["Category"] = categories
     items["Revenue Loss"] = items.apply(
         lambda r: (
-            max(float(r["LW Rev"]), 0.0) * (1.0 - float(r["Availability %"]))
+            max(float(r["Baseline Rev"]), 0.0) * (1.0 - float(r["Availability %"]))
             if pd.notna(r["Availability %"]) else None
         ),
         axis=1
@@ -480,11 +498,25 @@ def build_item_loss_dataset(today_df, lw_df, maps, avail_exact, avail_alnum, now
     return items, has_city
 
 
+def weighted_availability(part):
+    valid = part[part["Availability %"].notna()]
+    if valid.empty:
+        return None
+    weights = valid["Baseline Rev"].clip(lower=0)
+    weight_sum = weights.sum()
+    if weight_sum > 0:
+        return (weights * valid["Availability %"]).sum() / weight_sum
+    return valid["Availability %"].mean()
+
+
 def aggregate_report(df, group_cols, label_col):
+    cols = [
+        label_col, "Availability %", "Today's Rev",
+        "LW Rev", "L2W Rev", "L3W Rev", "Avg 3W Rev", "Revenue Loss"
+    ]
     if df.empty:
-        return pd.DataFrame(columns=[
-            label_col, "Availability %", "Today's Rev", "LW Rev", "Revenue Loss"
-        ])
+        return pd.DataFrame(columns=cols)
+
     grouped = df.groupby(group_cols, dropna=False)
     rows = []
     for key, part in grouped:
@@ -492,37 +524,27 @@ def aggregate_report(df, group_cols, label_col):
             key = (key,)
         label = " / ".join(str(x) for x in key)
         valid_part = part[part["Availability %"].notna()]
-        lw_valid = valid_part["LW Rev"].clip(lower=0).sum()
-        weighted_avail = (
-            (valid_part["LW Rev"].clip(lower=0) * valid_part["Availability %"]).sum()
-            / lw_valid
-            if lw_valid > 0 else (
-                valid_part["Availability %"].mean() if not valid_part.empty else None
-            )
-        )
-        loss = valid_part["Revenue Loss"].sum(min_count=1)
         rows.append({
             label_col: label,
-            "Availability %": weighted_avail,
+            "Availability %": weighted_availability(part),
             "Today's Rev": part["Today's Rev"].sum(),
             "LW Rev": part["LW Rev"].sum(),
-            "Revenue Loss": loss
+            "L2W Rev": part["L2W Rev"].sum(),
+            "L3W Rev": part["L3W Rev"].sum(),
+            "Avg 3W Rev": part["Avg 3W Rev"].sum(),
+            "Revenue Loss": valid_part["Revenue Loss"].sum(min_count=1),
         })
     result = pd.DataFrame(rows).sort_values("Revenue Loss", ascending=False, na_position="last")
     total_valid = df[df["Availability %"].notna()]
-    lw_valid = total_valid["LW Rev"].clip(lower=0).sum()
-    total_avail = (
-        (total_valid["LW Rev"].clip(lower=0) * total_valid["Availability %"]).sum() / lw_valid
-        if lw_valid > 0 else (
-            total_valid["Availability %"].mean() if not total_valid.empty else None
-        )
-    )
     total_row = pd.DataFrame([{
         label_col: "TOTAL",
-        "Availability %": total_avail,
+        "Availability %": weighted_availability(df),
         "Today's Rev": df["Today's Rev"].sum(),
         "LW Rev": df["LW Rev"].sum(),
-        "Revenue Loss": total_valid["Revenue Loss"].sum(min_count=1)
+        "L2W Rev": df["L2W Rev"].sum(),
+        "L3W Rev": df["L3W Rev"].sum(),
+        "Avg 3W Rev": df["Avg 3W Rev"].sum(),
+        "Revenue Loss": total_valid["Revenue Loss"].sum(min_count=1),
     }])
     return pd.concat([result, total_row], ignore_index=True)
 
@@ -585,14 +607,11 @@ def build_store_wide(item_df):
         for brand in BRANDS:
             part = item_df[(item_df["branchName"] == store) & (item_df["Brand"] == brand)]
             valid = part[part["Availability %"].notna()]
-            lw_valid = valid["LW Rev"].clip(lower=0).sum()
-            avail = (
-                (valid["LW Rev"].clip(lower=0) * valid["Availability %"]).sum() / lw_valid
-                if lw_valid > 0 else (valid["Availability %"].mean() if not valid.empty else None)
-            )
-            row[f"{brand} Availability %"] = avail
+            row[f"{brand} Availability %"] = weighted_availability(part)
             row[f"{brand} Today's Rev"] = part["Today's Rev"].sum()
             row[f"{brand} LW Rev"] = part["LW Rev"].sum()
+            row[f"{brand} L2W Rev"] = part["L2W Rev"].sum()
+            row[f"{brand} L3W Rev"] = part["L3W Rev"].sum()
             row[f"{brand} Revenue Loss"] = valid["Revenue Loss"].sum(min_count=1) if not valid.empty else None
         rows.append(row)
 
@@ -601,14 +620,11 @@ def build_store_wide(item_df):
     for brand in BRANDS:
         part = item_df[item_df["Brand"] == brand]
         valid = part[part["Availability %"].notna()]
-        lw_valid = valid["LW Rev"].clip(lower=0).sum()
-        avail = (
-            (valid["LW Rev"].clip(lower=0) * valid["Availability %"]).sum() / lw_valid
-            if lw_valid > 0 else (valid["Availability %"].mean() if not valid.empty else None)
-        )
-        total[f"{brand} Availability %"] = avail
+        total[f"{brand} Availability %"] = weighted_availability(part)
         total[f"{brand} Today's Rev"] = part["Today's Rev"].sum()
         total[f"{brand} LW Rev"] = part["LW Rev"].sum()
+        total[f"{brand} L2W Rev"] = part["L2W Rev"].sum()
+        total[f"{brand} L3W Rev"] = part["L3W Rev"].sum()
         total[f"{brand} Revenue Loss"] = valid["Revenue Loss"].sum(min_count=1) if not valid.empty else None
     return pd.concat([result, pd.DataFrame([total])], ignore_index=True)
 
@@ -630,13 +646,14 @@ def html_table(df, percentage_cols=None, money_cols=None, all_money_except=None,
     percentage_cols = set(percentage_cols or [])
     money_cols = set(money_cols or [])
     all_money_except = set(all_money_except or [])
+    money_suffixes = ("Today's Rev", "LW Rev", "L2W Rev", "L3W Rev", "Avg 3W Rev", "Revenue Loss")
     show = df.copy()
     for col in show.columns:
         if all_money_except and col not in all_money_except:
             show[col] = show[col].apply(lambda v: format_money(v, hide_zero=hide_zero))
         elif col in percentage_cols or col.endswith("Availability %"):
             show[col] = show[col].apply(format_pct)
-        elif col in money_cols or col.endswith("Today's Rev") or col.endswith("LW Rev") or col.endswith("Revenue Loss"):
+        elif col in money_cols or col.endswith(money_suffixes):
             show[col] = show[col].apply(lambda v: format_money(v, hide_zero=hide_zero))
     return show.to_html(index=False, escape=True, border=0, na_rep="N/A").replace(
         '<table border="0" class="dataframe">',
@@ -681,7 +698,7 @@ def create_insights(brand_df, city_df, item_df, cat_matrix, has_city):
         )
     else:
         city_text = (
-            "City ranking is not available: add a City column to Help Sheet G:M. "
+            "City ranking is not available: add a City column to Help Sheet G:N. "
             "The report will not mislabel state/region codes as cities."
         )
 
@@ -714,6 +731,7 @@ def send_report(brand_table, city_table, cat_source_matrix, cat_matrix, store_ta
         brand_table, city_table, item_df, cat_matrix, has_city
     )
     city_heading = "City Level" if has_city else "Region Level (add City column to Help Sheet for city view)"
+    baseline_label = "Avg 3W (LW, L2W, L3W)" if LOSS_BASELINE == "AVG_3W" else "Last Week (LW)"
 
     cat_source_html = (
         f'<div style="overflow-x:auto;">{html_table(cat_source_matrix, all_money_except=["Category"], hide_zero=True)}</div>'
@@ -745,16 +763,18 @@ def send_report(brand_table, city_table, cat_source_matrix, cat_matrix, store_ta
         <p style="font-size:11px;color:#666">
           Calculated at item level using Rista /sales/page (Closed, COCO; Net Sales =
           item_netDiscountAmount + item_netAmount) and '{ITEM_AVAIL_COL}' from the
-          '{AVAILABILITY_ITEM_TAB}' tab: Last Week item revenue × (1 − Item Avail %).
+          '{AVAILABILITY_ITEM_TAB}' tab: {baseline_label} item revenue × (1 − Item Avail %).
         </p>
       </div>
       <h2>1. Overall Brand Performance</h2>
-      {html_table(brand_table, percentage_cols=['Availability %'],
-                  money_cols=["Today's Rev", "LW Rev", "Revenue Loss"])}
+      <div style="overflow-x:auto;">
+        {html_table(brand_table, percentage_cols=['Availability %'])}
+      </div>
       <br/>
       <h2>2. {city_heading}</h2>
-      {html_table(city_table, percentage_cols=['Availability %'],
-                  money_cols=["Today's Rev", "LW Rev", "Revenue Loss"])}
+      <div style="overflow-x:auto;">
+        {html_table(city_table, percentage_cols=['Availability %'])}
+      </div>
       <br/>
       <h2>3. Source × Category Estimated Revenue Loss</h2>
       <p style="font-size:12px;color:#555">Rows: Category | Columns: Source Group (sorted highest to lowest)</p>
@@ -766,10 +786,12 @@ def send_report(brand_table, city_table, cat_source_matrix, cat_matrix, store_ta
       <br/>
       <h2>5. Brand × Store Performance</h2>
       <p><b>Frozen Bottle and Madno</b></p>
-      {html_table(store_table)}
+      <div style="overflow-x:auto;">
+        {html_table(store_table)}
+      </div>
       <p style="font-size:11px;color:#666">
-        Availability is weighted by Last Week item revenue where available. Revenue values
-        compare Today and Last Week at the same reporting-hour cutoff. Lubov is excluded.
+        Availability is weighted by {baseline_label} item revenue where available. Revenue values
+        compare Today, LW, L2W, and L3W at the same reporting-hour cutoff. Lubov is excluded.
       </p>
     </div>
     """
@@ -796,12 +818,12 @@ def run_revenue_loss_report():
     maps = read_master_maps(client)
     store_type = maps[0]
     avail_exact, avail_alnum = read_item_availability(client, now)
-    today_df, lw_df = make_sales_frame(store_type, now)
-    if today_df.empty:
+    frames = make_sales_frames(store_type, now)
+    if frames["Today"].empty:
         raise RuntimeError("No Rista item sales returned for today; Revenue Loss email not sent")
 
     item_df, has_city = build_item_loss_dataset(
-        today_df, lw_df, maps, avail_exact, avail_alnum, now
+        frames, maps, avail_exact, avail_alnum, now
     )
 
     brand_table = aggregate_report(item_df, ["Brand"], "Brand")
