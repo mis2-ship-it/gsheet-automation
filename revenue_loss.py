@@ -270,10 +270,11 @@ def read_item_availability(client, now):
         raise ValueError(f"'{AVAILABILITY_ITEM_TAB}' tab missing columns: {missing}")
 
     today_str = get_business_day(now).strftime("%Y-%m-%d")
+    max_i = max(store_i, brand_i, item_i, cat_i, avail_i)
     rows = []
     for row in values[1:]:
-        if len(row) <= max(store_i, brand_i, item_i, cat_i, avail_i):
-            row = row + [""] * (max(store_i, brand_i, item_i, cat_i, avail_i) + 1 - len(row))
+        if len(row) <= max_i:
+            row = row + [""] * (max_i + 1 - len(row))
         store = str(row[store_i]).strip()
         item_name = str(row[item_i]).strip()
         if not store or not item_name:
@@ -374,6 +375,7 @@ def build_item_loss_dataset(today_df, lw_df, maps, avail_exact, avail_alnum, now
             continue
         df["Store Type"] = df["branchName"].map(store_type).fillna("UNKNOWN")
         df["Brand"] = df["channel"].map(brand_map).fillna("Unknown")
+        df["Source"] = df["channel"].map(source_map).fillna("Other")
         df["Region"] = df["branchName"].map(region_map).fillna("UNKNOWN")
         df["City"] = (
             df["branchName"].map(city_map).fillna("Unmapped")
@@ -393,14 +395,14 @@ def build_item_loss_dataset(today_df, lw_df, maps, avail_exact, avail_alnum, now
     today_df = filter_coco(today_df)
     lw_df = filter_coco(lw_df)
 
-    # Aggregate at Store x Brand x Item level
+    # Aggregate at Store x Brand x Source x Item level
     for df in (today_df, lw_df):
         if not df.empty:
             df["Item Key"] = df["shortName"].where(df["shortName"] != "", df["longName"]).apply(norm_text)
             df["Long Key"] = df["longName"].apply(norm_text)
             df["Item Alnum"] = df["Item Name"].apply(norm_alnum)
 
-    key = ["branchName", "Brand", "Item Key"]
+    key = ["branchName", "Brand", "Source", "Item Key"]
     today_agg = (
         today_df.groupby(key, dropna=False).agg(
             **{
@@ -525,6 +527,31 @@ def aggregate_report(df, group_cols, label_col):
     return pd.concat([result, total_row], ignore_index=True)
 
 
+def build_category_source_matrix(item_df):
+    loss_df = item_df[item_df["Revenue Loss"].fillna(0) > 0].copy()
+    if loss_df.empty:
+        return pd.DataFrame(columns=["Category", "Total Loss"])
+
+    pivot = pd.pivot_table(
+        loss_df,
+        index="Category",
+        columns="Source",
+        values="Revenue Loss",
+        aggfunc="sum",
+        fill_value=0.0
+    )
+
+    source_order = pivot.sum(axis=0).sort_values(ascending=False).index.tolist()
+    pivot = pivot[source_order]
+    pivot.insert(0, "Total Loss", pivot.sum(axis=1))
+    pivot = pivot.sort_values("Total Loss", ascending=False)
+
+    total_row = pd.DataFrame([pivot.sum(axis=0)], index=["TOTAL"])
+    pivot = pd.concat([pivot, total_row])
+    pivot = pivot.reset_index().rename(columns={"index": "Category"})
+    return pivot
+
+
 def build_category_store_matrix(item_df):
     loss_df = item_df[item_df["Revenue Loss"].fillna(0) > 0].copy()
     if loss_df.empty:
@@ -539,13 +566,11 @@ def build_category_store_matrix(item_df):
         fill_value=0.0
     )
 
-    # Sort stores (columns) by highest total loss first
     store_order = pivot.sum(axis=0).sort_values(ascending=False).index.tolist()
     pivot = pivot[store_order]
     pivot.insert(0, "Total Loss", pivot.sum(axis=1))
     pivot = pivot.sort_values("Total Loss", ascending=False)
 
-    # Add TOTAL row at bottom
     total_row = pd.DataFrame([pivot.sum(axis=0)], index=["TOTAL"])
     pivot = pd.concat([pivot, total_row])
     pivot = pivot.reset_index().rename(columns={"index": "Category"})
@@ -674,7 +699,7 @@ def create_insights(brand_df, city_df, item_df, cat_matrix, has_city):
     return brand_text, cat_text, city_text, store_text
 
 
-def send_report(brand_table, city_table, cat_matrix, store_table, item_df, has_city, now):
+def send_report(brand_table, city_table, cat_source_matrix, cat_matrix, store_table, item_df, has_city, now):
     user = os.environ["EMAIL_USER"]
     password = os.environ["EMAIL_PASS"]
     to_email = os.getenv("EMAIL_TO_REVENUE_LOSS") or os.getenv("EMAIL_TO", "")
@@ -689,6 +714,12 @@ def send_report(brand_table, city_table, cat_matrix, store_table, item_df, has_c
         brand_table, city_table, item_df, cat_matrix, has_city
     )
     city_heading = "City Level" if has_city else "Region Level (add City column to Help Sheet for city view)"
+
+    cat_source_html = (
+        f'<div style="overflow-x:auto;">{html_table(cat_source_matrix, all_money_except=["Category"], hide_zero=True)}</div>'
+        if not cat_source_matrix.empty
+        else "<p>No source-wise category revenue loss detected.</p>"
+    )
 
     cat_matrix_html = (
         f'<div style="overflow-x:auto;">{html_table(cat_matrix, all_money_except=["Category"], hide_zero=True)}</div>'
@@ -725,11 +756,15 @@ def send_report(brand_table, city_table, cat_matrix, store_table, item_df, has_c
       {html_table(city_table, percentage_cols=['Availability %'],
                   money_cols=["Today's Rev", "LW Rev", "Revenue Loss"])}
       <br/>
-      <h2>3. Category × Store Estimated Revenue Loss</h2>
+      <h2>3. Source × Category Estimated Revenue Loss</h2>
+      <p style="font-size:12px;color:#555">Rows: Category | Columns: Source Group (sorted highest to lowest)</p>
+      {cat_source_html}
+      <br/>
+      <h2>4. Category × Store Estimated Revenue Loss</h2>
       <p style="font-size:12px;color:#555">Rows: Category | Columns: Stores with revenue loss (sorted highest to lowest)</p>
       {cat_matrix_html}
       <br/>
-      <h2>4. Brand × Store Performance</h2>
+      <h2>5. Brand × Store Performance</h2>
       <p><b>Frozen Bottle and Madno</b></p>
       {html_table(store_table)}
       <p style="font-size:11px;color:#666">
@@ -772,17 +807,18 @@ def run_revenue_loss_report():
     brand_table = aggregate_report(item_df, ["Brand"], "Brand")
     city_col = "City" if has_city else "Region"
     city_table = aggregate_report(item_df, [city_col], city_col)
+    cat_source_matrix = build_category_source_matrix(item_df)
     cat_matrix = build_category_store_matrix(item_df)
     store_table = build_store_wide(item_df)
 
     log.info(
-        "Item-level rows=%s; matched availability=%s/%s item-store pairs; stores=%s",
+        "Item-level rows=%s; matched availability=%s/%s item-store-source pairs; stores=%s",
         len(item_df),
         item_df["Availability %"].notna().sum(),
         len(item_df),
         item_df["branchName"].nunique()
     )
-    send_report(brand_table, city_table, cat_matrix, store_table, item_df, has_city, now)
+    send_report(brand_table, city_table, cat_source_matrix, cat_matrix, store_table, item_df, has_city, now)
 
 
 if __name__ == "__main__":
