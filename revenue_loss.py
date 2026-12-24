@@ -68,6 +68,7 @@ def get_api_headers():
 
 def get_gspread_client():
     info = json.loads(os.environ["GOOGLE_CREDENTIALS"])
+    log.info("Authenticating with service account: %s", info.get("client_email", "unknown"))
     credentials = Credentials.from_service_account_info(
         info,
         scopes=[
@@ -533,7 +534,7 @@ def create_insights(brand_df, city_df, store_df, has_city):
     return brand_text, city_text, store_text
 
 
-def send_report(brand_table, city_table, store_table, has_city, now):
+def send_report(brand_table, city_table, store_table, store_df, has_city, now):
     user = os.environ["EMAIL_USER"]
     password = os.environ["EMAIL_PASS"]
     to_email = os.getenv("EMAIL_TO_REVENUE_LOSS") or os.getenv("EMAIL_TO", "")
@@ -545,7 +546,7 @@ def send_report(brand_table, city_table, store_table, has_city, now):
     total_avail = brand_total["Availability %"]
     total_loss = brand_total["Revenue Loss"]
     brand_insight, city_insight, store_insight = create_insights(
-        brand_table, city_table, store_table, has_city
+        brand_table, city_table, store_df, has_city
     )
     city_heading = "City Level" if has_city else "Region Level (add City column to Help Sheet for city view)"
 
@@ -627,7 +628,7 @@ def run_revenue_loss_report():
         store_df["Availability %"].notna().sum(),
         store_df["branchName"].nunique()
     )
-    send_report(brand_table, city_table, store_table, has_city, now)
+    send_report(brand_table, city_table, store_table, store_df, has_city, now)
 
 
 if __name__ == "__main__":
