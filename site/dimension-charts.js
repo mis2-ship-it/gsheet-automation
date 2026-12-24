@@ -156,17 +156,61 @@
 
   // A chart that cannot be drawn is left out with a note in the console; the table and the view still load.
   const safe = fn => { try { return fn(); } catch (e) { console.warn("Daily chart left out: " + e.message); return ""; } };
+  // Key figures on top, then every chart, then the tables. While a Daily or Weekly view is drawn, each table's chart is
+  // collected here and placed after the key figures, so the charts are not between the tables.
+  let PENDING = null;
   const baseSummary = summaryTable;
   summaryTable = function (kind, key, pos) {
     const t = baseSummary(kind, key, pos);
-    return (kind === "daily" || kind === "weekly") && DIMS[pos] ? t + safe(() => dimBlock(kind, key, pos)) : t;
+    if (!((kind === "daily" || kind === "weekly") && DIMS[pos])) return t;
+    const chart = safe(() => dimBlock(kind, key, pos));
+    if (PENDING) { PENDING.push(chart); return t; }
+    return t + chart;
   };
   const basePeriod = salesPeriodView;
   salesPeriodView = function (kind) {
-    const out = basePeriod.apply(this, arguments);
-    return (kind === "daily" || kind === "weekly") ? out + safe(() => amBlock(kind, PERIOD.key)) : out;
+    if (kind !== "daily" && kind !== "weekly") return basePeriod.apply(this, arguments);
+    const saved = PENDING, charts = [];
+    PENDING = charts;
+    let out;
+    try { out = basePeriod.apply(this, arguments); } finally { PENDING = saved; }
+    const kpi = safe(() => kpiBlock(kind, PERIOD.key));
+    const am = safe(() => amBlock(kind, PERIOD.key));
+    return kpi + charts.join("") + am + out;
   };
   // A chart block for a list of items ({name, cur}), placed above a table. Used by the Area manager table.
   function topChart(items, title) { return `<section class="block dc-block"><h2>${esc(title)}</h2>${columnChart(items)}</section>`; }
-  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock, money, topChart };
+  // Key figures on top of the Daily and Weekly views: net sales, transactions, average order and discount, against LW.
+  // Transactions and average order read the field names the page's metrics() uses; a missing field shows a dash.
+  const rupee = v => (v === null || v === undefined || !Number.isFinite(v) ? "—" : "₹" + num(Math.round(v)));
+  const pts = (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? ((a - b) >= 0 ? "▲ " : "▼ ") + Math.abs(a - b).toFixed(1) + " pts" : "—");
+  function kpiStyle() {
+    if (typeof document === "undefined" || !document.getElementById || document.getElementById("dc-kpi-style")) return;
+    const st = document.createElement("style");
+    st.id = "dc-kpi-style";
+    st.textContent = ".dc-kpi-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}" +
+      ".dc-kpi{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface)}" +
+      ".dc-kl{font-size:12px;color:var(--ink-2)}.dc-kv{font-size:22px;font-weight:700;color:var(--ink);margin-top:4px}" +
+      ".dc-kc{font-size:12px;color:var(--ink-2);margin-top:2px}" +
+      "@media (max-width:760px){.dc-kpi-row{grid-template-columns:repeat(2,minmax(0,1fr))}}";
+    document.head.appendChild(st);
+  }
+  function kpiBlock(kind, key) {
+    kpiStyle();
+    const w = sumWins(kind, key), rows = baseSales();
+    const c = metrics(aggFor(rows, w.cur[0], w.cur[1], salesPass)), p = metrics(aggFor(rows, w.prev[0], w.prev[1], salesPass));
+    const txn = m => (m.txn !== undefined ? m.txn : m.orders);
+    const aov = m => (txn(m) ? m.net / txn(m) : null);
+    const grow = (a, b) => dlt(rel(a, b), "%", true);
+    const card = (label, value, cmp) =>
+      `<div class="dc-kpi"><div class="dc-kl">${label}</div><div class="dc-kv">${value}</div><div class="dc-kc">vs LW ${cmp}</div></div>`;
+    const when = kind === "weekly" ? "this week" : "today";
+    return `<section class="block dc-kpis"><h2>Key figures: net ${when}, against LW</h2><div class="dc-kpi-row">` +
+      card("Net sales", money(c.net), grow(c.net, p.net)) +
+      card("Transactions", num(txn(c)), grow(txn(c), txn(p))) +
+      card("Average order", rupee(aov(c)), grow(aov(c), aov(p))) +
+      card("Discount %", c.discPct.toFixed(1) + "%", pts(c.discPct, p.discPct)) +
+      `</div></section>`;
+  }
+  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock, money, topChart, kpiBlock };
 })();
