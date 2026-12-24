@@ -83,8 +83,10 @@ def get_business_day(now):
 business_day = get_business_day(now)
 
 today = business_day.strftime("%Y-%m-%d")
+yesterday = (business_day - timedelta(days=1)).strftime("%Y-%m-%d")
 last_week = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
 last2week = (business_day - timedelta(days=14)).strftime("%Y-%m-%d")
+last3week = (business_day - timedelta(days=21)).strftime("%Y-%m-%d")
 month_on_month = (business_day - timedelta(days=28)).strftime("%Y-%m-%d")
 last_year = (business_day - timedelta(days=364)).strftime("%Y-%m-%d")
 
@@ -201,6 +203,7 @@ def fetch_sales(day):
 # ---------------- RUN ---------------- #
 
 today_df = fetch_sales(today)
+yesterday_df = fetch_sales(yesterday)
 lastweek_df = fetch_sales(last_week)
 
 if today_df.empty:
@@ -212,6 +215,7 @@ month_on_month = (business_day - timedelta(days=28)).strftime("%Y-%m-%d")
 last_year = (business_day - timedelta(days=364)).strftime("%Y-%m-%d")
 
 last2week_df = fetch_sales(last2week)
+last3week_df = fetch_sales(last3week)
 month_on_month_df = fetch_sales(month_on_month)
 lastyear_df = fetch_sales(last_year)
 
@@ -235,23 +239,29 @@ def prepare_dates(df):
     return df
 
 today_df = prepare_dates(today_df)
+yesterday_df = prepare_dates(yesterday_df)
 lastweek_df = prepare_dates(lastweek_df)
 last2week_df = prepare_dates(last2week_df)
+last3week_df = prepare_dates(last3week_df)
 month_on_month_df = prepare_dates(month_on_month_df)
 lastyear_df = prepare_dates(lastyear_df)
 
 # ---------------- TAGGING ---------------- #
 
 today_df["Data_Type"] = "Today"
+yesterday_df["Data_Type"] = "Yesterday"
 lastweek_df["Data_Type"] = "Last Week"
 last2week_df["Data_Type"] = "Last 2 Week"
+last3week_df["Data_Type"] = "Last 3 Week"
 month_on_month_df["Data_Type"] = "Last Month"
 lastyear_df["Data_Type"] = "Last Year"
 
 final_df = pd.concat([
     today_df,
+    yesterday_df,
     lastweek_df,
     last2week_df,
+    last3week_df,
     month_on_month_df,
     lastyear_df
 ], ignore_index=True)
@@ -296,9 +306,10 @@ sheet = client.open(
 # STORE / REGION / AM / TM MASTER
 # =========================================================
 
+branch_master_values = sheet.get("G:N")
 branch_master = pd.DataFrame(
-    sheet.get("G:M")[1:],
-    columns=sheet.get("G:M")[0]
+    branch_master_values[1:],
+    columns=branch_master_values[0]
 )
 
 # Clean text
@@ -330,6 +341,18 @@ region_map = dict(
         branch_master["Region"]
     )
 )
+
+# City mapping is optional in Help Sheet; use the explicit City column only.
+if "City" in branch_master.columns:
+    city_map = {
+        str(store).strip(): str(city).strip()
+        for store, city in zip(branch_master["Store Name"], branch_master["City"])
+        if str(store).strip() and str(store).strip().lower() != "nan"
+        and str(city).strip() and str(city).strip().lower() not in {"nan", "none"}
+    }
+else:
+    city_map = {}
+    print("⚠️ City column not found in Help Sheet G:N. Add a City column for city-wise reporting.")
 
 # =========================================================
 # AM / TM MAP
@@ -469,6 +492,10 @@ final_df["Region"] = (
     .fillna("UNKNOWN")
 )
 
+final_df["City"] = (
+    final_df["branchName"].astype(str).str.strip().map(city_map).fillna("City Mapping Required")
+)
+
 # =========================================================
 # DEBUG
 # =========================================================
@@ -516,11 +543,23 @@ today_cut = final_df[
     (final_df["status"] == "Closed")
 ]
 
+yesterday_cut = final_df[
+    (final_df["Data_Type"] == "Yesterday") &
+    (final_df["Store Type"] == "COCO") &
+    (final_df["status"] == "Closed")
+].copy()
+
 lastweek_cut = final_df[
     (final_df["Data_Type"] == "Last Week") &
     (final_df["Store Type"] == "COCO") &
     (final_df["status"] == "Closed")
 ]
+
+last3week_cut = final_df[
+    (final_df["Data_Type"] == "Last 3 Week") &
+    (final_df["Store Type"] == "COCO") &
+    (final_df["status"] == "Closed")
+].copy()
 
 last2week_cut = final_df[
     (final_df["Data_Type"] == "Last 2 Week") &
@@ -546,7 +585,7 @@ lastyear_cut = final_df[
 def map_business_hour(h):
     return h if h >= 8 else h + 24
 
-for df in [today_cut, lastweek_cut]:
+for df in [today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut, month_on_month_cut, lastyear_cut]:
     df["BusinessHour"] = df["Hour"].apply(map_business_hour)
 
 # ---------------- TIME FILTER ---------------- #
@@ -555,30 +594,17 @@ current_hour = now.hour
 cutoff_hour = current_hour + 24 if current_hour < 8 else current_hour - 1
 
 today_cut = today_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
+yesterday_cut = yesterday_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
 lastweek_cut = lastweek_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
+last2week_cut = last2week_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
+last3week_cut = last3week_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
+month_on_month_cut = month_on_month_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
+lastyear_cut = lastyear_cut.query("BusinessHour>=8 and BusinessHour<=@cutoff_hour")
 
 print("✅ Data Prepared Successfully")
 
 # ---------------- APPLY SAME TIME FILTER TO L2W & LY ---------------- #
 
-last2week_cut["BusinessHour"] = last2week_cut["Hour"].apply(map_business_hour)
-month_on_month_cut["BusinessHour"] = month_on_month_cut["Hour"].apply(map_business_hour)
-lastyear_cut["BusinessHour"] = lastyear_cut["Hour"].apply(map_business_hour)
-
-last2week_cut = last2week_cut[
-    (last2week_cut["BusinessHour"] >= 8) &
-    (last2week_cut["BusinessHour"] <= cutoff_hour)
-]
-
-month_on_month_cut = month_on_month_cut[
-    (month_on_month_cut["BusinessHour"] >= 8) &
-    (month_on_month_cut["BusinessHour"] <= cutoff_hour)
-]
-
-lastyear_cut = lastyear_cut[
-    (lastyear_cut["BusinessHour"] >= 8) &
-    (lastyear_cut["BusinessHour"] <= cutoff_hour)
-]
 
 # ---------------- SESSION ---------------- #
 
@@ -2391,285 +2417,405 @@ def safe_table(df, title):
 
 # ---------------- SEND EMAIL ---------------- #
 
+def _pct_change(current, previous):
+    if previous is None or pd.isna(previous) or float(previous) == 0:
+        return 0.0 if (current is None or float(current) == 0) else None
+    return (float(current) - float(previous)) / abs(float(previous)) * 100
+
+
+def _metric_totals(frame):
+    if frame is None or frame.empty:
+        return {"revenue": 0.0, "orders": 0, "discount": 0.0}
+    gross = pd.to_numeric(frame.get("grossAmount", 0), errors="coerce").fillna(0).sum()
+    disc = pd.to_numeric(frame.get("discountAmount", 0), errors="coerce").fillna(0).sum()
+    rev = pd.to_numeric(frame.get("Net Sales", 0), errors="coerce").fillna(0).sum()
+    return {"revenue": float(rev), "orders": int(len(frame)), "discount": float(disc / gross * 100) if gross else 0.0}
+
+
+def build_comparison_rows(group_col=None, group_order=None):
+    periods = {
+        "today": today_cut,
+        "yesterday": yesterday_cut,
+        "lw": lastweek_cut,
+        "l2w": last2week_cut,
+        "l3w": last3week_cut,
+    }
+    if group_col:
+        keys = set()
+        for frame in periods.values():
+            if group_col in frame.columns:
+                keys.update(frame[group_col].dropna().astype(str).unique())
+        if group_order:
+            ordered = list(group_order)
+            ordered += sorted(keys - set(ordered))
+        else:
+            ordered = sorted(keys)
+    else:
+        ordered = ["Total"]
+
+    rows = []
+    for key in ordered:
+        grouped = {}
+        for name, frame in periods.items():
+            if group_col:
+                f = frame[frame[group_col].astype(str) == str(key)] if group_col in frame.columns else frame.iloc[0:0]
+            else:
+                f = frame
+            grouped[name] = _metric_totals(f)
+        t = grouped["today"]
+        y = grouped["yesterday"]
+        lw = grouped["lw"]
+        l2 = grouped["l2w"]
+        l3 = grouped["l3w"]
+        rows.append({
+            "Name": key,
+            "Revenue": t["revenue"],
+            "Rev DoD%": _pct_change(t["revenue"], y["revenue"]),
+            "Rev LW%": _pct_change(t["revenue"], lw["revenue"]),
+            "Rev L2W%": _pct_change(t["revenue"], l2["revenue"]),
+            "Rev L3W%": _pct_change(t["revenue"], l3["revenue"]),
+            "Orders": t["orders"],
+            "Ord DoD%": _pct_change(t["orders"], y["orders"]),
+            "Ord LW%": _pct_change(t["orders"], lw["orders"]),
+            "Ord L2W%": _pct_change(t["orders"], l2["orders"]),
+            "Ord L3W%": _pct_change(t["orders"], l3["orders"]),
+            "Dis%": t["discount"],
+            "Dis DoD%": t["discount"] - y["discount"],
+            "Dis L2W%": t["discount"] - l2["discount"],
+            "Dis L3W%": t["discount"] - l3["discount"],
+        })
+    return pd.DataFrame(rows)
+
+
+def _comparison_html(df, title):
+    if df is None or df.empty:
+        return f"<h2>{title}</h2><p>No data available.</p>"
+    cols = ["Name", "Revenue", "Rev DoD%", "Rev LW%", "Rev L2W%", "Rev L3W%", "Orders", "Ord DoD%", "Ord LW%", "Ord L2W%", "Ord L3W%", "Dis%", "Dis DoD%", "Dis L2W%", "Dis L3W%"]
+    def fmt(v, pct=False):
+        if v is None or pd.isna(v): return "—"
+        return f"{float(v):,.1f}%" if pct else (f"{int(v):,}" if isinstance(v, (int,)) else f"{float(v):,.0f}")
+    out = [f'<h2 style="color:#1f4e78;margin:24px 0 8px">{title}</h2>', '<table style="border-collapse:collapse;font:12px Arial;min-width:100%;background:#fff">']
+    out.append('<tr><th rowspan="2">Particulars</th><th colspan="5">Revenue</th><th colspan="5">Orders</th><th colspan="4">Discount</th></tr>')
+    out.append('<tr>' + ''.join(f'<th>{h}</th>' for h in ["Revenue","DoD%","LW%","L2W%","L3W%","Orders","DoD%","LW%","L2W%","L3W%","Dis%","DoD Δpp","L2W Δpp","L3W Δpp"]) + '</tr>')
+    for _, row in df.iterrows():
+        out.append('<tr>')
+        for c in cols:
+            v = row[c]
+            is_pct = c.endswith('%') or c.startswith('Dis ')
+            text = fmt(v, is_pct)
+            color = '#155724' if isinstance(v, (int,float)) and v >= 0 else ('#721c24' if isinstance(v,(int,float)) else '#555')
+            out.append(f'<td style="padding:6px;border:1px solid #ddd;text-align:{"left" if c=="Name" else "right"};white-space:nowrap;color:{color}">{text}</td>')
+        out.append('</tr>')
+    out.append('</table>')
+    return ''.join(out)
+
+
+def _total_row(df, label="TOTAL"):
+    if df is None or df.empty:
+        return df
+    # Recalculate total percentages from underlying period totals, not averages.
+    total = build_comparison_rows(None).iloc[0].to_dict()
+    total["Name"] = label
+    return pd.concat([df, pd.DataFrame([total])], ignore_index=True)
+
+
 def send_email():
-
     import smtplib
-    import os
-
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
     from email.mime.image import MIMEImage
 
-    EMAIL_USER = os.environ.get("EMAIL_USER")
-    EMAIL_PASS = os.environ.get("EMAIL_PASS")
-    TO_EMAIL = os.environ.get("EMAIL_TO")
-    CC_EMAIL = os.environ.get("EMAIL_CC")
+    email_user = os.environ.get("EMAIL_USER")
+    email_pass = os.environ.get("EMAIL_PASS")
+    to_email = os.environ.get("EMAIL_TO", "")
+    cc_email = os.environ.get("EMAIL_CC", "")
+    if not email_user or not email_pass or not to_email:
+        print("⚠️ Live Sales email skipped: EMAIL_USER / EMAIL_PASS / EMAIL_TO missing")
+        return
 
-    report_time = now.replace(
-        minute=0,
-        second=0,
-        microsecond=0
-    )
+    report_time = now.replace(minute=0, second=0, microsecond=0)
+    source_order = ["Swiggy", "Zomato", "Offline", "Ownly"]
+    brand_order = ["Frozen Bottle", "Madno", "Boba Bar", "Lubov"]
 
-    # =====================================================
-    # CREATE MESSAGE
-    # =====================================================
+    def normalize_source(frame):
+        frame = frame.copy()
+        frame["Source Group"] = frame["Source Group"].replace({"In Store": "Offline", "In-Store": "Offline"})
+        frame["Report Source"] = frame["Source Group"]
+        return frame
 
-    source_df = pd.DataFrame(source_rows)
+    global today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut
+    today_cut = normalize_source(today_cut)
+    yesterday_cut = normalize_source(yesterday_cut)
+    lastweek_cut = normalize_source(lastweek_cut)
+    last2week_cut = normalize_source(last2week_cut)
+    last3week_cut = normalize_source(last3week_cut)
 
-    print("SOURCE DF CHECK")
-    print(source_df.head(10))
-    
+    def make_table(group_col, order=None, title=""):
+        # build_comparison_rows reads the standard cuts; use a temporary alias for source.
+        old_col = group_col
+        if group_col == "Report Source":
+            for frame_name in ["today_cut", "yesterday_cut", "lastweek_cut", "last2week_cut", "last3week_cut"]:
+                globals()[frame_name]["Source Group"] = globals()[frame_name]["Report Source"]
+            group_col = "Source Group"
+        df = build_comparison_rows(group_col, order)
+        if group_col:
+            df = _total_row(df)
+        return _comparison_html(df, title)
+
+    # Brand x source rows.
+    bx_rows = []
+    for brand in brand_order:
+        for source in source_order:
+            for frame in [today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut]:
+                frame.loc[:, "BrandSource"] = frame["Brand"].astype(str) + " | " + frame["Source Group"].astype(str)
+            bx_rows.append((brand, source))
+    bx = build_comparison_rows("BrandSource", [f"{b} | {s}" for b,s in bx_rows])
+    if not bx.empty:
+        bx["Name"] = bx["Name"].str.replace(" | ", " × ", regex=False)
+        bx = _total_row(bx)
+
+    city_html = make_table("City", title="City × Overall")
+    body = f"""<div style="font-family:Arial;background:#f4f6f9;padding:20px">
+      <h1 style="color:#1f4e78">LIVE SALES DASHBOARD</h1>
+      <p>Business date: <b>{business_day}</b> | Data till: <b>{report_time:%d %b %Y %I:%M %p}</b></p>
+      <h2 style="color:#1f4e78">Executive Insight</h2><p>{insight_text}</p>
+      {make_table("Report Source", source_order, "Overall Revenue")}
+      <h2 style="color:#1f4e78;margin-top:24px">EOD Projection</h2>{styled_html(target_summary)}
+      {make_table("Brand", brand_order, "Brand Performance")}
+      {_comparison_html(bx, "Brand × Overall (Brand × Channel)")}
+      {city_html}
+      <h2 style="color:#1f4e78;margin-top:24px">Top Stores</h2>{styled_html(top_stores)}
+      <h2 style="color:#1f4e78;margin-top:24px">Bottom Stores</h2>{styled_html(bottom_stores)}
+      <h2 style="color:#1f4e78;margin-top:24px">Zero Stores by Channel</h2>{styled_html(build_zero_store_table())}
+    </div>"""
+
     msg = MIMEMultipart("related")
-
-    msg["From"] = EMAIL_USER
-    msg["To"] = TO_EMAIL
-    msg["Cc"] = CC_EMAIL
-
-    msg["Subject"] = (
-        f"📊 Live Sales Dashboard - "
-        f"{report_time.strftime('%d %b %Y')}"
-    )
-
-    # =====================================================
-    # EMAIL BODY
-    # =====================================================
-
-    body = f"""
-
-    <div style="
-        font-family:Arial;
-        background:#f4f6f9;
-        padding:20px;
-    ">
-
-        <h1 style="color:#1f4e78;">
-            📊 LIVE SALES DASHBOARD
-        </h1>
-
-        <p>
-            🕒 Data Till:
-            <b>{report_time.strftime('%d %b %Y %I:%M %p')}</b>
-        </p>
-
-        <div style="
-            background:white;
-            padding:15px;
-            border-radius:8px;
-            margin-bottom:20px;
-        ">
-
-            <h2>🧠 Executive Insight</h2>
-
-            <p style="
-                font-size:15px;
-                font-weight:bold;
-                color:#333;
-            ">
-                {insight_text}
-            </p>
-
-        </div>
-
-        <h2>📈 Overall KPI</h2>
-        {styled_html(overall)}
-
-        <br><br>
-
-        <h2>🎯 Target vs EOD Projection</h2>
-        {styled_html(target_summary)}
-
-        <br><br>
-
-        <h2>🏷️ Brand Sales</h2>
-
-        <img src="cid:brand_chart"
-        style="
-        width:60%;
-        max-width:900px;
-        border-radius:8px;
-        margin-bottom:15px;
-        ">
-
-        <br><br>
-
-        <h2>📦 Source Mix</h2>
-
-        <img src="cid:source_chart"
-        style="
-        width:60%;
-        max-width:700px;
-        border-radius:8px;
-        margin-bottom:15px;
-        ">
-
-        <br><br>
-
-        <h2>💸 Brand x Source Discount %</h2>
-
-        <img src="cid:discount_chart"
-        style="
-        width:60%;
-        max-width:900px;
-        border-radius:8px;
-        margin-bottom:15px;
-        ">
-
-        <br><br>
-
-
-        <h2>🏷️ Brand Summary</h2>
-        {styled_html(brand_summary)}
-
-        <br><br>
-
-        <h2>🏷️ Source Summary</h2>
-        {styled_html(source_summary)}
-
-        <br><br>
-
-        <h2>🍽️ Brand Session Analysis</h2>
-        {styled_html(brand_session)}
-
-        <br><br>
-
-        <h2>🌍 Region Session Analysis</h2>
-        {styled_html(region_session)}
-
-        <br><br>
-
-        <h2>🌍 Source Session Analysis</h2>
-        {styled_html(source_session)}
-
-        <br><br>
-
-        <h2>🏷️ Brand Source Analysis</h2>
-        {styled_html(brand_source_analysis)}
-
-        <br><br>
-
-        <h2>📦 Source × Brand Analysis</h2>
-        {styled_html(source_brand_analysis)}
-
-        <br><br>
-
-        <h2>🌍 Region Source Analysis</h2>
-        {styled_html(region_source_analysis)}
-
-        <br><br>
-
-        <h2>⏰ Hourly Sales Trend</h2>
-
-        <img src="cid:hourly_chart"
-        style="
-        width:60%;
-        max-width:900px;
-        border-radius:8px;
-        margin-bottom:15px;
-        ">
-
-        {styled_html(hourly_analysis)}
-
-        <br><br>
-
-        <h2>🏆 Top Stores</h2>
-        {styled_html(top_stores)}
-
-        <br><br>
-
-        <h2>⚠️ Bottom Stores</h2>
-        {styled_html(bottom_stores)}
-
-    </div>
-
-    """
-
-    # =====================================================
-    # ATTACH HTML BODY
-    # =====================================================
-
+    msg["From"] = email_user
+    msg["To"] = to_email
+    if cc_email: msg["Cc"] = cc_email
+    msg["Subject"] = f"📊 Live Sales Dashboard - {business_day:%d %b %Y}"
     msg.attach(MIMEText(body, "html"))
+    receivers = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
+    with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        server.starttls()
+        server.login(email_user, email_pass)
+        server.sendmail(email_user, receivers, msg.as_string())
+    print("📩 Redesigned Live Sales Dashboard email sent")
 
-    # =====================================================
-    # ATTACH CHARTS
-    # =====================================================
 
-    chart_mapping = {
+def build_zero_store_table():
+    master = branch_master.copy()
+    if "Ownership" in master.columns:
+        master = master[master["Ownership"].astype(str).str.upper().str.strip() == "COCO"]
+    stores = sorted(set(master["Store Name"].dropna().astype(str)) - {"", "nan"})
+    rows = []
+    source_order = ["Swiggy", "Zomato", "Offline", "Ownly"]
+    for source in source_order:
+        sold = set(today_cut.loc[today_cut["Source Group"] == source, "branchName"].astype(str))
+        zero = [s for s in stores if s not in sold]
+        rows.append({"Channel": source, "Zero Stores": len(zero), "Store Names": ", ".join(zero)})
+    return pd.DataFrame(rows)
 
-        "brand_chart":
-            create_brand_chart(),
 
-        "source_chart":
-            create_source_chart(),
+def _parse_availability_value(value):
+    if value is None: return None
+    raw = str(value).strip().replace(",", "")
+    if not raw or raw.lower() in {"nan", "none", "-", "—"}: return None
+    try:
+        if raw.endswith("%"):
+            number = float(raw[:-1].strip()) / 100.0
+        else:
+            number = float(raw)
+            if number > 1: number /= 100.0
+        return min(max(number, 0.0), 1.0)
+    except (TypeError, ValueError):
+        return None
 
-        "discount_chart":
-            create_discount_chart(),
 
-        "hourly_chart":
-            create_hourly_chart()
-    }
+def read_stock_availability():
+    availability_spreadsheet = client.open_by_key("1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo")
+    ws = None
+    for tab_name in ["All Store", "All Stores"]:
+        try:
+            ws = availability_spreadsheet.worksheet(tab_name)
+            break
+        except Exception:
+            continue
+    if ws is None:
+        raise RuntimeError('Availability tab not found. Expected "All Store" or "All Stores".')
+    values = ws.get_all_values()
+    if len(values) < 6:
+        raise RuntimeError("Availability sheet does not contain the expected brand/header/data rows.")
 
-    for cid, chart_buffer in chart_mapping.items():
+    brand_row = values[3]
+    header_row = values[4]
+    brand_starts = {}
+    for idx, value in enumerate(brand_row):
+        normalized = str(value).strip().lower()
+        if normalized in {"frozen bottle", "madno", "lubov"}:
+            brand_starts[normalized] = idx
+    sorted_starts = sorted(brand_starts.items(), key=lambda x: x[1])
+    result = {}
+    for pos, (brand_key, start_col) in enumerate(sorted_starts):
+        if brand_key not in {"frozen bottle", "madno"}:
+            continue
+        end_col = sorted_starts[pos + 1][1] if pos + 1 < len(sorted_starts) else len(header_row)
+        availability_col = None
+        for idx in range(start_col, end_col):
+            if idx < len(header_row) and "stock avail" in str(header_row[idx]).strip().lower():
+                availability_col = idx
+                break
+        if availability_col is None:
+            raise RuntimeError(f"Stock Avail % column not found for {brand_key}.")
+        brand_name = "Frozen Bottle" if brand_key == "frozen bottle" else "Madno"
+        for row in values[5:]:
+            if not row or not row[0].strip():
+                continue
+            store = row[0].strip()
+            cell = row[availability_col] if availability_col < len(row) else ""
+            pct = _parse_availability_value(cell)
+            if pct is not None:
+                result[(store, brand_name)] = pct
+    return result
 
-        if chart_buffer:
 
-            image = MIMEImage(
-                chart_buffer.read()
-            )
+def build_revenue_loss_report(availability_map):
+    target_brands = ["Frozen Bottle", "Madno"]
+    sales_rows = []
+    for brand in target_brands:
+        stores = set(today_cut.loc[today_cut["Brand"].astype(str) == brand, "branchName"].astype(str))
+        stores |= set(lastweek_cut.loc[lastweek_cut["Brand"].astype(str) == brand, "branchName"].astype(str))
+        for store in stores:
+            avail = availability_map.get((store, brand))
+            if avail is None:
+                continue
+            t = today_cut[(today_cut["branchName"].astype(str) == store) & (today_cut["Brand"].astype(str) == brand)]
+            l = lastweek_cut[(lastweek_cut["branchName"].astype(str) == store) & (lastweek_cut["Brand"].astype(str) == brand)]
+            today_rev = float(t["Net Sales"].sum())
+            lw_rev = float(l["Net Sales"].sum())
+            est_loss = max(lw_rev, 0.0) * (1.0 - avail)
+            city = city_map.get(store, "City Mapping Required") if city_map else "City Mapping Required"
+            sales_rows.append({"Brand": brand, "Store Name": store, "City": city, "Availability %": avail * 100,
+                               "Today's Rev": today_rev, "LW Rev": lw_rev, "Revenue Loss": est_loss})
+    detail = pd.DataFrame(sales_rows)
+    if detail.empty:
+        raise RuntimeError("No matching Frozen Bottle / Madno stores found between sales and availability sheets.")
 
-            image.add_header(
-                "Content-ID",
-                f"<{cid}>"
-            )
+    def summarize(frame, label_col):
+        rows = []
+        for key, g in frame.groupby(label_col, dropna=False):
+            lw = g["LW Rev"].sum()
+            weighted_avail = (g["Availability %"] * g["LW Rev"]).sum() / lw if lw > 0 else g["Availability %"].mean()
+            rows.append({label_col: key, "Availability %": weighted_avail, "Today's Rev": g["Today's Rev"].sum(),
+                         "LW Rev": lw, "Revenue Loss": g["Revenue Loss"].sum()})
+        out = pd.DataFrame(rows).sort_values("Revenue Loss", ascending=False)
+        lw = frame["LW Rev"].sum()
+        total_avail = (frame["Availability %"] * frame["LW Rev"]).sum() / lw if lw > 0 else frame["Availability %"].mean()
+        total = {label_col: "TOTAL", "Availability %": total_avail, "Today's Rev": frame["Today's Rev"].sum(),
+                 "LW Rev": lw, "Revenue Loss": frame["Revenue Loss"].sum()}
+        return pd.concat([out, pd.DataFrame([total])], ignore_index=True)
 
-            image.add_header(
-                "Content-Disposition",
-                "inline",
-                filename=f"{cid}.png"
-            )
+    brand_summary = summarize(detail, "Brand")
+    city_summary = summarize(detail, "City")
+    store_brand = detail.pivot_table(index="Store Name", columns="Brand", values=["Availability %", "Today's Rev", "LW Rev", "Revenue Loss"], aggfunc="sum", fill_value=0)
+    # Stable flat columns in the requested Frozen Bottle / Madno side-by-side format.
+    rows = []
+    for store in sorted(detail["Store Name"].unique()):
+        row = {"Store Name": store}
+        for brand in target_brands:
+            sub = detail[(detail["Store Name"] == store) & (detail["Brand"] == brand)]
+            if sub.empty:
+                row.update({f"{brand} Availability %": None, f"{brand} Today's Rev": 0, f"{brand} LW Rev": 0, f"{brand} Revenue Loss": 0})
+            else:
+                r = sub.iloc[0]
+                row.update({f"{brand} Availability %": r["Availability %"], f"{brand} Today's Rev": r["Today's Rev"],
+                            f"{brand} LW Rev": r["LW Rev"], f"{brand} Revenue Loss": r["Revenue Loss"]})
+        rows.append(row)
+    store_table = pd.DataFrame(rows)
+    total_row = {"Store Name": "TOTAL"}
+    for brand in target_brands:
+        sub = detail[detail["Brand"] == brand]
+        lw = sub["LW Rev"].sum()
+        av = (sub["Availability %"] * sub["LW Rev"]).sum() / lw if lw > 0 else (sub["Availability %"].mean() if not sub.empty else None)
+        total_row.update({f"{brand} Availability %": av, f"{brand} Today's Rev": sub["Today's Rev"].sum(),
+                          f"{brand} LW Rev": lw, f"{brand} Revenue Loss": sub["Revenue Loss"].sum()})
+    store_table = pd.concat([store_table, pd.DataFrame([total_row])], ignore_index=True)
+    return detail, brand_summary, city_summary, store_table
 
-            msg.attach(image)
 
-    # =====================================================
-    # RECEIVERS
-    # =====================================================
+def _revenue_loss_html(df, title):
+    if df is None or df.empty:
+        return f"<h2>{title}</h2><p>No data.</p>"
+    out = [f'<h2 style="color:#1f4e78;margin-top:24px">{title}</h2>', '<table style="border-collapse:collapse;font:12px Arial;background:#fff">']
+    out.append('<tr>' + ''.join(f'<th style="background:#1f4e78;color:white;padding:7px;border:1px solid #ddd">{c}</th>' for c in df.columns) + '</tr>')
+    for _, row in df.iterrows():
+        out.append('<tr>')
+        for c in df.columns:
+            v = row[c]
+            if pd.isna(v): text = "—"
+            elif "Availability" in c: text = f"{float(v):.1f}%"
+            elif c in {"Today's Rev", "LW Rev", "Revenue Loss"} or "Today's Rev" in c or "LW Rev" in c or "Revenue Loss" in c: text = f"₹{float(v):,.0f}"
+            else: text = str(v)
+            out.append(f'<td style="padding:6px;border:1px solid #ddd;white-space:nowrap">{text}</td>')
+        out.append('</tr>')
+    out.append('</table>')
+    return ''.join(out)
 
-    receivers = []
 
-    if TO_EMAIL:
-        receivers += TO_EMAIL.split(",")
+def send_revenue_loss_email():
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
 
-    if CC_EMAIL:
-        receivers += CC_EMAIL.split(",")
-    
-    else:
-    
-        send_email()
-    # =====================================================
-    # SEND EMAIL
-    # =====================================================
-
-    server = smtplib.SMTP(
-        "smtp.gmail.com",
-        587
-    )
-
-    server.starttls()
-
-    server.login(
-        EMAIL_USER,
-        EMAIL_PASS
-    )
-
-    server.sendmail(
-        EMAIL_USER,
-        receivers,
-        msg.as_string()
-    )
-
-    server.quit()
-
-    print("📩 Email Sent Successfully")
+    email_user = os.environ.get("EMAIL_USER")
+    email_pass = os.environ.get("EMAIL_PASS")
+    to_email = os.environ.get("REVENUE_LOSS_EMAIL_TO", os.environ.get("EMAIL_TO", ""))
+    cc_email = os.environ.get("REVENUE_LOSS_EMAIL_CC", os.environ.get("EMAIL_CC", ""))
+    if not email_user or not email_pass or not to_email:
+        print("⚠️ Revenue Loss email skipped: email credentials/recipient missing")
+        return
+    try:
+        availability_map = read_stock_availability()
+        detail, brand_summary, city_summary, store_table = build_revenue_loss_report(availability_map)
+        total_loss = float(detail["Revenue Loss"].sum())
+        overall_lw = float(detail["LW Rev"].sum())
+        overall_avail = (detail["Availability %"] * detail["LW Rev"]).sum() / overall_lw if overall_lw > 0 else detail["Availability %"].mean()
+        worst_brand = brand_summary[brand_summary["Brand"] != "TOTAL"].sort_values("Revenue Loss", ascending=False)
+        worst_city = city_summary[city_summary["City"] != "TOTAL"].sort_values("Revenue Loss", ascending=False)
+        worst_store = detail.sort_values("Revenue Loss", ascending=False).head(10)
+        insight = [f"Overall stock availability: <b>{overall_avail:.1f}%</b>", f"Estimated availability-related revenue loss: <b>₹{total_loss:,.0f}</b>"]
+        if not worst_brand.empty: insight.append(f"Highest brand loss: <b>{worst_brand.iloc[0]['Brand']}</b> (₹{worst_brand.iloc[0]['Revenue Loss']:,.0f})")
+        if not worst_city.empty and worst_city.iloc[0]["City"] != "City Mapping Required": insight.append(f"Highest city loss: <b>{worst_city.iloc[0]['City']}</b> (₹{worst_city.iloc[0]['Revenue Loss']:,.0f})")
+        if not worst_store.empty: insight.append(f"Highest store loss: <b>{worst_store.iloc[0]['Store Name']}</b> (₹{worst_store.iloc[0]['Revenue Loss']:,.0f})")
+        if not city_map: insight.append("<b>City-wise mapping unavailable:</b> add a City column to Sales Dashboard → Help Sheet (G:N) to populate city names.")
+        store_display = store_table.rename(columns={
+            "Frozen Bottle Availability %": "Frozen Bottle Availability %", "Frozen Bottle Today's Rev": "Frozen Bottle Today's Rev",
+            "Frozen Bottle LW Rev": "Frozen Bottle LW Rev", "Frozen Bottle Revenue Loss": "Frozen Bottle Revenue Loss",
+            "Madno Availability %": "Madno Availability %", "Madno Today's Rev": "Madno Today's Rev",
+            "Madno LW Rev": "Madno LW Rev", "Madno Revenue Loss": "Madno Revenue Loss"
+        })
+        body = f"""<div style="font-family:Arial;background:#f4f6f9;padding:20px"><h1 style="color:#1f4e78">AVAILABILITY-BASED REVENUE LOSS</h1>
+        <p>Business date: <b>{business_day}</b> | Data till: <b>{now:%d %b %Y %I:%M %p}</b></p>
+        <h2>Executive Insights</h2><ul>{''.join('<li>'+x+'</li>' for x in insight)}</ul>
+        <p><b>Calculation:</b> Estimated loss = Last Week revenue × (1 − Stock Avail %). Only the Stock Avail % column is used; Item Avail %, OOS hours, Store-off hours and OOS Now are ignored.</p>
+        {_revenue_loss_html(brand_summary, 'Overall Brand Performance')}
+        {_revenue_loss_html(city_summary, 'City Level')}
+        {_revenue_loss_html(store_display, 'Brand × Store Level (Frozen Bottle and Madno)')}
+        </div>"""
+        msg = MIMEMultipart("alternative")
+        msg["From"] = email_user
+        msg["To"] = to_email
+        if cc_email: msg["Cc"] = cc_email
+        msg["Subject"] = f"📉 Availability Revenue Loss - {business_day:%d %b %Y}"
+        msg.attach(MIMEText(body, "html"))
+        receivers = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
+        with smtplib.SMTP("smtp.gmail.com", 587) as server:
+            server.starttls()
+            server.login(email_user, email_pass)
+            server.sendmail(email_user, receivers, msg.as_string())
+        print("📩 Separate Revenue Loss email sent")
+    except Exception as exc:
+        print(f"⚠️ Revenue Loss email not sent: {exc}")
 
 # ================================
 # 📌 ROLE DASHBOARD ENGINE
@@ -3935,17 +4081,7 @@ push_dashboard_summary(final_df, client)
 # =========================================================
 
 send_email()
-
-# Separate availability-based Revenue Loss email.
-# Failure in this additional report must not stop existing Live Sales reports.
-try:
-    from revenue_loss import run_revenue_loss_report
-    run_revenue_loss_report()
-except Exception as revenue_loss_error:
-    print("⚠️ Revenue Loss email failed:", str(revenue_loss_error))
-    import traceback
-    traceback.print_exc()
-
+send_revenue_loss_email()
 send_am_mail()
 send_tm_mail()
 
