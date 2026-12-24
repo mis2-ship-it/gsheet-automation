@@ -67,24 +67,63 @@
       `<div style="font-size:12px;color:#6b7280">${esc3(x[0])}</div><div style="font-size:20px;font-weight:bold">${esc3(x[1])}</div>` +
       `<div style="font-size:12px">${esc3(x[2])}</div></div>`).join("")}</div>`;
   }
+  // Net for one store over a window, in rupees, from the store's own rows (the rows its store tables use).
+  function storeNet(st, a, b) {
+    let t = 0;
+    for (const r of STORE_ROWS.get(st.i) || []) if (r[0] >= a && r[0] <= b && salesPass(r)) t += r[7];
+    return t / 100;
+  }
+  // Net by one grouping (brand, region or channel) for two windows, in rupees.
+  function netBy(pos, now, base) {
+    const rows = baseSales();
+    const a = aggByDim(rows, now[0], now[1], pos, salesPass), b = aggByDim(rows, base[0], base[1], pos, salesPass);
+    return [...new Set([...a.keys(), ...b.keys()])].map(k => ({
+      name: nameOf(pos, k),
+      now: a.get(k) ? metrics(a.get(k)).net : 0,
+      base: b.get(k) ? metrics(b.get(k)).net : 0
+    }));
+  }
+  // The drops (now below the base), worst first, each with its share of the total change.
+  function dropList(items, total) {
+    return items.map(x => ({ name: x.name, base: x.base, now: x.now, delta: x.now - x.base,
+        share: total ? ((x.now - x.base) / total) * 100 : null }))
+      .filter(x => x.delta < 0).sort((a, b) => a.delta - b.delta);
+  }
+  // The drivers, on every login: the selected day against last week, and month to date against last month, under the
+  // page's filters and the login's own stores.
+  function driversBlock(key, L) {
+    const k = DAY_MON[key], start = monStart(k), n = key - start + 1;
+    const lmStart = monStart(k - 1), lmEnd = Math.min(lmStart + n - 1, start - 1);
+    const day = [key, key], dayBase = [key - 7, key - 7], mtd = [start, key], mtdBase = [lmStart, lmEnd];
+    const dayTotal = L.now.net - L.lw.net, mtdTotal = L.mtd.net - L.lm.net;
+    const stores = (w, b) => M.stores.map(st => ({ name: st.name, now: storeNet(st, w[0], w[1]), base: storeNet(st, b[0], b[1]) }));
+    const vs = `${dayLabel(key)} against last week`;
+    return dropsTable(`Stores: largest drops, ${vs}`, dropList(stores(day, dayBase), dayTotal)) +
+      dropsTable(`Channels: largest drops, ${vs}`, dropList(netBy(5, day, dayBase), dayTotal)) +
+      dropsTable(`Brands: largest drops, ${vs}`, dropList(netBy(2, day, dayBase), dayTotal)) +
+      dropsTable(`Regions: largest drops, ${vs}`, dropList(netBy(4, day, dayBase), dayTotal)) +
+      dropsTable("Stores: largest drops, month to date against last month", dropList(stores(mtd, mtdBase), mtdTotal));
+  }
   function view() {
     load();
     const key = PERIOD.key;
     const L = live(key);
     const head = `<section class="block"><h2>MD summary: ${esc3(dayLabel(key))} and month to date</h2>` +
       `<p class="sub">Headline figures follow the filters and the date you select.</p>${cards(L)}</section>`;
-    // The headline is live, so it shows on every login. The cause analysis comes from the nightly file.
+    // The drivers are live, so they show on every login. The cause analysis and actions come from the nightly report.
+    const drivers = `<section class="block"><h2>Drivers</h2>${driversBlock(key, L)}</section>`;
     const d = EXS.loaded && !EXS.error ? EXS.data : null;
     if (!d) {
       const why = !EXS.loaded ? "Loading the cause analysis." :
-        "The cause analysis is built each night for the all-stores login, and is not available for this login yet.";
-      return head + `<section class="block"><p class="muted">${why}</p></section>`;
+        "The cause analysis is built each night for the all-stores login. It is not available for this login yet. " +
+        "The figures and drivers above are for the stores this login can see.";
+      return head + `<section class="block"><p class="muted">${why}</p></section>` + drivers;
     }
-    const allIndia = key === d.Y && FILTERS.every(k => !S[k] || S[k] === "all");
-    if (!allIndia) {
-      return head + `<section class="block"><p class="muted">The cause analysis, the actions and the driver tables are for all India on ` +
-        `${esc3(d.day_label)}. They are shown with no filter set and that date selected.</p></section>`;
-    }
+    // The report is always shown. It is labelled with its day, and is marked as reference when the page is not on that day
+    // with no filter set.
+    const exact = key === d.Y && FILTERS.every(k => !S[k] || S[k] === "all");
+    const label = exact ? `Cause analysis for all India, ${esc3(d.day_label)}.`
+      : `Latest cause analysis: all India, ${esc3(d.day_label)}. It is for that day with no filter set, so it is shown for reference.`;
     const groups = [];
     for (const x of d.rca || []) {
       let g = groups.find(q => q.name === x.section);
@@ -95,15 +134,8 @@
       `<li${x.action ? ' style="color:#b91c1c"' : ""}>${esc3(x.text)}</li>`).join("") + `</ul>`).join("");
     const actions = (d.actions || []).length
       ? `<h3>Actions</h3><ul>${d.actions.map(a => `<li style="color:#b91c1c">${esc3(a)}</li>`).join("")}</ul>` : "";
-    const chan = (d.day.channels || [[]])[0], brands = (d.day.brands || [[]])[0], regions = (d.day.regions || [[]])[0];
     return head +
-      `<section class="block"><h2>How it went, and why</h2>${rca}${actions}</section>` +
-      `<section class="block"><h2>Drivers</h2>` +
-      dropsTable("Stores: largest drops, yesterday against last week", d.day.stores.drags) +
-      dropsTable("Channels: largest drops, yesterday", chan) +
-      dropsTable("Brands: largest drops, yesterday", brands) +
-      dropsTable("Regions: largest drops, yesterday", regions) +
-      dropsTable("Stores: largest drops, month to date against last month", d.mtd.stores.drags) + `</section>`;
+      `<section class="block"><h2>How it went, and why</h2><p class="sub">${label}</p>${rca}${actions}</section>` + drivers;
   }
   // The last sub-tab of the Sales tab.
   const salesBase = salesPeriodView;
