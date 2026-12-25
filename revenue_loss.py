@@ -1,16 +1,21 @@
 """
-Raw-Material Stock-Out & Mapped Product Potential Revenue Loss Email
---------------------------------------------------------------------
-1. Fetches BOM / recipe mappings from Rista GET /v1/inventory/items
-   (Raw Material SKU -> Finished Product SKUs).
-2. Checks live stock levels across all active COCO stores via Rista
-   POST /v1/inventory/item/stock and flags stocked-out raw materials (stock <= 0).
-3. Fetches last 3 weeks' sales (LW -7d, L2W -14d, L3W -21d) of those mapped
-   finished products via Rista GET /v1/sales/page (Closed, COCO;
-   Net Sales = item_netDiscountAmount + item_netAmount).
-4. Reports the stock-out raw materials, mapped products, and potential
-   revenue loss across Brand, City, AM, Raw Material, Store, Product,
-   Source × Category, and Category × Store views.
+Top-of-Mail Brand Availability + Raw-Material Stock-Out Revenue Loss Email
+--------------------------------------------------------------------------
+Part A (Top of Email - Availability):
+  Reads item-level live availability from the 'Today' tab of the availability
+  workbook (Stock Avail % and Now == LIVE vs total tracked items) for COCO stores:
+    1. City-Level Availability by Brand
+    2. Store-Level Availability by Brand (Combined Overview)
+    3. Store-Level | Availability % | In-Stock / Items by Brand
+
+Part B (Stock-Out Raw Materials & Mapped Product Potential Revenue Loss):
+  1. Fetches BOM / recipe mappings from Rista GET /v1/inventory/items
+     (Raw Material SKU -> Finished Product SKUs).
+  2. Checks live stock levels across all active COCO stores via Rista
+     POST /v1/inventory/item/stock and flags stocked-out raw materials (stock <= 0).
+  3. Fetches last 3 weeks' sales (LW -7d, L2W -14d, L3W -21d) of those mapped
+     finished products via Rista GET /v1/sales/page (Closed, COCO;
+     Net Sales = item_netDiscountAmount + item_netAmount).
 
 Required GitHub Actions secrets:
   API_KEY, SECRET_KEY, GOOGLE_CREDENTIALS,
@@ -25,6 +30,7 @@ import re
 import html
 import json
 import time
+import uuid
 import smtplib
 import logging
 import threading
@@ -42,9 +48,21 @@ from google.oauth2.service_account import Credentials
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("revenue_loss")
 
+AVAILABILITY_SHEET_ID = "1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo"
+AVAILABILITY_ITEM_TAB = "Today"
+ITEM_AVAIL_COL = "Stock Avail %"
+AVAIL_ALERT_THRESHOLD = 0.90  # Highlight cells < 90% availability in soft red
+
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
-STOCK_BATCH_SIZE = 50
+BRAND_ALIAS_MAP = {
+    "fb": "Frozen Bottle",
+    "frozen bottle": "Frozen Bottle",
+    "madno": "Madno",
+    "md": "Madno",
+}
+
+STOCK_BATCH_SIZE = 100
 USE_SAME_HOUR_CUTOFF = False  # False = full-day LW/L2W/L3W sales of mapped products
 
 
@@ -60,6 +78,11 @@ def norm_alnum(value):
     return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
 
+def normalize_brand(value):
+    key = norm_text(value)
+    return BRAND_ALIAS_MAP.get(key, str(value or "").strip())
+
+
 def parse_float(value, default=0.0):
     if value is None:
         return default
@@ -72,17 +95,34 @@ def parse_float(value, default=0.0):
         return default
 
 
+def parse_percent(value):
+    if value is None:
+        return None
+    s = str(value).strip().replace(",", "")
+    if not s or s.lower() in {"nan", "none", "-", "n/a"}:
+        return None
+    try:
+        number = float(s.replace("%", "").strip())
+    except ValueError:
+        return None
+    if number > 1:
+        number /= 100.0
+    return min(max(number, 0.0), 1.0)
+
+
 def get_api_headers():
     api_key = os.environ["API_KEY"]
     secret = os.environ["SECRET_KEY"]
+    msg_id = str(uuid.uuid4())
     token = jwt.encode(
-        {"iss": api_key, "iat": int(time.time())},
+        {"iss": api_key, "iat": int(time.time()), "jti": msg_id},
         secret,
         algorithm="HS256"
     )
     return {
         "x-api-key": api_key,
         "x-api-token": token,
+        "x-message-id": msg_id,
         "content-type": "application/json"
     }
 
@@ -104,13 +144,18 @@ def get_business_day(now):
     return (now - timedelta(days=1)).date() if now.hour < 6 else now.date()
 
 
-def api_request_with_retry(method, url, headers, params=None, json_body=None, timeout=45):
+def api_request_with_retry(method, url, headers=None, params=None, json_body=None, timeout=45):
     for attempt in range(3):
+        req_headers = get_api_headers()
+        if headers:
+            for k, v in headers.items():
+                if k.lower() not in {"x-api-key", "x-api-token", "x-message-id"}:
+                    req_headers[k] = v
         try:
             response = requests.request(
                 method=method,
                 url=url,
-                headers=headers,
+                headers=req_headers,
                 params=params,
                 json=json_body,
                 timeout=timeout
@@ -119,7 +164,6 @@ def api_request_with_retry(method, url, headers, params=None, json_body=None, ti
             return response.json()
         except requests.HTTPError as err:
             status = err.response.status_code if err.response is not None else 0
-            # Do not retry deterministic 4xx client errors (except 429 rate limit)
             if 400 <= status < 500 and status != 429:
                 raise
             if attempt == 2:
@@ -183,6 +227,214 @@ def read_master_maps(client):
     return store_type, region_map, city_map, am_map, source_map, brand_map, sheet_branch_codes, bool(city_col)
 
 
+def read_brand_availability(client, maps, now):
+    """
+    Reads the 'Today' tab of the availability workbook for COCO stores and builds:
+      1. city_avail_df: City-level Availability % & In-Stock / Items by Brand
+      2. store_avail_wide_df: Store-level Availability % & In-Stock / Items by Brand
+      3. brand_store_tables: Per-brand DataFrames with columns
+         ['Store Name', 'Availability %', 'In-Stock / Items'] sorted ascending
+      4. avail_kpis: Summary metrics for Executive Insights
+    """
+    store_type, region_map, city_map, _, _, _, _, has_city = maps
+    coco_name_lookup = {
+        norm_text(store): store
+        for store, own in store_type.items()
+        if str(own).strip().upper() == "COCO"
+    }
+
+    spreadsheet = client.open_by_key(AVAILABILITY_SHEET_ID)
+    ws = spreadsheet.worksheet(AVAILABILITY_ITEM_TAB)
+    values = ws.get_all_values()
+    if len(values) < 2:
+        raise ValueError(f"'{AVAILABILITY_ITEM_TAB}' tab has no data rows")
+
+    headers = [str(h).strip() for h in values[0]]
+    header_map = {h.lower(): idx for idx, h in enumerate(headers) if h}
+
+    def col_idx(*candidates):
+        for name in candidates:
+            if name.lower() in header_map:
+                return header_map[name.lower()]
+        return None
+
+    store_i = col_idx("Store", "Store Name")
+    brand_i = col_idx("Brand")
+    item_i = col_idx("Item", "Item Name")
+    date_i = col_idx("Biz Date", "Date")
+    now_i = col_idx("Now")
+    avail_i = col_idx(ITEM_AVAIL_COL, "Stock Avail %", "Item Avail %")
+
+    missing = [
+        name for name, idx in [
+            ("Store", store_i), ("Brand", brand_i),
+            ("Item", item_i), (ITEM_AVAIL_COL, avail_i)
+        ] if idx is None
+    ]
+    if missing:
+        raise ValueError(f"'{AVAILABILITY_ITEM_TAB}' tab missing columns: {missing}")
+
+    today_str = get_business_day(now).strftime("%Y-%m-%d")
+    required_indices = [idx for idx in [store_i, brand_i, item_i, date_i, now_i, avail_i] if idx is not None]
+    max_i = max(required_indices)
+
+    rows = []
+    for row in values[1:]:
+        if len(row) <= max_i:
+            row = row + [""] * (max_i + 1 - len(row))
+        raw_store = str(row[store_i]).strip()
+        item_name = str(row[item_i]).strip()
+        if not raw_store or not item_name:
+            continue
+
+        store_key = norm_text(raw_store)
+        if coco_name_lookup and store_key not in coco_name_lookup:
+            continue
+        canonical_store = coco_name_lookup.get(store_key, raw_store)
+
+        brand = normalize_brand(row[brand_i])
+        if brand not in BRANDS:
+            continue
+
+        avail = parse_percent(row[avail_i])
+        if avail is None:
+            continue
+
+        now_val = str(row[now_i]).strip().upper() if now_i is not None else ""
+        is_in_stock = 1 if (now_val == "LIVE" or (not now_val and avail > 0)) else 0
+        biz_date = str(row[date_i]).strip() if date_i is not None else ""
+
+        rows.append({
+            "Biz Date": biz_date,
+            "Store Name": canonical_store,
+            "Store Key": store_key,
+            "Brand": brand,
+            "Item Key": norm_text(item_name),
+            "Availability %": avail,
+            "In Stock": is_in_stock,
+        })
+
+    avail_df = pd.DataFrame(rows)
+    if avail_df.empty:
+        log.warning("No COCO availability rows found in '%s' tab", AVAILABILITY_ITEM_TAB)
+        empty_kpis = {b: {"avail": None, "in_stock": 0, "total": 0} for b in BRANDS}
+        empty_kpis["Overall"] = {"avail": None, "in_stock": 0, "total": 0}
+        return pd.DataFrame(), pd.DataFrame(), {}, empty_kpis
+
+    if date_i is not None and (avail_df["Biz Date"] == today_str).any():
+        avail_df = avail_df[avail_df["Biz Date"] == today_str].copy()
+
+    # Deduplicate at Store x Brand x Item level so In-Stock / Items counts unique items
+    item_dedup = (
+        avail_df.groupby(["Store Name", "Store Key", "Brand", "Item Key"], as_index=False)
+        .agg({
+            "Availability %": "mean",
+            "In Stock": "max",
+        })
+    )
+    geo_col = "City" if has_city else "Region"
+    geo_map = city_map if has_city else region_map
+    item_dedup[geo_col] = item_dedup["Store Name"].map(geo_map).fillna("Unmapped")
+
+    def summarize_slice(df_slice):
+        if df_slice.empty:
+            return None, 0, 0
+        avg_avail = float(df_slice["Availability %"].mean())
+        in_stk = int(df_slice["In Stock"].sum())
+        tot_items = int(len(df_slice))
+        return avg_avail, in_stk, tot_items
+
+    # 1. City-Level Availability by Brand
+    city_rows = []
+    for geo_val, part in item_dedup.groupby(geo_col, dropna=False):
+        row = {geo_col: geo_val}
+        for brand in BRANDS:
+            b_part = part[part["Brand"] == brand]
+            av, ins, tot = summarize_slice(b_part)
+            row[f"{brand} Avail %"] = av
+            row[f"{brand} In-Stock / Items"] = f"{ins} / {tot}" if tot > 0 else "-"
+        ov_av, ov_ins, ov_tot = summarize_slice(part)
+        row["Overall Avail %"] = ov_av
+        row["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
+        city_rows.append(row)
+
+    city_avail_df = pd.DataFrame(city_rows).sort_values("Overall Avail %", ascending=True, na_position="last")
+    city_total = {geo_col: "TOTAL"}
+    for brand in BRANDS:
+        b_all = item_dedup[item_dedup["Brand"] == brand]
+        av, ins, tot = summarize_slice(b_all)
+        city_total[f"{brand} Avail %"] = av
+        city_total[f"{brand} In-Stock / Items"] = f"{ins} / {tot}" if tot > 0 else "-"
+    ov_av, ov_ins, ov_tot = summarize_slice(item_dedup)
+    city_total["Overall Avail %"] = ov_av
+    city_total["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
+    city_avail_df = pd.concat([city_avail_df, pd.DataFrame([city_total])], ignore_index=True)
+
+    # 2. Store-Level Availability by Brand (Combined Wide Table)
+    store_rows = []
+    for (st_name, geo_val), part in item_dedup.groupby(["Store Name", geo_col], dropna=False):
+        row = {"Store Name": st_name, geo_col: geo_val}
+        for brand in BRANDS:
+            b_part = part[part["Brand"] == brand]
+            av, ins, tot = summarize_slice(b_part)
+            row[f"{brand} Avail %"] = av
+            row[f"{brand} In-Stock / Items"] = f"{ins} / {tot}" if tot > 0 else "-"
+        ov_av, ov_ins, ov_tot = summarize_slice(part)
+        row["Overall Avail %"] = ov_av
+        row["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
+        store_rows.append(row)
+
+    store_avail_wide_df = pd.DataFrame(store_rows).sort_values("Overall Avail %", ascending=True, na_position="last")
+    store_total = {"Store Name": "TOTAL", geo_col: ""}
+    for brand in BRANDS:
+        b_all = item_dedup[item_dedup["Brand"] == brand]
+        av, ins, tot = summarize_slice(b_all)
+        store_total[f"{brand} Avail %"] = av
+        store_total[f"{brand} In-Stock / Items"] = f"{ins} / {tot}" if tot > 0 else "-"
+    store_total["Overall Avail %"] = ov_av
+    store_total["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
+    store_avail_wide_df = pd.concat([store_avail_wide_df, pd.DataFrame([store_total])], ignore_index=True)
+
+    # 3. Per-Brand Store Level | Availability % | In-Stock / Items (Reference Layout)
+    brand_store_tables = {}
+    avail_kpis = {}
+    for brand in BRANDS:
+        b_df = item_dedup[item_dedup["Brand"] == brand]
+        b_av, b_ins, b_tot = summarize_slice(b_df)
+        avail_kpis[brand] = {"avail": b_av, "in_stock": b_ins, "total": b_tot}
+
+        if b_df.empty:
+            brand_store_tables[brand] = pd.DataFrame(columns=["Store Name", "Availability %", "In-Stock / Items"])
+            continue
+
+        b_rows = []
+        for st_name, s_part in b_df.groupby("Store Name", dropna=False):
+            av, ins, tot = summarize_slice(s_part)
+            b_rows.append({
+                "Store Name": st_name,
+                "Availability %": av,
+                "In-Stock / Items": f"{ins} / {tot}",
+            })
+        t_df = pd.DataFrame(b_rows).sort_values(
+            by=["Availability %", "Store Name"],
+            ascending=[True, True],
+            na_position="last"
+        )
+        t_tot = pd.DataFrame([{
+            "Store Name": "TOTAL",
+            "Availability %": b_av,
+            "In-Stock / Items": f"{b_ins} / {b_tot}",
+        }])
+        brand_store_tables[brand] = pd.concat([t_df, t_tot], ignore_index=True)
+
+    avail_kpis["Overall"] = {"avail": ov_av, "in_stock": ov_ins, "total": ov_tot}
+    log.info(
+        "Loaded brand availability for %s COCO stores (%s/%s items live overall)",
+        item_dedup["Store Name"].nunique(), ov_ins, ov_tot
+    )
+    return city_avail_df, store_avail_wide_df, brand_store_tables, avail_kpis
+
+
 def fetch_bom_mapping(request_headers):
     """
     Fetches Rista inventory items and flattens bomVariants -> materials into a
@@ -220,7 +472,6 @@ def fetch_bom_mapping(request_headers):
 
     inactive_statuses = {"inactive", "deleted", "archived"}
 
-    # Build item lookup by skuCode for enriching raw material metadata
     item_catalog = {}
     for it in all_items:
         sku = str(it.get("skuCode") or it.get("itemCode") or "").strip()
@@ -340,8 +591,8 @@ def get_coco_branches(store_type, sheet_branch_codes, request_headers):
 def fetch_stock_chunk_safe(branch_code, branch_name, chunk, request_headers, bad_skus, state_lock, state_flags):
     """
     Queries POST /v1/inventory/item/stock for a chunk of skuCodes.
-    If Rista returns 400 Bad Request (e.g. an inactive/non-inventory SKU in the batch),
-    automatically bisects the batch so valid SKUs succeed and bad SKUs are skipped.
+    If Rista returns 400 Bad Request on an invalid/non-inventory SKU,
+    bisects the batch so valid SKUs succeed and rejected SKUs are skipped.
     """
     with state_lock:
         filtered = [s for s in chunk if s not in bad_skus]
@@ -420,7 +671,6 @@ def fetch_stock_chunk_safe(branch_code, branch_name, chunk, request_headers, bad
                 "Current Stock": qty,
             })
 
-    # Active requested BOM raw materials omitted from stock response have 0 stock
     for sku in filtered:
         if sku not in returned_skus:
             out_rows.append({
@@ -616,7 +866,6 @@ def fetch_last_3_weeks_sales(coco_branches, maps, now, request_headers):
 
     all_sales = pd.concat(frames, ignore_index=True)
 
-    # Canonical product key: prefer Product SKU when available, else normalized Item Key
     all_sales["Canonical Key"] = all_sales["Product SKU"].where(
         all_sales["Product SKU"] != "", "NAME::" + all_sales["Item Key"]
     )
@@ -661,24 +910,16 @@ def fetch_last_3_weeks_sales(coco_branches, maps, now, request_headers):
 def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
     """
     Links Store Stock-Out Raw Materials -> BOM Mapped Finished Products -> 3W Sales.
-    Returns:
-      1. rm_product_df: Every (Store, Raw Material, Brand, Source, Mapped Product) row
-         for raw-material level reporting & product lists.
-      2. prod_dedup_df: Deduplicated (Store, Brand, Source, Mapped Product) rows
-         so products impacted by >1 stocked-out raw material are not double-counted
-         in Brand / City / AM / Category / Total revenue loss rollups.
     """
     _, region_map, city_map, am_map, _, _, _, has_city = maps
 
     if stockout_df.empty:
         return pd.DataFrame(), pd.DataFrame(), has_city
 
-    # Join stocked-out raw materials per store with BOM product mappings
     store_bom = stockout_df.merge(bom_df, on="RM SKU", how="inner")
     if store_bom.empty:
         return pd.DataFrame(), pd.DataFrame(), has_city
 
-    # Build lookup indexes on sales_agg by (branchName, Product SKU) and (branchName, Item Key/Alnum)
     sales_by_sku = {}
     sales_by_key = {}
     sales_by_alnum = {}
@@ -732,7 +973,6 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
                     "Potential Loss": float(s_row["Avg 3W Loss"]),
                 })
         else:
-            # Mapped product had 0 sales in the last 3 weeks at this store
             inferred_brand = b_row["Product Brand"] if b_row["Product Brand"] in BRANDS else "Frozen Bottle"
             linked_rows.append({
                 "branchName": b_name,
@@ -759,7 +999,6 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
     rm_product_df["City"] = rm_product_df["branchName"].map(city_map).fillna("Unmapped") if has_city else "City mapping required"
     rm_product_df["Region"] = rm_product_df["branchName"].map(region_map).fillna("UNKNOWN")
 
-    # Deduplicate at Store x Brand x Source x Product level for additive revenue loss rollups
     dedup_keys = ["branchName", "Brand", "Source", "Product Key"]
     prod_dedup_df = (
         rm_product_df.groupby(dedup_keys, dropna=False, as_index=False)
@@ -833,10 +1072,6 @@ def aggregate_summary(prod_dedup_df, rm_product_df, group_cols, label_col):
 
 
 def build_raw_material_summary(rm_product_df):
-    """
-    Aggregates by Raw Material across all impacted COCO stores:
-    shows which products each raw material is mapped to and their 3W sales.
-    """
     if rm_product_df.empty:
         return pd.DataFrame()
 
@@ -877,10 +1112,6 @@ def build_raw_material_summary(rm_product_df):
 
 
 def build_store_raw_material_detail(rm_product_df, top_n=40):
-    """
-    Store x Stock-Out Raw Material detailed breakdown showing mapped products
-    and their last 3 weeks' sales at each store.
-    """
     if rm_product_df.empty:
         return pd.DataFrame()
 
@@ -939,10 +1170,6 @@ def build_store_raw_material_detail(rm_product_df, top_n=40):
 
 
 def build_mapped_product_table(prod_dedup_df, top_n=30):
-    """
-    Deduplicated Store x Brand x Mapped Product table showing the exact
-    stocked-out raw material(s) affecting each product and its 3W sales.
-    """
     if prod_dedup_df.empty:
         return pd.DataFrame()
 
@@ -1032,6 +1259,10 @@ def format_money(v, hide_zero=False):
     return f"₹{val:,.0f}"
 
 
+def format_pct(v):
+    return "-" if pd.isna(v) else f"{float(v) * 100:.1f}%"
+
+
 def format_int(v):
     if pd.isna(v):
         return "0"
@@ -1045,10 +1276,22 @@ def format_stock(v):
     return f"{val:g}"
 
 
-def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, all_money_except=None, hide_zero=False):
+def render_html_table(
+    df,
+    percentage_cols=None,
+    ratio_cols=None,
+    int_cols=None,
+    stock_cols=None,
+    money_cols=None,
+    all_money_except=None,
+    hide_zero=False,
+    header_bg="#1f4e78"
+):
     if df.empty:
         return "<p>No data available.</p>"
 
+    percentage_cols = set(percentage_cols or [])
+    ratio_cols = set(ratio_cols or [])
     int_cols = set(int_cols or [])
     stock_cols = set(stock_cols or [])
     money_cols = set(money_cols or [])
@@ -1056,7 +1299,7 @@ def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, all_m
     money_suffixes = ("LW Sales", "L2W Sales", "L3W Sales", "3W Total Sales", "Potential Loss (Avg 3W)")
 
     th_style = (
-        "background:#1f4e78;color:#fff;padding:8px;border:1px solid #d9d9d9;"
+        f"background:{header_bg};color:#fff;padding:8px;border:1px solid #d9d9d9;"
         "text-align:center;white-space:nowrap;"
     )
     header_html = "".join(f'<th style="{th_style}">{html.escape(str(c))}</th>' for c in df.columns)
@@ -1075,6 +1318,15 @@ def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, all_m
             if all_money_except and col not in all_money_except:
                 text_align = "right"
                 disp = format_money(raw_val, hide_zero=hide_zero)
+            elif col in percentage_cols or col.endswith("Avail %") or col.endswith("Availability %"):
+                text_align = "right"
+                disp = format_pct(raw_val)
+                if pd.notna(raw_val) and float(raw_val) < AVAIL_ALERT_THRESHOLD:
+                    bg_hex = "#f9d6d5" if float(raw_val) == 0 else "#fde8e8"
+                    cell_style += f"background:{bg_hex};color:#9b1c1c;font-weight:bold;"
+            elif col in ratio_cols or col.endswith("In-Stock / Items"):
+                text_align = "center"
+                disp = "-" if pd.isna(raw_val) or not str(raw_val).strip() else str(raw_val)
             elif col in stock_cols:
                 text_align = "right"
                 disp = format_stock(raw_val)
@@ -1088,7 +1340,7 @@ def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, all_m
                 if col == "Potential Loss (Avg 3W)" and not is_total and pd.notna(raw_val) and float(raw_val) > 0:
                     cell_style += "font-weight:bold;"
             else:
-                disp = "N/A" if pd.isna(raw_val) else str(raw_val)
+                disp = "-" if pd.isna(raw_val) else str(raw_val)
                 if col in {"Mapped Products (Avg 3W Loss)", "Mapped Product Names", "Stock-Out Raw Materials"}:
                     cell_style = f"padding:7px;border:1px solid #e5e5e5;min-width:220px;max-width:360px;white-space:normal;{row_bg}"
 
@@ -1103,13 +1355,23 @@ def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, all_m
     )
 
 
-def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, has_city):
+def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avail_kpis, has_city):
+    ov = avail_kpis.get("Overall", {})
+    fb = avail_kpis.get("Frozen Bottle", {})
+    md = avail_kpis.get("Madno", {})
+    avail_text = (
+        f"Live Menu Availability: <b>{format_pct(ov.get('avail'))}</b> "
+        f"({ov.get('in_stock', 0)} / {ov.get('total', 0)} items live) — "
+        f"<b>Frozen Bottle:</b> {format_pct(fb.get('avail'))} ({fb.get('in_stock', 0)} / {fb.get('total', 0)}), "
+        f"<b>Madno:</b> {format_pct(md.get('avail'))} ({md.get('in_stock', 0)} / {md.get('total', 0)})."
+    )
+
     usable_brand = brand_df[brand_df["Brand"] != "TOTAL"]
     brand_text = (
-        f"<b>{usable_brand.iloc[0]['Brand']}</b> has the highest potential revenue loss "
+        f"<b>{usable_brand.iloc[0]['Brand']}</b> has the highest stock-out potential revenue loss "
         f"({format_money(usable_brand.iloc[0]['Potential Loss (Avg 3W)'])}/day; "
         f"3W Sales: {format_money(usable_brand.iloc[0]['3W Total Sales'])})."
-        if not usable_brand.empty else "Brand insight unavailable."
+        if not usable_brand.empty else "Brand revenue loss insight unavailable."
     )
 
     rm_text = (
@@ -1152,24 +1414,14 @@ def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, has_
         if not usable_am.empty else "AM insight unavailable."
     )
 
-    if not prod_dedup_df.empty:
-        top_store = (
-            prod_dedup_df.groupby(["branchName", "AM"], as_index=False)["Potential Loss"]
-            .sum()
-            .sort_values("Potential Loss", ascending=False)
-            .iloc[0]
-        )
-        store_text = (
-            f"<b>{top_store['branchName']}</b> (AM: {top_store['AM']}) has the highest store-level potential loss "
-            f"({format_money(top_store['Potential Loss'])}/day)."
-        )
-    else:
-        store_text = "Store insight unavailable."
-
-    return brand_text, rm_text, prod_text, city_text, am_text, store_text
+    return avail_text, brand_text, rm_text, prod_text, city_text, am_text
 
 
 def send_report(
+    city_avail_df,
+    store_avail_wide_df,
+    brand_store_avail_tables,
+    avail_kpis,
     brand_table,
     city_table,
     am_table,
@@ -1197,63 +1449,114 @@ def send_report(
     total_3w_sales = float(tot["3W Total Sales"])
     total_potential_loss = float(tot["Potential Loss (Avg 3W)"])
 
-    brand_ins, rm_ins, prod_ins, city_ins, am_ins, store_ins = create_insights(
-        brand_table, city_table, am_table, rm_summary_df, prod_dedup_df, has_city
+    ov_avail = avail_kpis.get("Overall", {})
+    avail_ins, brand_ins, rm_ins, prod_ins, city_ins, am_ins = create_insights(
+        brand_table, city_table, am_table, rm_summary_df, prod_dedup_df, avail_kpis, has_city
     )
-    city_heading = "City Level" if has_city else "Region Level"
+    geo_heading = "City Level" if has_city else "Region Level"
+
+    # Render side-by-side Brand Store Availability tables (Store Name | Availability % | In-Stock / Items)
+    brand_cards_html = []
+    for brand in BRANDS:
+        b_tbl = brand_store_avail_tables.get(brand, pd.DataFrame())
+        b_html = render_html_table(
+            b_tbl,
+            percentage_cols=["Availability %"],
+            ratio_cols=["In-Stock / Items"],
+            header_bg="#6a1b9a"
+        )
+        brand_cards_html.append(
+            f'<td style="vertical-align:top;padding-right:20px;">'
+            f'<h3 style="color:#6a1b9a;margin:0 0 6px 0;">{html.escape(brand)}</h3>'
+            f"{b_html}"
+            f"</td>"
+        )
+    per_brand_store_html = (
+        '<div style="overflow-x:auto;">'
+        f'<table style="border-collapse:collapse;"><tr>{"".join(brand_cards_html)}</tr></table>'
+        "</div>"
+    )
 
     int_cols = ["Impacted Stores", "Stock-Out RMs", "Mapped Products", "Stock-Out Stores"]
 
     body = f"""
     <div style="font-family:Arial;background:#f4f6f9;padding:20px;color:#222">
-      <h1 style="color:#1f4e78">📦 Stock-Out Raw Materials & Mapped Product Revenue Loss</h1>
+      <h1 style="color:#1f4e78">📊 Availability & Raw-Material Stock-Out Revenue Loss</h1>
       <p>Business date: <b>{get_business_day(now).strftime('%d %b %Y')}</b>
       | Snapshot time: <b>{now.strftime('%I:%M %p')}</b></p>
 
       <div style="background:#fff;padding:16px;border-radius:8px;margin-bottom:18px">
         <h2>Executive Insights</h2>
         <p>
-          <b>Impacted COCO Stores:</b> {impacted_stores} / {total_coco_stores} &nbsp;|&nbsp;
-          <b>Stock-Out Raw Material Instances:</b> {stockout_rm_instances} &nbsp;|&nbsp;
-          <b>Affected Store-Product Pairs:</b> {mapped_prod_instances}<br/>
+          <b>Live Menu Availability ({ITEM_AVAIL_COL}):</b> {format_pct(ov_avail.get('avail'))}
+          ({ov_avail.get('in_stock', 0)} / {ov_avail.get('total', 0)} items) &nbsp;|&nbsp;
+          <b>COCO Stores with RM Stock-Out:</b> {impacted_stores} / {total_coco_stores} &nbsp;|&nbsp;
+          <b>Stock-Out RM Instances:</b> {stockout_rm_instances}<br/>
           <b>Last 3 Weeks' Sales of Mapped Products (LW + L2W + L3W):</b> {format_money(total_3w_sales)} &nbsp;|&nbsp;
           <b>Potential Daily Revenue Loss (Avg 3W):</b> <span style="color:#9b1c1c;">{format_money(total_potential_loss)}</span>
         </p>
         <ul>
+          <li>{avail_ins}</li>
           <li>{brand_ins}</li>
           <li>{rm_ins}</li>
           <li>{prod_ins}</li>
           <li>{city_ins}</li>
           <li>{am_ins}</li>
-          <li>{store_ins}</li>
         </ul>
-        <p style="font-size:11px;color:#666">
-          Methodology: Identifies raw materials with Current Stock &le; 0 in Rista Inventory across COCO stores,
-          maps each stocked-out raw material to finished menu products via Rista BOM recipes, and pulls Closed
-          Net Sales (item_netDiscountAmount + item_netAmount) for LW (−7d), L2W (−14d), and L3W (−21d).
-          Summary totals deduplicate at the Store × Product level so products missing multiple ingredients are not double-counted.
-        </p>
       </div>
 
-      <h2>1. Overall Brand Summary</h2>
+      <h2>1. {geo_heading} Availability by Brand</h2>
+      <p style="font-size:12px;color:#555">
+        COCO stores from '{AVAILABILITY_ITEM_TAB}' tab ({ITEM_AVAIL_COL} &amp; In-Stock / Tracked Items), sorted lowest availability first.
+      </p>
+      <div style="overflow-x:auto;">
+        {render_html_table(city_avail_df)}
+      </div>
+      <br/>
+
+      <h2>2. Store-Level Availability by Brand (Combined Overview)</h2>
+      <p style="font-size:12px;color:#555">
+        Side-by-side Frozen Bottle and Madno availability &amp; in-stock item counts across all COCO stores.
+      </p>
+      <div style="overflow-x:auto;">
+        {render_html_table(store_avail_wide_df)}
+      </div>
+      <br/>
+
+      <h2>3. Store-Level Availability &amp; In-Stock / Items by Brand</h2>
+      <p style="font-size:12px;color:#555">
+        Store Name | Availability % (sorted ascending) | In-Stock / Items per brand.
+      </p>
+      {per_brand_store_html}
+      <br/>
+
+      <hr style="border:none;border-top:2px solid #d9d9d9;margin:24px 0;"/>
+      <h1 style="color:#1f4e78;font-size:20px;">📦 Stock-Out Raw Materials &amp; Mapped Product Potential Revenue Loss</h1>
+      <p style="font-size:11px;color:#666">
+        Identifies raw materials with Current Stock &le; 0 in Rista Inventory across COCO stores, maps each
+        stocked-out raw material to finished menu products via Rista BOM recipes, and pulls Closed Net Sales
+        (item_netDiscountAmount + item_netAmount) for LW (−7d), L2W (−14d), and L3W (−21d).
+      </p>
+
+      <h2>4. Overall Brand Stock-Out Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(brand_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>2. {city_heading} Summary</h2>
+      <h2>5. {geo_heading} Stock-Out Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(city_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>3. Area Manager (AM) Summary</h2>
+      <h2>6. Area Manager (AM) Stock-Out Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(am_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>4. Stock-Out Raw Materials & Mapped Products Summary</h2>
+      <h2>7. Stock-Out Raw Materials &amp; Mapped Products Summary</h2>
       <p style="font-size:12px;color:#555">
         All stocked-out raw materials ranked by potential revenue loss of their mapped finished products.
       </p>
@@ -1262,7 +1565,7 @@ def send_report(
       </div>
       <br/>
 
-      <h2>5. Store × Stock-Out Raw Material → Mapped Products & 3W Sales (Top {len(store_rm_detail_df)})</h2>
+      <h2>8. Store × Stock-Out Raw Material → Mapped Products &amp; 3W Sales (Top {len(store_rm_detail_df)})</h2>
       <p style="font-size:12px;color:#555">
         Actionable store-level list of stocked-out raw materials, current stock, mapped finished products, and 3W sales.
       </p>
@@ -1271,7 +1574,7 @@ def send_report(
       </div>
       <br/>
 
-      <h2>6. Top {len(mapped_prod_df)} Affected Finished Products (Deduplicated Store × Product)</h2>
+      <h2>9. Top {len(mapped_prod_df)} Affected Finished Products (Deduplicated Store × Product)</h2>
       <p style="font-size:12px;color:#555">
         Finished products impacted by raw-material stock-outs, showing the exact missing raw material(s) and 3W sales.
       </p>
@@ -1280,13 +1583,13 @@ def send_report(
       </div>
       <br/>
 
-      <h2>7. Source × Category Potential Revenue Loss (Avg 3W)</h2>
+      <h2>10. Source × Category Potential Revenue Loss (Avg 3W)</h2>
       <div style="overflow-x:auto;">
         {render_html_table(cat_source_matrix, all_money_except=["Category"], hide_zero=True)}
       </div>
       <br/>
 
-      <h2>8. Category × Store Potential Revenue Loss (Avg 3W)</h2>
+      <h2>11. Category × Store Potential Revenue Loss (Avg 3W)</h2>
       <div style="overflow-x:auto;">
         {render_html_table(cat_matrix, all_money_except=["Category"], hide_zero=True)}
       </div>
@@ -1298,7 +1601,7 @@ def send_report(
     msg["To"] = to_email
     if cc_email:
         msg["Cc"] = cc_email
-    msg["Subject"] = f"📦 Stock-Out Raw Materials & Revenue Loss - {get_business_day(now).strftime('%d %b %Y')}"
+    msg["Subject"] = f"📉 Availability & Stock-Out Revenue Loss - {get_business_day(now).strftime('%d %b %Y')}"
     msg.attach(MIMEText(body, "html", "utf-8"))
 
     recipients = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
@@ -1306,7 +1609,7 @@ def send_report(
         server.starttls()
         server.login(user, password)
         server.sendmail(user, recipients, msg.as_string())
-    log.info("Stock-Out Raw Material Revenue Loss email sent to %s", ", ".join(recipients))
+    log.info("Availability & Stock-Out Revenue Loss email sent to %s", ", ".join(recipients))
 
 
 def run_revenue_loss_report():
@@ -1316,6 +1619,12 @@ def run_revenue_loss_report():
     store_type = maps[0]
     sheet_branch_codes = maps[6]
 
+    # Part A: Read City & Store Level Availability by Brand from Google Sheet
+    city_avail_df, store_avail_wide_df, brand_store_avail_tables, avail_kpis = read_brand_availability(
+        client, maps, now
+    )
+
+    # Part B: Fetch Rista BOM, Live Raw-Material Stock-Outs & 3-Week Mapped Product Sales
     request_headers = get_api_headers()
     bom_df = fetch_bom_mapping(request_headers)
     coco_branches = get_coco_branches(store_type, sheet_branch_codes, request_headers)
@@ -1353,6 +1662,10 @@ def run_revenue_loss_report():
         cat_matrix = build_category_store_matrix(prod_dedup_df)
 
     send_report(
+        city_avail_df=city_avail_df,
+        store_avail_wide_df=store_avail_wide_df,
+        brand_store_avail_tables=brand_store_avail_tables,
+        avail_kpis=avail_kpis,
         brand_table=brand_table,
         city_table=city_table,
         am_table=am_table,
