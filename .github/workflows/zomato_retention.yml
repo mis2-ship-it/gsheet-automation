@@ -28,7 +28,7 @@ jobs:
 
       - name: Install Python dependencies & Chromium
         run: |
-          pip install playwright beautifulsoup4 pandas requests
+          pip install playwright beautifulsoup4 pandas requests gspread google-auth
           playwright install chromium --with-deps
 
       - name: Restore Zomato browser session cache
@@ -42,6 +42,7 @@ jobs:
       - name: Fetch Zomato COCO Order History & Build Monthly JSONs
         env:
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           FORCE_BACKFILL: ${{ github.event.inputs.force_backfill || 'false' }}
         run: xvfb-run --auto-servernum python zomato_retention_monthly.py
 
