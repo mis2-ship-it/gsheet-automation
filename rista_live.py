@@ -303,21 +303,48 @@ sheet = client.open(
 ).worksheet("Help Sheet")
 
 # =========================================================
-# STORE / REGION / AM / TM MASTER
+# STORE / REGION / AM / TM / CITY / STORE-KITCHEN MASTER
 # =========================================================
 
-branch_values = sheet.get("G:N")
+branch_values = sheet.get("G:O")
+max_cols = max((len(r) for r in branch_values), default=0)
+header_row = list(branch_values[0]) + [
+    f"Col_{idx}" for idx in range(len(branch_values[0]), max_cols)
+]
+padded_rows = [
+    list(r) + [""] * (max_cols - len(r))
+    for r in branch_values[1:]
+]
 branch_master = pd.DataFrame(
-    branch_values[1:],
-    columns=branch_values[0]
+    padded_rows,
+    columns=header_row
 )
 
-# Column N is City in the Help Sheet. Keep a positional fallback in case
+# Column N (index 7) is City in the Help Sheet. Keep a positional fallback in case
 # the header cell is blank or has a slightly different label.
 if "City" not in branch_master.columns:
     branch_master["City"] = (
         branch_master.iloc[:, 7]
         if branch_master.shape[1] > 7
+        else "Unknown"
+    )
+
+# Column O (index 8) is Store/Kitchen in the Help Sheet.
+store_kitchen_col = next(
+    (
+        c for c in branch_master.columns
+        if "".join(str(c).lower().split()) in {
+            "store/kitchen", "storekitchen", "model", "storemodel", "outlettype"
+        }
+    ),
+    None
+)
+if store_kitchen_col and store_kitchen_col != "Store/Kitchen":
+    branch_master["Store/Kitchen"] = branch_master[store_kitchen_col]
+elif "Store/Kitchen" not in branch_master.columns:
+    branch_master["Store/Kitchen"] = (
+        branch_master.iloc[:, 8]
+        if branch_master.shape[1] > 8
         else "Unknown"
     )
 
@@ -355,6 +382,13 @@ city_map = dict(
     zip(
         branch_master["Store Name"],
         branch_master["City"]
+    )
+)
+
+store_kitchen_map = dict(
+    zip(
+        branch_master["Store Name"],
+        branch_master["Store/Kitchen"]
     )
 )
 
@@ -504,6 +538,15 @@ final_df["City"] = (
     .fillna("UNKNOWN")
 )
 
+final_df["Store/Kitchen"] = (
+    final_df["branchName"]
+    .astype(str)
+    .str.strip()
+    .map(store_kitchen_map)
+    .replace({"": "UNKNOWN", "None": "UNKNOWN", "nan": "UNKNOWN"})
+    .fillna("UNKNOWN")
+)
+
 # =========================================================
 # DEBUG
 # =========================================================
@@ -529,6 +572,11 @@ print(
 print("STORE TYPE CHECK")
 print(
     final_df["Store Type"]
+    .value_counts(dropna=False)
+)
+print("STORE/KITCHEN CHECK")
+print(
+    final_df["Store/Kitchen"]
     .value_counts(dropna=False)
 )
 print("CITY CHECK")
@@ -1160,8 +1208,10 @@ if not today_target_row.empty:
 
 today_sales_total = today_cut["Net Sales"].sum()
 
+# Offline eligibility is restricted to Store model outlets.
 instore_sales = today_cut[
-    today_cut["Source Group"] == "In Store"
+    (today_cut["Source Group"] == "In Store") &
+    (today_cut["Store/Kitchen"].astype(str).str.strip().str.upper() == "STORE")
 ]["Net Sales"].sum()
 
 online_sales = (
@@ -2236,7 +2286,13 @@ def push_dashboard_summary(df, client):
             lambda r: r["Net_Sales_Val"] if "zomato" in str(r.get("channel", "")).lower() else 0, axis=1
         )
         closed_df["Offline_Sales"] = closed_df.apply(
-            lambda r: r["Net_Sales_Val"] if str(r.get("Source_Str", "")).lower() in ["in store", "offline", "dine in", "takeaway"] else 0, axis=1
+            lambda r: r["Net_Sales_Val"]
+            if (
+                str(r.get("Source_Str", "")).lower() in ["in store", "offline", "dine in", "takeaway"]
+                and str(r.get("Store/Kitchen", "")).strip().upper() == "STORE"
+            )
+            else 0,
+            axis=1
         )
         closed_df["Online_Sales"] = closed_df["Net_Sales_Val"] - closed_df["Offline_Sales"]
 
@@ -3993,7 +4049,7 @@ push("Hourly", hourly_analysis)
 push_dashboard_summary(final_df, client)
 
 # =========================================================
-# 📊 REDESIGNED LIVE SALES EMAIL + SEPARATE AVAILABILITY LOSS EMAIL
+# 📊 REDESIGNED LIVE SALES EMAIL
 # =========================================================
 
 import html
@@ -4003,6 +4059,10 @@ from email.mime.text import MIMEText
 
 REPORT_SOURCES = ["Swiggy", "Zomato", "Offline", "Ownly"]
 REPORT_BRANDS = ["Frozen Bottle", "Madno", "Boba Bar", "Lubov"]
+
+
+def _is_store_model(series):
+    return series.astype(str).str.strip().str.upper() == "STORE"
 
 
 def _source_label(value):
@@ -4038,25 +4098,44 @@ def _metric_row(label, t, y, lw, l2w, l3w):
     lr, lo, ld = metrics(lw)
     r2, o2, d2 = metrics(l2w)
     r3, o3, d3 = metrics(l3w)
+
+    # AOV = Net Revenue / Orders
+    taov = tr / to if to else 0.0
+    yaov = yr / yo if yo else 0.0
+    laov = lr / lo if lo else 0.0
+    a2ov = r2 / o2 if o2 else 0.0
+    a3ov = r3 / o3 if o3 else 0.0
+
     return {
         "Group": label,
         "Revenue": tr, "Rev DoD%": _pct_change(tr, yr), "Rev LW%": _pct_change(tr, lr),
         "Rev L2W%": _pct_change(tr, r2), "Rev L3W%": _pct_change(tr, r3),
         "Orders": to, "Ord DoD%": _pct_change(to, yo), "Ord LW%": _pct_change(to, lo),
         "Ord L2W%": _pct_change(to, o2), "Ord L3W%": _pct_change(to, o3),
-        "Dis%": td, "Dis DoD%": _pct_change(td, yd), "Dis L2W%": _pct_change(td, d2),
-        "Dis L3W%": _pct_change(td, d3)
+        "Dis%": td, "Dis DoD%": td - yd, "Dis L2W%": td - d2,
+        "Dis L3W%": td - d3,
+        "AOV": taov, "AOV DoD%": _pct_change(taov, yaov), "AOV LW%": _pct_change(taov, laov),
+        "AOV L2W%": _pct_change(taov, a2ov), "AOV L3W%": _pct_change(taov, a3ov)
     }
 
 
+def _eligible_channel_frame(frame):
+    if frame is None or frame.empty or "Store/Kitchen" not in frame.columns:
+        return frame
+    is_offline = frame["Source Group"].map(_source_label) == "Offline"
+    return frame[~is_offline | _is_store_model(frame["Store/Kitchen"])]
+
+
 def _grouped_kpi_table(group_col, values, include_total=True):
-    frames = [today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut]
+    frames = [_eligible_channel_frame(f) for f in [today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut]]
     out = []
     for value in values:
         parts = []
         for frame in frames:
             if group_col == "Source Group":
                 mask = frame[group_col].map(_source_label) == value
+                if value == "Offline" and "Store/Kitchen" in frame.columns:
+                    mask = mask & _is_store_model(frame["Store/Kitchen"])
             else:
                 mask = frame[group_col].astype(str).str.strip() == value
             parts.append(frame[mask])
@@ -4071,14 +4150,15 @@ def _render_grouped_kpi(df):
         return '<p style="color:#777">No data available.</p>'
     columns = ["Group", "Revenue", "Rev DoD%", "Rev LW%", "Rev L2W%", "Rev L3W%",
                "Orders", "Ord DoD%", "Ord LW%", "Ord L2W%", "Ord L3W%",
-               "Dis%", "Dis DoD%", "Dis L2W%", "Dis L3W%"]
+               "Dis%", "Dis DoD%", "Dis L2W%", "Dis L3W%",
+               "AOV", "AOV DoD%", "AOV LW%", "AOV L2W%", "AOV L3W%"]
     header = '''<thead>
       <tr style="background:#17365d;color:white">
         <th rowspan="2">Particulars</th><th colspan="5">Revenue</th>
-        <th colspan="5">Orders</th><th colspan="4">Discount %</th>
+        <th colspan="5">Orders</th><th colspan="4">Discount %</th><th colspan="5">AOV</th>
       </tr><tr style="background:#1f4e78;color:white">'''
     for c in columns[1:]:
-        label = c.replace("Rev ", "").replace("Ord ", "").replace("Dis ", "")
+        label = c.replace("Rev ", "").replace("Ord ", "").replace("Dis ", "").replace("AOV ", "")
         header += f'<th>{html.escape(label)}</th>'
     header += '</tr></thead>'
     body = '<tbody>'
@@ -4095,8 +4175,6 @@ def _render_grouped_kpi(df):
                 body += f'<td style="text-align:right">{value:.1f}%</td>'
             elif c == "Orders":
                 body += f'<td style="text-align:right">{value:,.0f}</td>'
-            elif c == "Dis%":
-                body += f'<td style="text-align:right">{value:.1f}%</td>'
             else:
                 body += f'<td style="text-align:right">₹{value:,.0f}</td>'
         body += '</tr>'
@@ -4134,18 +4212,28 @@ def _simple_table(df, percent_cols=None, currency_cols=None):
 
 def _build_brand_source_tables():
     result = []
+    t_elig = _eligible_channel_frame(today_cut)
+    y_elig = _eligible_channel_frame(yesterday_cut)
+    lw_elig = _eligible_channel_frame(lastweek_cut)
+    l2w_elig = _eligible_channel_frame(last2week_cut)
+    l3w_elig = _eligible_channel_frame(last3week_cut)
     for brand in REPORT_BRANDS:
         rows = []
         for source in REPORT_SOURCES:
             def pick(frame):
-                return frame[(frame["Brand"].astype(str).str.strip() == brand) &
-                             (frame["Source Group"].map(_source_label) == source)]
-            rows.append(_metric_row(source, pick(today_cut), pick(yesterday_cut), pick(lastweek_cut),
-                                    pick(last2week_cut), pick(last3week_cut)))
+                mask = (
+                    (frame["Brand"].astype(str).str.strip() == brand) &
+                    (frame["Source Group"].map(_source_label) == source)
+                )
+                if source == "Offline" and "Store/Kitchen" in frame.columns:
+                    mask = mask & _is_store_model(frame["Store/Kitchen"])
+                return frame[mask]
+            rows.append(_metric_row(source, pick(t_elig), pick(y_elig), pick(lw_elig),
+                                    pick(l2w_elig), pick(l3w_elig)))
         total_row = _metric_row("TOTAL",
-            today_cut[today_cut["Brand"] == brand], yesterday_cut[yesterday_cut["Brand"] == brand],
-            lastweek_cut[lastweek_cut["Brand"] == brand], last2week_cut[last2week_cut["Brand"] == brand],
-            last3week_cut[last3week_cut["Brand"] == brand])
+            t_elig[t_elig["Brand"] == brand], y_elig[y_elig["Brand"] == brand],
+            lw_elig[lw_elig["Brand"] == brand], l2w_elig[l2w_elig["Brand"] == brand],
+            l3w_elig[l3w_elig["Brand"] == brand])
         result.append((brand, pd.DataFrame(rows + [total_row])))
     return result
 
@@ -4156,8 +4244,13 @@ def _build_zero_store_table():
     store_col = "Store Name"
     rows = []
     for source in REPORT_SOURCES:
+        eligible_stores = stores
+        if source == "Offline" and "Store/Kitchen" in stores.columns:
+            eligible_stores = stores[_is_store_model(stores["Store/Kitchen"])]
         zero = []
-        for store in stores[store_col].dropna().astype(str).str.strip().unique():
+        for store in eligible_stores[store_col].dropna().astype(str).str.strip().unique():
+            if not store:
+                continue
             sold = today_cut[(today_cut["branchName"].astype(str).str.strip() == store) &
                              (today_cut["Source Group"].map(_source_label) == source)]["Net Sales"].sum()
             if sold <= 0:
