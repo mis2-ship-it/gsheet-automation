@@ -1,9 +1,6 @@
 name: Zomato COCO Customer Retention Monthly Sync
 
 on:
-  schedule:
-    # 09:00 UTC = 14:30 (2:30 PM) IST daily
-    - cron: '0 9 * * *'
   workflow_dispatch:
     inputs:
       force_backfill:
