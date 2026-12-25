@@ -27,6 +27,7 @@ import json
 import time
 import smtplib
 import logging
+import threading
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -43,7 +44,7 @@ log = logging.getLogger("revenue_loss")
 
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
-STOCK_BATCH_SIZE = 100
+STOCK_BATCH_SIZE = 50
 USE_SAME_HOUR_CUTOFF = False  # False = full-day LW/L2W/L3W sales of mapped products
 
 
@@ -116,6 +117,14 @@ def api_request_with_retry(method, url, headers, params=None, json_body=None, ti
             )
             response.raise_for_status()
             return response.json()
+        except requests.HTTPError as err:
+            status = err.response.status_code if err.response is not None else 0
+            # Do not retry deterministic 4xx client errors (except 429 rate limit)
+            if 400 <= status < 500 and status != 429:
+                raise
+            if attempt == 2:
+                raise
+            time.sleep(1.5 * (attempt + 1))
         except requests.RequestException:
             if attempt == 2:
                 raise
@@ -209,6 +218,8 @@ def fetch_bom_mapping(request_headers):
     if not all_items:
         raise ValueError("Rista /v1/inventory/items returned no items")
 
+    inactive_statuses = {"inactive", "deleted", "archived"}
+
     # Build item lookup by skuCode for enriching raw material metadata
     item_catalog = {}
     for it in all_items:
@@ -218,11 +229,15 @@ def fetch_bom_mapping(request_headers):
                 "name": str(it.get("name") or it.get("shortName") or it.get("longName") or sku).strip(),
                 "category": str(it.get("categoryName") or "Uncategorized").strip() or "Uncategorized",
                 "unit": str(it.get("measuringUnit") or it.get("uom") or "").strip(),
-                "itemNature": str(it.get("itemNature") or "").strip(),
+                "status": str(it.get("status") or "").strip().lower(),
             }
 
     bom_rows = []
     for parent in all_items:
+        parent_status = str(parent.get("status") or "").strip().lower()
+        if parent_status in inactive_statuses:
+            continue
+
         parent_sku = str(parent.get("skuCode") or parent.get("itemCode") or "").strip()
         parent_name = str(
             parent.get("shortName") or parent.get("name") or parent.get("longName") or parent_sku
@@ -247,6 +262,9 @@ def fetch_bom_mapping(request_headers):
                 if not rm_sku:
                     continue
                 cat_info = item_catalog.get(rm_sku, {})
+                if cat_info.get("status") in inactive_statuses:
+                    continue
+
                 rm_name = str(
                     mat.get("name") or mat.get("shortName") or mat.get("itemName") or cat_info.get("name") or rm_sku
                 ).strip()
@@ -319,57 +337,112 @@ def get_coco_branches(store_type, sheet_branch_codes, request_headers):
     return coco_branches
 
 
-def fetch_branch_stock(branch_code, branch_name, rm_skus, request_headers):
+def fetch_stock_chunk_safe(branch_code, branch_name, chunk, request_headers, bad_skus, state_lock, state_flags):
+    """
+    Queries POST /v1/inventory/item/stock for a chunk of skuCodes.
+    If Rista returns 400 Bad Request (e.g. an inactive/non-inventory SKU in the batch),
+    automatically bisects the batch so valid SKUs succeed and bad SKUs are skipped.
+    """
+    with state_lock:
+        filtered = [s for s in chunk if s not in bad_skus]
+    if not filtered:
+        return []
+
+    try:
+        payload = api_request_with_retry(
+            "POST",
+            "https://api.ristaapps.com/v1/inventory/item/stock",
+            headers=request_headers,
+            json_body={"branchCode": branch_code, "skuCodes": filtered},
+            timeout=45
+        )
+    except requests.HTTPError as err:
+        status = err.response.status_code if err.response is not None else 0
+        if status != 400:
+            raise
+
+        err_body = ""
+        if err.response is not None:
+            err_body = (err.response.text or "")[:300]
+
+        with state_lock:
+            if not state_flags["logged_400"]:
+                log.warning(
+                    "HTTP 400 from /v1/inventory/item/stock (branch=%s, batch=%s): %s -- bisecting batch...",
+                    branch_code, len(filtered), err_body
+                )
+                state_flags["logged_400"] = True
+
+        if len(filtered) == 1:
+            bad_sku = filtered[0]
+            with state_lock:
+                if bad_sku not in bad_skus:
+                    bad_skus.add(bad_sku)
+                    log.warning("Skipping rejected SKU %s (%s)", bad_sku, err_body)
+            return []
+
+        mid = len(filtered) // 2
+        left = fetch_stock_chunk_safe(
+            branch_code, branch_name, filtered[:mid], request_headers, bad_skus, state_lock, state_flags
+        )
+        right = fetch_stock_chunk_safe(
+            branch_code, branch_name, filtered[mid:], request_headers, bad_skus, state_lock, state_flags
+        )
+        return left + right
+
+    if isinstance(payload, list):
+        items = payload
+    elif isinstance(payload, dict):
+        items = payload.get("data") or payload.get("items") or payload.get("stocks") or []
+    else:
+        items = []
+
+    out_rows = []
+    returned_skus = set()
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        sku = str(entry.get("skuCode") or entry.get("itemCode") or "").strip()
+        if not sku:
+            continue
+        returned_skus.add(sku)
+        raw_qty = None
+        for field in ("quantity", "stockQuantity", "stockQty", "currentStock", "closingStock", "availableStock"):
+            if field in entry and entry[field] is not None:
+                raw_qty = entry[field]
+                break
+        qty = parse_float(raw_qty, default=0.0)
+        if qty <= 0:
+            out_rows.append({
+                "branchCode": branch_code,
+                "branchName": branch_name,
+                "RM SKU": sku,
+                "Current Stock": qty,
+            })
+
+    # Active requested BOM raw materials omitted from stock response have 0 stock
+    for sku in filtered:
+        if sku not in returned_skus:
+            out_rows.append({
+                "branchCode": branch_code,
+                "branchName": branch_name,
+                "RM SKU": sku,
+                "Current Stock": 0.0,
+            })
+    return out_rows
+
+
+def fetch_branch_stock(branch_code, branch_name, rm_skus, request_headers, bad_skus, state_lock, state_flags):
     out_rows = []
     for i in range(0, len(rm_skus), STOCK_BATCH_SIZE):
         chunk = rm_skus[i:i + STOCK_BATCH_SIZE]
         if not chunk:
             continue
-        payload = api_request_with_retry(
-            "POST",
-            "https://api.ristaapps.com/v1/inventory/item/stock",
-            headers=request_headers,
-            json_body={"branchCode": branch_code, "skuCodes": chunk},
-            timeout=45
+        out_rows.extend(
+            fetch_stock_chunk_safe(
+                branch_code, branch_name, chunk, request_headers, bad_skus, state_lock, state_flags
+            )
         )
-        if isinstance(payload, list):
-            items = payload
-        elif isinstance(payload, dict):
-            items = payload.get("data") or payload.get("items") or payload.get("stocks") or []
-        else:
-            items = []
-
-        returned_skus = set()
-        for entry in items:
-            if not isinstance(entry, dict):
-                continue
-            sku = str(entry.get("skuCode") or entry.get("itemCode") or "").strip()
-            if not sku:
-                continue
-            returned_skus.add(sku)
-            raw_qty = None
-            for field in ("quantity", "stockQuantity", "stockQty", "currentStock", "closingStock", "availableStock"):
-                if field in entry and entry[field] is not None:
-                    raw_qty = entry[field]
-                    break
-            qty = parse_float(raw_qty, default=0.0)
-            if qty <= 0:
-                out_rows.append({
-                    "branchCode": branch_code,
-                    "branchName": branch_name,
-                    "RM SKU": sku,
-                    "Current Stock": qty,
-                })
-
-        # Any requested BOM raw material omitted from stock response has 0 stock
-        for sku in chunk:
-            if sku not in returned_skus:
-                out_rows.append({
-                    "branchCode": branch_code,
-                    "branchName": branch_name,
-                    "RM SKU": sku,
-                    "Current Stock": 0.0,
-                })
     return out_rows
 
 
@@ -377,14 +450,24 @@ def fetch_stockout_raw_materials(coco_branches, bom_df, request_headers):
     rm_skus = sorted(bom_df["RM SKU"].dropna().unique().tolist())
     log.info("Checking live stock for %s BOM raw materials across %s COCO stores...", len(rm_skus), len(coco_branches))
 
+    bad_skus = set()
+    state_lock = threading.Lock()
+    state_flags = {"logged_400": False}
+
     all_stockouts = []
     with ThreadPoolExecutor(max_workers=10) as pool:
         futures = [
-            pool.submit(fetch_branch_stock, code, name, rm_skus, request_headers)
+            pool.submit(
+                fetch_branch_stock, code, name, rm_skus,
+                request_headers, bad_skus, state_lock, state_flags
+            )
             for code, name in coco_branches.items()
         ]
         for future in as_completed(futures):
             all_stockouts.extend(future.result())
+
+    if bad_skus:
+        log.info("Skipped %s inactive/rejected SKUs during stock lookup: %s", len(bad_skus), sorted(bad_skus))
 
     if not all_stockouts:
         return pd.DataFrame(columns=["branchCode", "branchName", "RM SKU", "Current Stock"])
@@ -672,10 +755,9 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
             })
 
     rm_product_df = pd.DataFrame(linked_rows)
-    for df in (rm_product_df,):
-        df["AM"] = df["branchName"].map(am_map).fillna("Unmapped")
-        df["City"] = df["branchName"].map(city_map).fillna("Unmapped") if has_city else "City mapping required"
-        df["Region"] = df["branchName"].map(region_map).fillna("UNKNOWN")
+    rm_product_df["AM"] = rm_product_df["branchName"].map(am_map).fillna("Unmapped")
+    rm_product_df["City"] = rm_product_df["branchName"].map(city_map).fillna("Unmapped") if has_city else "City mapping required"
+    rm_product_df["Region"] = rm_product_df["branchName"].map(region_map).fillna("UNKNOWN")
 
     # Deduplicate at Store x Brand x Source x Product level for additive revenue loss rollups
     dedup_keys = ["branchName", "Brand", "Source", "Product Key"]
@@ -718,7 +800,6 @@ def aggregate_summary(prod_dedup_df, rm_product_df, group_cols, label_col):
             key = (key,)
         label = " / ".join(str(x) for x in key)
 
-        # Match corresponding rm_product_df slice for exact raw-material count
         mask = pd.Series(True, index=rm_product_df.index)
         for col_name, val in zip(group_cols, key):
             mask &= (rm_product_df[col_name] == val)
@@ -759,7 +840,6 @@ def build_raw_material_summary(rm_product_df):
     if rm_product_df.empty:
         return pd.DataFrame()
 
-    # Deduplicate per (Store, RM SKU, Product Key) across channels/sources first
     rm_store_prod = (
         rm_product_df.groupby(["RM SKU", "RM Name", "RM Unit", "branchName", "Product Key", "Product Name"], as_index=False)
         .agg({
