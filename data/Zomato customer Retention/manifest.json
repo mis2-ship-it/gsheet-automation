@@ -1,0 +1,17 @@
+{
+  "updated_at_ist": "25 Dec 2026, 07:25 PM IST",
+  "columns": [
+    "Order ID",
+    "Date",
+    "Restaurant ID",
+    "Customer ID",
+    "Brand Name",
+    "City",
+    "Item Name",
+    "Rating"
+  ],
+  "total_item_rows": 0,
+  "total_coco_orders": 0,
+  "total_unique_customers": 0,
+  "months": []
+}
