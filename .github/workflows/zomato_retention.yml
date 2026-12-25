@@ -1,0 +1,69 @@
+name: Zomato COCO Customer Retention Monthly Sync
+
+on:
+  schedule:
+    # 09:00 UTC = 14:30 (2:30 PM) IST daily
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      force_backfill:
+        description: 'Re-fetch all available months from Jan 2026 (true/false)'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-zomato-retention:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout gsheet-automation
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python dependencies & Chromium
+        run: |
+          pip install playwright beautifulsoup4 pandas requests
+          playwright install chromium --with-deps
+
+      - name: Restore Zomato browser session cache
+        uses: actions/cache@v4
+        with:
+          path: zomato_chrome_profile
+          key: zomato-retention-session-${{ github.run_id }}
+          restore-keys: |
+            zomato-retention-session-
+
+      - name: Fetch Zomato COCO Order History & Build Monthly JSONs
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          FORCE_BACKFILL: ${{ github.event.inputs.force_backfill || 'false' }}
+        run: xvfb-run --auto-servernum python zomato_retention_monthly.py
+
+      - name: Commit & Push Monthly Retention Data to GitHub
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "data/Zomato customer Retention/"
+          if git diff --staged --quiet; then
+            echo "No new retention data changes to commit."
+          else
+            git commit -m "Update Zomato COCO Customer Retention data ($(date -u +'%Y-%m-%d'))"
+            git push origin main
+          fi
+
+      - name: Upload debug artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zomato-retention-debug-${{ github.run_number }}
+          path: _tmp_zomato_retention/
+          retention-days: 5
