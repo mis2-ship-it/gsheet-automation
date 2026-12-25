@@ -13,6 +13,8 @@ from pathlib import Path
 
 import requests
 import pandas as pd
+import gspread
+from google.oauth2.service_account import Credentials
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
@@ -23,6 +25,7 @@ FORCE_BACKFILL = os.getenv("FORCE_BACKFILL", "").lower() == "true"
 
 ZOMATO_EMAIL = "mis2@frozenbottle.in"
 APP_PASSWORD_FILE = Path(r"D:\Python Projects\Gmail verification code.txt")
+LOCAL_SA_FILE = Path(r"D:\Python Projects\credentials.json")
 
 BASE_DIR = Path(__file__).resolve().parent
 PROFILE_DIR = str(BASE_DIR / "zomato_chrome_profile")
@@ -32,10 +35,11 @@ OUTPUT_DATA_DIR = BASE_DIR / "data" / "Zomato customer Retention"
 ORDER_HISTORY_URL = "https://www.zomato.com/partners/o2-business/order-history"
 START_YEAR = 2026
 START_MONTH = 1  # Jan 2026
+MAX_DAYS_PER_DOWNLOAD = 10  # Zomato Order History limit per export
 
 # COCO RID Mapping Google Sheet (Live RID List -> RID_Mapping)
 RID_SHEET_ID = "179JtVxWo1jEBwy0DXtV6uf22WQV-z6DiZ6qvTqxeh64"
-RID_SHEET_GID = "483594257"
+RID_SHEET_GID = 483594257
 RID_CSV_URL = f"https://docs.google.com/spreadsheets/d/{RID_SHEET_ID}/gviz/tq?tqx=out:csv&gid={RID_SHEET_GID}"
 
 FINAL_COLUMNS = [
@@ -77,13 +81,56 @@ def normalize_rid(val) -> str:
     return digits if digits else s
 
 
+def get_service_account_info() -> dict | None:
+    """Loads Google Service Account JSON from GitHub Secrets or local file."""
+    for env_key in (
+        "GOOGLE_CREDENTIALS",
+        "GOOGLE_SERVICE_ACCOUNT_JSON",
+        "GCP_SA_KEY",
+        "SERVICE_ACCOUNT_JSON",
+    ):
+        raw = os.getenv(env_key, "").strip()
+        if raw:
+            return json.loads(raw)
+
+    if LOCAL_SA_FILE.exists():
+        return json.loads(LOCAL_SA_FILE.read_text(encoding="utf-8"))
+
+    return None
+
+
 def fetch_coco_rid_mapping() -> dict[str, dict[str, str]]:
-    """Fetches RID_Mapping and returns {Z_RID: {'brand': Brand Name, 'city': City}} for Store Type == COCO."""
+    """Fetches RID_Mapping via Service Account (or public CSV fallback) for Store Type == COCO."""
     print("Fetching COCO RID Mapping from Google Sheets...")
-    resp = requests.get(RID_CSV_URL, timeout=30)
-    resp.raise_for_status()
-    map_df = pd.read_csv(io.StringIO(resp.text))
-    map_df.columns = [str(c).strip() for c in map_df.columns]
+    map_df = None
+    sa_info = get_service_account_info()
+
+    if sa_info:
+        scopes = [
+            "https://www.googleapis.com/auth/spreadsheets.readonly",
+            "https://www.googleapis.com/auth/drive.readonly",
+        ]
+        creds = Credentials.from_service_account_info(sa_info, scopes=scopes)
+        gc = gspread.authorize(creds)
+        sh = gc.open_by_key(RID_SHEET_ID)
+        ws = next((w for w in sh.worksheets() if w.id == RID_SHEET_GID), sh.worksheet("RID_Mapping"))
+        records = ws.get_all_values()
+        if not records or len(records) < 2:
+            raise ValueError("RID_Mapping worksheet returned no rows.")
+        map_df = pd.DataFrame(records[1:], columns=[str(c).strip() for c in records[0]])
+        print(f"Authenticated via Service Account ({sa_info.get('client_email', 'SA')}) -> '{ws.title}'")
+    else:
+        resp = requests.get(RID_CSV_URL, timeout=30)
+        if resp.status_code == 401:
+            raise RuntimeError(
+                "401 Unauthorized reading Live RID List. Either:\n"
+                "1) Add your Google Service Account JSON as GitHub Secret 'GOOGLE_CREDENTIALS' "
+                "and share Live RID List with that service account email, OR\n"
+                "2) Set Live RID List sharing to 'Anyone with the link -> Viewer'."
+            )
+        resp.raise_for_status()
+        map_df = pd.read_csv(io.StringIO(resp.text))
+        map_df.columns = [str(c).strip() for c in map_df.columns]
 
     required = {"Z_RID", "Brand Name", "Store Type"}
     if not required.issubset(set(map_df.columns)):
@@ -103,7 +150,10 @@ def fetch_coco_rid_mapping() -> dict[str, dict[str, str]]:
         if z_rid and brand:
             rid_lookup[z_rid] = {"brand": brand, "city": city}
 
-    print(f"Loaded {len(rid_lookup)} active COCO Zomato RIDs across {len({v['brand'] for v in rid_lookup.values()})} brands.")
+    print(
+        f"Loaded {len(rid_lookup)} active COCO Zomato RIDs across "
+        f"{len({v['brand'] for v in rid_lookup.values()})} brands."
+    )
     return rid_lookup
 
 
@@ -328,27 +378,50 @@ def ensure_logged_in(page, target_text: str, timeout_sec: int = 240):
     raise TimeoutError(f"Timed out waiting for '{target_text}' to load.")
 
 
-# --- MONTHLY ORDER HISTORY DOWNLOAD ---
-def build_target_months(yesterday: datetime) -> list[tuple[str, datetime, datetime]]:
-    """Returns [(YYYY_MM, start_dt, end_dt), ...] from Jan 2026 through yesterday."""
-    months = []
+# --- 10-DAY CHUNKED ORDER HISTORY DOWNLOAD ---
+def build_month_chunks(yesterday: datetime) -> list[dict]:
+    """Splits Jan 2026..yesterday into monthly groups of <= 10-day inclusive chunks."""
+    plan = []
     y, m = START_YEAR, START_MONTH
     while (y, m) <= (yesterday.year, yesterday.month):
-        start_dt = datetime(y, m, 1, tzinfo=IST)
+        month_start = datetime(y, m, 1, tzinfo=IST)
         last_day = calendar.monthrange(y, m)[1]
         end_day = yesterday.day if (y == yesterday.year and m == yesterday.month) else last_day
-        end_dt = datetime(y, m, end_day, tzinfo=IST)
-        months.append((f"{y:04d}_{m:02d}", start_dt, end_dt))
+        month_end = datetime(y, m, end_day, tzinfo=IST)
+
+        chunks = []
+        cur = month_start
+        while cur <= month_end:
+            c_end = min(cur + timedelta(days=MAX_DAYS_PER_DOWNLOAD - 1), month_end)
+            chunks.append(
+                {
+                    "chunk_id": f"{cur.strftime('%Y-%m-%d')}_{c_end.strftime('%Y-%m-%d')}",
+                    "start_dt": cur,
+                    "end_dt": c_end,
+                }
+            )
+            cur = c_end + timedelta(days=1)
+
+        plan.append(
+            {
+                "month_key": f"{y:04d}_{m:02d}",
+                "month_start": month_start,
+                "month_end": month_end,
+                "chunks": chunks,
+            }
+        )
+
         if m == 12:
             y += 1
             m = 1
         else:
             m += 1
-    return months
+
+    return plan
 
 
 def navigate_calendar_to_month(target_frame, page, f_box: dict, target_dt: datetime) -> float | None:
-    """Navigates Zomato's two-month calendar backward until target_dt's month header appears. Returns its center X."""
+    """Navigates Zomato's two-month calendar backward until target_dt's month header is visible."""
     month_full = target_dt.strftime("%B")
     month_abbr = target_dt.strftime("%b")
     year_str = str(target_dt.year)
@@ -368,7 +441,6 @@ def navigate_calendar_to_month(target_frame, page, f_box: dict, target_dt: datet
         if mx is not None:
             return mx
 
-        # Click the left previous-month chevron (<) inside the calendar popover
         prev_clicked = False
         for scope in (target_frame, page):
             btns = scope.locator("button:visible, [role='button']:visible")
@@ -384,7 +456,13 @@ def navigate_calendar_to_month(target_frame, page, f_box: dict, target_dt: datet
                     left_arrows.append((b["x"], btns.nth(i)))
             if left_arrows:
                 left_arrows.sort(key=lambda item: item[0])
-                left_arrows[0][1].click()
+                arrow_btn = left_arrows[0][1]
+                try:
+                    if arrow_btn.is_disabled():
+                        return None
+                except Exception:
+                    pass
+                arrow_btn.click()
                 prev_clicked = True
                 time.sleep(0.7)
                 break
@@ -395,10 +473,10 @@ def navigate_calendar_to_month(target_frame, page, f_box: dict, target_dt: datet
     return find_month_header_x()
 
 
-def select_month_range_on_order_history(
+def select_chunk_range_on_order_history(
     target_frame, page, start_dt: datetime, end_dt: datetime
 ) -> bool:
-    """Selects start_dt..end_dt in the Order History calendar. Returns False if month is unavailable."""
+    """Selects a <= 10-day range inside a single month on the Order History calendar."""
     filter_btn = target_frame.get_by_text("Filter", exact=True).locator("visible=true").first
     f_box = filter_btn.bounding_box()
     if not f_box:
@@ -448,12 +526,12 @@ def select_month_range_on_order_history(
     if not click_day_in_target_month(start_dt.day, is_start=True):
         page.keyboard.press("Escape")
         return False
-    time.sleep(0.6)
+    time.sleep(0.5)
 
     if not click_day_in_target_month(end_dt.day, is_start=False):
         page.keyboard.press("Escape")
         return False
-    time.sleep(0.8)
+    time.sleep(0.7)
 
     apply_btn = target_frame.get_by_text("Apply", exact=True).locator("visible=true")
     if apply_btn.count() == 0:
@@ -461,7 +539,7 @@ def select_month_range_on_order_history(
     if apply_btn.count() > 0:
         apply_btn.first.click()
 
-    time.sleep(2)
+    time.sleep(1.8)
     return True
 
 
@@ -483,13 +561,13 @@ def click_order_history_menu_item(target_frame, page, btn_box: dict) -> bool:
     return False
 
 
-def download_month_archive(context, page, month_key: str, start_dt: datetime, end_dt: datetime) -> Path | None:
-    """Downloads raw Order History ZIP/CSV for a single month. Returns None if no data is available."""
+def download_chunk_archive(context, page, chunk_id: str, start_dt: datetime, end_dt: datetime) -> Path | None:
+    """Downloads raw Order History ZIP/CSV for a <= 10-day chunk."""
     page.goto(ORDER_HISTORY_URL, wait_until="domcontentloaded")
     target_frame, dl_data_btn = ensure_logged_in(page, "Download data", timeout_sec=240)
     time.sleep(2)
 
-    if not select_month_range_on_order_history(target_frame, page, start_dt, end_dt):
+    if not select_chunk_range_on_order_history(target_frame, page, start_dt, end_dt):
         return None
 
     btn_box = dl_data_btn.bounding_box()
@@ -525,22 +603,21 @@ def download_month_archive(context, page, month_key: str, start_dt: datetime, en
             page.wait_for_timeout(500)
 
         if not clicked_dl_now and not captured_downloads:
-            print(f"No download modal available for {month_key} (likely 0 orders / expired retention window).")
+            print(f"No download available for {chunk_id} (0 orders / outside portal retention window).")
             return None
 
-        # Large monthly archives across 616 outlets can take up to 2 minutes to stream
         dl_deadline = time.time() + 120
         while time.time() < dl_deadline and not captured_downloads:
             page.wait_for_timeout(500)
 
         if not captured_downloads:
-            print(f"No file returned for {month_key} within 120s — skipping.")
+            print(f"Timed out downloading {chunk_id} — skipping.")
             return None
 
         download = captured_downloads[0]
-        save_path = TMP_DOWNLOAD_DIR / f"{month_key}_{download.suggested_filename}"
+        save_path = TMP_DOWNLOAD_DIR / f"{chunk_id}_{download.suggested_filename}"
         download.save_as(save_path)
-        print(f"Downloaded raw archive for {month_key} -> {save_path.name}")
+        print(f"Downloaded chunk {chunk_id} -> {save_path.name}")
         return save_path
     finally:
         context.remove_listener("download", on_download)
@@ -574,10 +651,10 @@ def read_archive_to_df(archive_path: Path) -> pd.DataFrame:
     return pd.read_csv(archive_path, low_memory=False)
 
 
-def process_month_to_coco_records(
+def process_archive_to_coco_records(
     archive_path: Path, rid_lookup: dict[str, dict[str, str]]
 ) -> list[list]:
-    """Filters COCO stores, maps Brand Name & City, preserves all orders, and splits Item Name."""
+    """Filters COCO stores, maps Brand Name & City, keeps all orders, and splits Item Name."""
     df = read_archive_to_df(archive_path)
     if df.empty:
         return []
@@ -588,25 +665,14 @@ def process_month_to_coco_records(
     cust_col = resolve_column(df, ["Customer ID", "User ID", "Customer Hash"])
     items_col = resolve_column(df, ["Items in order", "Items", "Item Name"])
 
-    city_col = None
-    for cand in ("City", "city", "Outlet City"):
-        if cand in df.columns:
-            city_col = cand
-            break
+    city_col = next((c for c in ("City", "city", "Outlet City") if c in df.columns), None)
+    rating_col = next((c for c in ("Rating", "rating", "Order Rating") if c in df.columns), None)
 
-    rating_col = None
-    for cand in ("Rating", "rating", "Order Rating"):
-        if cand in df.columns:
-            rating_col = cand
-            break
-
-    # Map Restaurant ID -> COCO Z_RID
     df["_clean_rid"] = df[res_col].apply(normalize_rid)
     df = df[df["_clean_rid"].isin(rid_lookup)].copy()
     if df.empty:
         return []
 
-    # Format Date to dd-mm-yyyy
     parsed_dates = pd.to_datetime(df[date_col], format="%I:%M %p, %B %d %Y", errors="coerce")
     if parsed_dates.isna().all() and df[date_col].notna().any():
         parsed_dates = pd.to_datetime(df[date_col], errors="coerce")
@@ -637,7 +703,6 @@ def process_month_to_coco_records(
         if not items_text or items_text.lower() == "nan":
             continue
 
-        # Split items using split_items.py pattern and extract clean Item Name
         items_list = re.split(r",\s*(?=\d+\s*x)", items_text)
         extracted_any = False
         for item in items_list:
@@ -656,6 +721,23 @@ def process_month_to_coco_records(
             )
 
     return compact_rows
+
+
+def merge_dedup_rows(existing_rows: list[list], new_rows: list[list]) -> list[list]:
+    """Merges rows and removes duplicates by (Order ID, Item Name) while preserving multi-item counts."""
+    merged = []
+    seen_order_item_counts: dict[tuple[str, str], int] = {}
+
+    # Count occurrences per Order ID in existing vs new so re-fetched chunks replace cleanly
+    existing_order_ids = {r[0] for r in new_rows if r[0]}
+    for r in existing_rows:
+        if r[0] not in existing_order_ids:
+            merged.append(r)
+
+    for r in new_rows:
+        merged.append(r)
+
+    return merged
 
 
 def write_manifest():
@@ -705,23 +787,37 @@ def main():
     yesterday = now_ist - timedelta(days=1)
     current_month_key = f"{yesterday.year:04d}_{yesterday.month:02d}"
 
-    # Refresh previous month too during the first 3 days of a new month
     prev_month_dt = yesterday.replace(day=1) - timedelta(days=1)
     prev_month_key = f"{prev_month_dt.year:04d}_{prev_month_dt.month:02d}"
 
     rid_lookup = fetch_coco_rid_mapping()
-    target_months = build_target_months(yesterday)
+    month_plan = build_month_chunks(yesterday)
 
-    months_to_fetch = []
-    for m_key, s_dt, e_dt in target_months:
+    work_queue = []
+    for m_info in month_plan:
+        m_key = m_info["month_key"]
         out_file = OUTPUT_DATA_DIR / f"{m_key}.json"
-        is_active = m_key == current_month_key or (yesterday.day <= 3 and m_key == prev_month_key)
-        if FORCE_BACKFILL or is_active or not out_file.exists():
-            months_to_fetch.append((m_key, s_dt, e_dt))
-        else:
-            print(f"Skipping {m_key} (already archived at {out_file.name})")
+        existing_payload = json.loads(out_file.read_text(encoding="utf-8")) if out_file.exists() else {}
+        completed_chunks = set(existing_payload.get("completed_chunks", []))
 
-    if not months_to_fetch:
+        is_active_month = m_key == current_month_key or (yesterday.day <= 3 and m_key == prev_month_key)
+
+        if not FORCE_BACKFILL and out_file.exists() and not is_active_month:
+            print(f"Skipping {m_key} (already archived at {out_file.name})")
+            continue
+
+        # Only fetch chunks not yet locked in completed_chunks (plus the latest incomplete chunk)
+        pending_chunks = []
+        for ch in m_info["chunks"]:
+            c_days = (ch["end_dt"] - ch["start_dt"]).days + 1
+            is_full_10d = c_days == MAX_DAYS_PER_DOWNLOAD
+            if FORCE_BACKFILL or not is_full_10d or ch["chunk_id"] not in completed_chunks:
+                pending_chunks.append(ch)
+
+        if pending_chunks:
+            work_queue.append((m_info, existing_payload, pending_chunks))
+
+    if not work_queue:
         write_manifest()
         return
 
@@ -730,27 +826,43 @@ def main():
         page = context.pages[0] if context.pages else context.new_page()
 
         try:
-            for m_key, s_dt, e_dt in months_to_fetch:
-                print(f"\n=== Fetching Zomato COCO Order History: {m_key} ({s_dt.strftime('%d %b')} - {e_dt.strftime('%d %b %Y')}) ===")
-                archive_path = download_month_archive(context, page, m_key, s_dt, e_dt)
-                if archive_path is None:
-                    continue
-
-                rows = process_month_to_coco_records(archive_path, rid_lookup)
-                if not rows:
-                    print(f"0 COCO rows found for {m_key} — not saving empty file.")
-                    continue
-
+            for m_info, existing_payload, pending_chunks in work_queue:
+                m_key = m_info["month_key"]
                 out_file = OUTPUT_DATA_DIR / f"{m_key}.json"
-                payload = {
-                    "month": m_key,
-                    "start_date": s_dt.strftime("%d-%m-%Y"),
-                    "end_date": e_dt.strftime("%d-%m-%Y"),
-                    "columns": FINAL_COLUMNS,
-                    "rows": rows,
-                }
-                out_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
-                print(f"Saved {len(rows):,} COCO split-item rows -> {out_file}")
+                rows = existing_payload.get("rows", []) if not FORCE_BACKFILL else []
+                completed_chunks = set(existing_payload.get("completed_chunks", [])) if not FORCE_BACKFILL else set()
+                fetched_any_for_month = False
+
+                print(f"\n=== Processing {m_key} ({len(pending_chunks)} chunk(s) <= 10 days) ===")
+                for ch in pending_chunks:
+                    c_id = ch["chunk_id"]
+                    s_dt, e_dt = ch["start_dt"], ch["end_dt"]
+                    print(f"Fetching chunk {c_id} ({(e_dt - s_dt).days + 1} days)...")
+
+                    archive_path = download_chunk_archive(context, page, c_id, s_dt, e_dt)
+                    if archive_path is None:
+                        continue
+
+                    chunk_rows = process_archive_to_coco_records(archive_path, rid_lookup)
+                    rows = merge_dedup_rows(rows, chunk_rows)
+                    fetched_any_for_month = True
+
+                    if (e_dt - s_dt).days + 1 == MAX_DAYS_PER_DOWNLOAD:
+                        completed_chunks.add(c_id)
+
+                if rows or fetched_any_for_month:
+                    payload = {
+                        "month": m_key,
+                        "start_date": m_info["month_start"].strftime("%d-%m-%Y"),
+                        "end_date": m_info["month_end"].strftime("%d-%m-%Y"),
+                        "completed_chunks": sorted(completed_chunks),
+                        "columns": FINAL_COLUMNS,
+                        "rows": rows,
+                    }
+                    out_file.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+                    print(f"Saved {len(rows):,} total COCO split-item rows -> {out_file}")
+                else:
+                    print(f"No available COCO data for {m_key} on portal — skipped.")
 
             write_manifest()
         except Exception:
