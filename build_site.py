@@ -311,6 +311,16 @@ def campaign_payload(path):
     return {"names": names, "days": [[d, idx[n]] for d, n in days]}
 
 
+def clean_store_names(series, label):
+    """Store names as text. A blank or missing cell (NaN) is grouped as 'Unassigned' and counted in the log, so the store
+    list never mixes a missing value with names. A missing value there made sorted() fail."""
+    text = series.map(lambda v: "" if pd.isna(v) else str(v).strip())
+    blank = (text == "") | (text.str.lower() == "nan")
+    if blank.any():
+        print(f"Warning: {label}: {int(blank.sum())} row(s) have no store name; they are grouped as 'Unassigned'.")
+    return text.mask(blank, "Unassigned")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--history", required=True)
@@ -354,7 +364,7 @@ def main():
     if rat_raw is not None:
         ratings = rat_raw
         ratings["Date"] = pd.to_datetime(ratings["Date"])
-        ratings["Store Name"] = ratings["Store Name"].astype(str).str.strip()
+        ratings["Store Name"] = clean_store_names(ratings["Store Name"], "ratings")
         ratings["Brand Name"] = ratings["Brand Name"].astype(str).str.strip()
         ratings["Store Type"] = ratings["Store Type"].fillna("Unmapped").astype(str).str.strip()
         ratings["Region"] = ratings["Region"].fillna("Unmapped").astype(str).str.strip()
@@ -378,7 +388,7 @@ def main():
 
     hourly_frames = [f for f in [nh, lh] if f is not None]
     for f in [sales] + hourly_frames:
-        f["Store"] = f["Branch"]
+        f["Store"] = clean_store_names(f["Branch"], "sales" if f is sales else "hourly")
 
     # Store master: the latest real store type and region seen for each store.
     known = sales[sales["Store Type"] != "Unmapped"].sort_values("Date").groupby("Store").last()
