@@ -1,0 +1,43 @@
+name: Daily Zomato Order History Split Report (2 PM IST)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch-convert-and-email:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies & Chromium
+        run: |
+          pip install playwright beautifulsoup4 pandas openpyxl
+          playwright install chromium --with-deps
+
+      - name: Restore Zomato browser session cache
+        uses: actions/cache@v4
+        with:
+          path: zomato_chrome_profile
+          key: zomato-session-${{ github.run_id }}
+          restore-keys: |
+            zomato-session-
+
+      - name: Download, Convert & Email Split_Output.xlsx to mis3@frozenbottle.in
+        env:
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: xvfb-run --auto-servernum python zomato_order_history_daily.py
+
+      - name: Upload converted Excel & debug screenshots (if any)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zomato-split-report-${{ github.run_number }}
+          path: Zomato_Reports/
+          retention-days: 7
