@@ -1,0 +1,35 @@
+name: Daily 9 AM Morning Store Stock Alert
+
+on:
+  workflow_dispatch:
+
+jobs:
+  send-morning-stock-alert:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests pandas PyJWT gspread google-auth
+
+      - name: Run Morning Stock Alert
+        env:
+          API_KEY: ${{ secrets.API_KEY }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+          EMAIL_USER: ${{ secrets.EMAIL_USER }}
+          EMAIL_PASS: ${{ secrets.EMAIL_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_CC: ${{ secrets.EMAIL_CC }}
+          EMAIL_TO_MORNING_STOCK: ${{ secrets.EMAIL_TO_MORNING_STOCK }}
+          EMAIL_CC_MORNING_STOCK: ${{ secrets.EMAIL_CC_MORNING_STOCK }}
+        run: python morning_stock_alert.py
