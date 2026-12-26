@@ -2,10 +2,11 @@
 Top-of-Mail Brand Availability + Raw-Material Stock-Out Revenue Loss Email
 --------------------------------------------------------------------------
 Part A (Top of Email - Availability):
-  Reads item-level live availability from the 'Today' tab of the availability
-  workbook (Stock Avail % and Now == LIVE vs total tracked items) for COCO stores:
+  Reads live item status ('Now' == LIVE vs total tracked items) from the 'Today'
+  tab of the availability workbook for COCO stores and calculates
+  Availability % = In-Stock / Total Items:
     1. City-Level Availability by Brand
-    2. Store-Level Availability by Brand (Combined Overview)
+    2. Store-Level Availability by Brand (Combined Overview, with AM Name)
     3. Store-Level | Availability % | In-Stock / Items by Brand
 
 Part B (Stock-Out Raw Materials & Mapped Product Potential Revenue Loss):
@@ -231,12 +232,13 @@ def read_brand_availability(client, maps, now):
     """
     Reads the 'Today' tab of the availability workbook for COCO stores and builds:
       1. city_avail_df: City-level Availability % & In-Stock / Items by Brand
-      2. store_avail_wide_df: Store-level Availability % & In-Stock / Items by Brand
+      2. store_avail_wide_df: Store-level Availability % & In-Stock / Items by Brand (with AM Name)
       3. brand_store_tables: Per-brand DataFrames with columns
          ['Store Name', 'Availability %', 'In-Stock / Items'] sorted ascending
       4. avail_kpis: Summary metrics for Executive Insights
+    Availability % is calculated directly as In-Stock / Total Tracked Items.
     """
-    store_type, region_map, city_map, _, _, _, _, has_city = maps
+    store_type, region_map, city_map, am_map, _, _, _, has_city = maps
     coco_name_lookup = {
         norm_text(store): store
         for store, own in store_type.items()
@@ -259,7 +261,9 @@ def read_brand_availability(client, maps, now):
         return None
 
     store_i = col_idx("Store", "Store Name")
+    am_i = col_idx("AM", "AM Name")
     brand_i = col_idx("Brand")
+    item_id_i = col_idx("Item ID", "SKU", "SKU Code")
     item_i = col_idx("Item", "Item Name")
     date_i = col_idx("Biz Date", "Date")
     now_i = col_idx("Now")
@@ -267,15 +271,17 @@ def read_brand_availability(client, maps, now):
 
     missing = [
         name for name, idx in [
-            ("Store", store_i), ("Brand", brand_i),
-            ("Item", item_i), (ITEM_AVAIL_COL, avail_i)
+            ("Store", store_i), ("Brand", brand_i), ("Item", item_i)
         ] if idx is None
     ]
     if missing:
         raise ValueError(f"'{AVAILABILITY_ITEM_TAB}' tab missing columns: {missing}")
 
     today_str = get_business_day(now).strftime("%Y-%m-%d")
-    required_indices = [idx for idx in [store_i, brand_i, item_i, date_i, now_i, avail_i] if idx is not None]
+    required_indices = [
+        idx for idx in [store_i, am_i, brand_i, item_id_i, item_i, date_i, now_i, avail_i]
+        if idx is not None
+    ]
     max_i = max(required_indices)
 
     rows = []
@@ -296,21 +302,27 @@ def read_brand_availability(client, maps, now):
         if brand not in BRANDS:
             continue
 
-        avail = parse_percent(row[avail_i])
-        if avail is None:
+        now_val = str(row[now_i]).strip().upper() if now_i is not None else ""
+        avail = parse_percent(row[avail_i]) if avail_i is not None else None
+        if not now_val and avail is None:
             continue
 
-        now_val = str(row[now_i]).strip().upper() if now_i is not None else ""
-        is_in_stock = 1 if (now_val == "LIVE" or (not now_val and avail > 0)) else 0
+        sheet_am = str(row[am_i]).strip() if am_i is not None else ""
+        mapped_am = am_map.get(canonical_store, "")
+        am_name = mapped_am if (mapped_am and mapped_am != "Unmapped") else (sheet_am or "Unmapped")
+
+        is_in_stock = 1 if (now_val == "LIVE" or (not now_val and (avail or 0.0) > 0)) else 0
+        raw_item_id = str(row[item_id_i]).strip() if item_id_i is not None else ""
+        item_unique_key = f"ID::{raw_item_id}" if raw_item_id else f"NAME::{norm_text(item_name)}"
         biz_date = str(row[date_i]).strip() if date_i is not None else ""
 
         rows.append({
             "Biz Date": biz_date,
             "Store Name": canonical_store,
             "Store Key": store_key,
+            "AM": am_name,
             "Brand": brand,
-            "Item Key": norm_text(item_name),
-            "Availability %": avail,
+            "Item Unique Key": item_unique_key,
             "In Stock": is_in_stock,
         })
 
@@ -326,11 +338,8 @@ def read_brand_availability(client, maps, now):
 
     # Deduplicate at Store x Brand x Item level so In-Stock / Items counts unique items
     item_dedup = (
-        avail_df.groupby(["Store Name", "Store Key", "Brand", "Item Key"], as_index=False)
-        .agg({
-            "Availability %": "mean",
-            "In Stock": "max",
-        })
+        avail_df.groupby(["Store Name", "Store Key", "Brand", "Item Unique Key"], as_index=False)
+        .agg({"In Stock": "max", "AM": "first"})
     )
     geo_col = "City" if has_city else "Region"
     geo_map = city_map if has_city else region_map
@@ -339,10 +348,10 @@ def read_brand_availability(client, maps, now):
     def summarize_slice(df_slice):
         if df_slice.empty:
             return None, 0, 0
-        avg_avail = float(df_slice["Availability %"].mean())
         in_stk = int(df_slice["In Stock"].sum())
         tot_items = int(len(df_slice))
-        return avg_avail, in_stk, tot_items
+        avail_pct = (in_stk / tot_items) if tot_items > 0 else None
+        return avail_pct, in_stk, tot_items
 
     # 1. City-Level Availability by Brand
     city_rows = []
@@ -370,10 +379,10 @@ def read_brand_availability(client, maps, now):
     city_total["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
     city_avail_df = pd.concat([city_avail_df, pd.DataFrame([city_total])], ignore_index=True)
 
-    # 2. Store-Level Availability by Brand (Combined Wide Table)
+    # 2. Store-Level Availability by Brand (Combined Wide Table with AM Name)
     store_rows = []
-    for (st_name, geo_val), part in item_dedup.groupby(["Store Name", geo_col], dropna=False):
-        row = {"Store Name": st_name, geo_col: geo_val}
+    for (st_name, geo_val, am_val), part in item_dedup.groupby(["Store Name", geo_col, "AM"], dropna=False):
+        row = {"Store Name": st_name, geo_col: geo_val, "AM": am_val}
         for brand in BRANDS:
             b_part = part[part["Brand"] == brand]
             av, ins, tot = summarize_slice(b_part)
@@ -385,7 +394,7 @@ def read_brand_availability(client, maps, now):
         store_rows.append(row)
 
     store_avail_wide_df = pd.DataFrame(store_rows).sort_values("Overall Avail %", ascending=True, na_position="last")
-    store_total = {"Store Name": "TOTAL", geo_col: ""}
+    store_total = {"Store Name": "TOTAL", geo_col: "", "AM": ""}
     for brand in BRANDS:
         b_all = item_dedup[item_dedup["Brand"] == brand]
         av, ins, tot = summarize_slice(b_all)
@@ -429,8 +438,8 @@ def read_brand_availability(client, maps, now):
 
     avail_kpis["Overall"] = {"avail": ov_av, "in_stock": ov_ins, "total": ov_tot}
     log.info(
-        "Loaded brand availability for %s COCO stores (%s/%s items live overall)",
-        item_dedup["Store Name"].nunique(), ov_ins, ov_tot
+        "Loaded brand availability for %s COCO stores (%s/%s items live overall = %.1f%%)",
+        item_dedup["Store Name"].nunique(), ov_ins, ov_tot, (ov_av or 0.0) * 100.0
     )
     return city_avail_df, store_avail_wide_df, brand_store_tables, avail_kpis
 
@@ -1445,7 +1454,6 @@ def send_report(
     tot = brand_table[brand_table["Brand"] == "TOTAL"].iloc[0]
     impacted_stores = int(tot["Impacted Stores"])
     stockout_rm_instances = int(tot["Stock-Out RMs"])
-    mapped_prod_instances = int(tot["Mapped Products"])
     total_3w_sales = float(tot["3W Total Sales"])
     total_potential_loss = float(tot["Potential Loss (Avg 3W)"])
 
@@ -1455,7 +1463,6 @@ def send_report(
     )
     geo_heading = "City Level" if has_city else "Region Level"
 
-    # Render side-by-side Brand Store Availability tables (Store Name | Availability % | In-Stock / Items)
     brand_cards_html = []
     for brand in BRANDS:
         b_tbl = brand_store_avail_tables.get(brand, pd.DataFrame())
@@ -1481,14 +1488,14 @@ def send_report(
 
     body = f"""
     <div style="font-family:Arial;background:#f4f6f9;padding:20px;color:#222">
-      <h1 style="color:#1f4e78">📊 Availability & Raw-Material Stock-Out Revenue Loss</h1>
+      <h1 style="color:#1f4e78">📊 Availability &amp; Raw-Material Stock-Out Revenue Loss</h1>
       <p>Business date: <b>{get_business_day(now).strftime('%d %b %Y')}</b>
       | Snapshot time: <b>{now.strftime('%I:%M %p')}</b></p>
 
       <div style="background:#fff;padding:16px;border-radius:8px;margin-bottom:18px">
         <h2>Executive Insights</h2>
         <p>
-          <b>Live Menu Availability ({ITEM_AVAIL_COL}):</b> {format_pct(ov_avail.get('avail'))}
+          <b>Live Menu Availability (In-Stock / Items):</b> {format_pct(ov_avail.get('avail'))}
           ({ov_avail.get('in_stock', 0)} / {ov_avail.get('total', 0)} items) &nbsp;|&nbsp;
           <b>COCO Stores with RM Stock-Out:</b> {impacted_stores} / {total_coco_stores} &nbsp;|&nbsp;
           <b>Stock-Out RM Instances:</b> {stockout_rm_instances}<br/>
@@ -1507,7 +1514,7 @@ def send_report(
 
       <h2>1. {geo_heading} Availability by Brand</h2>
       <p style="font-size:12px;color:#555">
-        COCO stores from '{AVAILABILITY_ITEM_TAB}' tab ({ITEM_AVAIL_COL} &amp; In-Stock / Tracked Items), sorted lowest availability first.
+        COCO stores from '{AVAILABILITY_ITEM_TAB}' tab (Availability % = In-Stock / Tracked Items), sorted lowest availability first.
       </p>
       <div style="overflow-x:auto;">
         {render_html_table(city_avail_df)}
@@ -1516,7 +1523,7 @@ def send_report(
 
       <h2>2. Store-Level Availability by Brand (Combined Overview)</h2>
       <p style="font-size:12px;color:#555">
-        Side-by-side Frozen Bottle and Madno availability &amp; in-stock item counts across all COCO stores.
+        Side-by-side Frozen Bottle and Madno availability &amp; in-stock item counts across all COCO stores (with Area Manager).
       </p>
       <div style="overflow-x:auto;">
         {render_html_table(store_avail_wide_df)}
