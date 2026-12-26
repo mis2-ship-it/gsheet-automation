@@ -11,16 +11,13 @@ Daily 9:00 AM IST Store Raw-Material Low Stock & Product Stock-Out Email
      - LESS STOCK   : 0 < Current Stock <= Rista Min/Reorder Level OR
                       Days of Stock Cover <= LOW_STOCK_DAYS (default 2.0 days)
 4. Identifies Stock-Out Products at each store:
-     - Finished products whose mapped BOM raw material has Current Stock <= 0
+     - Active finished products whose mapped BOM raw material has Current Stock <= 0
      - Cross-checked against live Rista POS sold-out items (GET /v1/items/soldout)
-5. Sends an executive HTML email report at 9:00 AM IST.
+5. Sends an executive HTML email report ONLY to ops.all@frozenbottle.in.
 
 Required GitHub Actions secrets:
   API_KEY, SECRET_KEY, GOOGLE_CREDENTIALS,
   EMAIL_USER, EMAIL_PASS
-Optional:
-  EMAIL_TO_MORNING_STOCK (falls back to EMAIL_TO)
-  EMAIL_CC_MORNING_STOCK (falls back to EMAIL_CC)
 """
 
 import os
@@ -46,6 +43,7 @@ from google.oauth2.service_account import Credentials
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("morning_stock_alert")
 
+RECIPIENT_EMAIL = "ops.all@frozenbottle.in"
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
 STOCK_BATCH_SIZE = 100
@@ -352,11 +350,98 @@ def get_coco_branches(store_type, sheet_branch_codes):
     return coco_branches
 
 
+def extract_stock_entries(payload, requested_skus):
+    """
+    Normalizes all Rista /v1/inventory/item/stock response shapes into a list of
+    (sku, current_qty, min_stock) tuples.
+    """
+    requested_set = set(requested_skus)
+    qty_fields = (
+        "quantity", "stock", "stockQuantity", "stockQty", "stockInHand",
+        "inStock", "onHand", "currentStock", "closingStock", "closingBalance",
+        "availableStock", "availableQuantity", "balance", "qty"
+    )
+    sku_fields = ("skuCode", "sku", "itemCode", "materialSkuCode", "code")
+    min_fields = ("minStock", "minimumStock", "reorderLevel", "reorderPoint", "parLevel", "minQuantity")
+
+    def parse_item_dict(entry, fallback_sku=""):
+        sku = fallback_sku
+        for sf in sku_fields:
+            if entry.get(sf) is not None and str(entry.get(sf)).strip():
+                sku = str(entry.get(sf)).strip()
+                break
+        if not sku:
+            return None
+
+        raw_qty = None
+        for qf in qty_fields:
+            if qf in entry and entry[qf] is not None and not isinstance(entry[qf], (dict, list)):
+                raw_qty = entry[qf]
+                break
+
+        # Fallback: sum batch-level quantities if top-level quantity is nested in batches
+        if raw_qty is None:
+            for batch_key in ("batches", "batchDetails", "stockBatches"):
+                if isinstance(entry.get(batch_key), list):
+                    raw_qty = sum(
+                        parse_float(b.get("quantity") or b.get("stock") or b.get("qty"), 0.0)
+                        for b in entry[batch_key] if isinstance(b, dict)
+                    )
+                    break
+
+        if raw_qty is None:
+            return None
+
+        branch_min = 0.0
+        for mf in min_fields:
+            if entry.get(mf) is not None:
+                val = parse_float(entry.get(mf), 0.0)
+                if val > 0:
+                    branch_min = val
+                    break
+
+        return sku, parse_float(raw_qty, 0.0), branch_min
+
+    results = []
+
+    # Unwrap common top-level envelopes
+    container = payload
+    if isinstance(payload, dict):
+        for env_key in ("data", "items", "stocks", "stock", "inventory", "records"):
+            if env_key in payload and payload[env_key] is not None:
+                container = payload[env_key]
+                break
+        if isinstance(container, dict):
+            for nested_key in ("items", "stocks", "stock", "records"):
+                if nested_key in container and isinstance(container[nested_key], (list, dict)):
+                    container = container[nested_key]
+                    break
+
+    if isinstance(container, list):
+        for entry in container:
+            if isinstance(entry, dict):
+                parsed = parse_item_dict(entry)
+                if parsed is not None:
+                    results.append(parsed)
+    elif isinstance(container, dict):
+        # Handle map keyed directly by skuCode: {"101": 25.0} or {"101": {"quantity": 25.0}}
+        for k, v in container.items():
+            k_str = str(k).strip()
+            if k_str in requested_set or isinstance(v, (int, float, dict)):
+                if isinstance(v, dict):
+                    parsed = parse_item_dict(v, fallback_sku=k_str)
+                    if parsed is not None:
+                        results.append(parsed)
+                elif v is not None and not isinstance(v, list):
+                    results.append((k_str, parse_float(v, 0.0), 0.0))
+
+    return results
+
+
 def fetch_stock_chunk_safe(branch_code, branch_name, chunk, bad_skus, state_lock, state_flags):
     """
-    Fetches live stock for all requested raw material SKUs at a branch.
-    Returns all stock rows (both 0 stock and positive stock) so Less-Stock
-    and Out-of-Stock thresholds can be evaluated accurately.
+    Fetches live stock for requested raw material SKUs at a branch.
+    Only returns actual parsed stock entries (never fabricates 0.0 for unassigned SKUs).
     """
     with state_lock:
         filtered = [s for s in chunk if s not in bad_skus]
@@ -397,55 +482,25 @@ def fetch_stock_chunk_safe(branch_code, branch_name, chunk, bad_skus, state_lock
         right = fetch_stock_chunk_safe(branch_code, branch_name, filtered[mid:], bad_skus, state_lock, state_flags)
         return left + right
 
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        items = payload.get("data") or payload.get("items") or payload.get("stocks") or []
-    else:
-        items = []
+    with state_lock:
+        if not state_flags["logged_sample"]:
+            log.info(
+                "Sample /v1/inventory/item/stock response (branch=%s): %s",
+                branch_code, json.dumps(payload, ensure_ascii=False)[:600]
+            )
+            state_flags["logged_sample"] = True
 
+    parsed_entries = extract_stock_entries(payload, filtered)
     out_rows = []
-    returned_skus = set()
-    for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        sku = str(entry.get("skuCode") or entry.get("itemCode") or "").strip()
-        if not sku:
-            continue
-        returned_skus.add(sku)
-        raw_qty = None
-        for field in ("quantity", "stockQuantity", "stockQty", "currentStock", "closingStock", "availableStock"):
-            if field in entry and entry[field] is not None:
-                raw_qty = entry[field]
-                break
-        qty = parse_float(raw_qty, default=0.0)
-
-        branch_min = 0.0
-        for min_field in ("minStock", "minimumStock", "reorderLevel", "reorderPoint", "parLevel"):
-            if entry.get(min_field) is not None:
-                val = parse_float(entry.get(min_field), 0.0)
-                if val > 0:
-                    branch_min = val
-                    break
-
+    for sku, qty, branch_min in parsed_entries:
         out_rows.append({
             "branchCode": branch_code,
             "branchName": branch_name,
             "RM SKU": sku,
             "Current Stock": qty,
             "Branch Min Stock": branch_min,
+            "In Store Catalog": True,
         })
-
-    # Active BOM raw materials omitted from stock response have 0 stock
-    for sku in filtered:
-        if sku not in returned_skus:
-            out_rows.append({
-                "branchCode": branch_code,
-                "branchName": branch_name,
-                "RM SKU": sku,
-                "Current Stock": 0.0,
-                "Branch Min Stock": 0.0,
-            })
     return out_rows
 
 
@@ -455,7 +510,7 @@ def fetch_all_branch_stock(coco_branches, bom_df):
 
     bad_skus = set()
     state_lock = threading.Lock()
-    state_flags = {"logged_400": False}
+    state_flags = {"logged_400": False, "logged_sample": False}
 
     def worker(code, name):
         rows = []
@@ -474,7 +529,19 @@ def fetch_all_branch_stock(coco_branches, bom_df):
     if bad_skus:
         log.info("Skipped %s rejected SKUs during stock lookup: %s", len(bad_skus), sorted(bad_skus))
 
+    if not all_rows:
+        raise RuntimeError(
+            "Rista /v1/inventory/item/stock returned 0 parseable stock rows across all COCO stores. "
+            "Check the logged 'Sample /v1/inventory/item/stock response' line above."
+        )
+
     stock_df = pd.DataFrame(all_rows).drop_duplicates(subset=["branchCode", "RM SKU"], keep="first")
+    positive_cnt = int((stock_df["Current Stock"] > 0).sum())
+    zero_cnt = int((stock_df["Current Stock"] <= 0).sum())
+    log.info(
+        "Parsed %s store-RM stock records across %s stores (In-Stock >0: %s | Zero/Neg <=0: %s)",
+        len(stock_df), stock_df["branchName"].nunique(), positive_cnt, zero_cnt
+    )
     return stock_df
 
 
@@ -651,10 +718,10 @@ def fetch_last_3_weeks_product_sales(coco_branches, maps, now):
     return agg
 
 
-def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df, maps):
+def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df, maps, coco_branches):
     """
     Classifies raw materials per COCO store into OUT OF STOCK vs LESS STOCK,
-    and identifies all finished products that are stock-out due to missing
+    and identifies finished products that are stock-out due to missing
     raw materials (and/or marked Sold Out on POS).
     """
     _, region_map, city_map, am_map, _, _, _, has_city = maps
@@ -663,6 +730,7 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
 
     # 1. Estimate daily RM consumption per store from 3-week product sales * Recipe Qty
     rm_usage_map = {}
+    active_store_products = set()
     if not prod_sales_df.empty:
         sales_by_sku = {}
         sales_by_key = {}
@@ -671,15 +739,16 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
             b = r["branchName"]
             if r["Product SKU"]:
                 sales_by_sku[(b, r["Product SKU"])] = sales_by_sku.get((b, r["Product SKU"]), 0.0) + r["Avg Daily Units"]
+                active_store_products.add((b, r["Product SKU"]))
             if r["Product Key"]:
                 sales_by_key[(b, r["Product Key"])] = sales_by_key.get((b, r["Product Key"]), 0.0) + r["Avg Daily Units"]
+                active_store_products.add((b, r["Product Key"]))
             if r["Product Long Key"] and r["Product Long Key"] != r["Product Key"]:
                 sales_by_key[(b, r["Product Long Key"])] = sales_by_key.get((b, r["Product Long Key"]), 0.0) + r["Avg Daily Units"]
             if r["Product Alnum"]:
                 sales_by_alnum[(b, r["Product Alnum"])] = sales_by_alnum.get((b, r["Product Alnum"]), 0.0) + r["Avg Daily Units"]
 
-        stores = stock_df["branchName"].unique().tolist()
-        for store in stores:
+        for store in coco_branches.values():
             for _, b_row in bom_df.iterrows():
                 r_qty = float(b_row["Recipe Qty"] or 0.0)
                 if r_qty <= 0:
@@ -694,6 +763,23 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
                 if units > 0:
                     key = (store, b_row["RM SKU"])
                     rm_usage_map[key] = rm_usage_map.get(key, 0.0) + (units * r_qty)
+
+    # Also include actively consumed RMs omitted from stock_df (0 stock in store)
+    existing_pairs = set(zip(stock_df["branchName"], stock_df["RM SKU"]))
+    code_by_name = {name: code for code, name in coco_branches.items()}
+    missing_active_rows = []
+    for (store, rm_sku), daily_use in rm_usage_map.items():
+        if daily_use > 0 and (store, rm_sku) not in existing_pairs:
+            missing_active_rows.append({
+                "branchCode": code_by_name.get(store, ""),
+                "branchName": store,
+                "RM SKU": rm_sku,
+                "Current Stock": 0.0,
+                "Branch Min Stock": 0.0,
+                "In Store Catalog": False,
+            })
+    if missing_active_rows:
+        stock_df = pd.concat([stock_df, pd.DataFrame(missing_active_rows)], ignore_index=True)
 
     # 2. Enrich stock_df with RM metadata and classify OUT OF STOCK vs LESS STOCK
     rm_meta = (
@@ -755,7 +841,7 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
             .reset_index(drop=True)
         )
 
-    # 3. Build Stock-Out Products per store (products mapped to OUT OF STOCK raw materials + POS sold-out check)
+    # 3. Build Stock-Out Products per store (active store products mapped to OUT OF STOCK RMs + POS sold-out)
     pos_so_skus = set()
     pos_so_keys = set()
     if not pos_soldout_df.empty:
@@ -767,7 +853,6 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
 
     oos_rm_df = rm_alerts_df[rm_alerts_df["Alert Status"] == "OUT OF STOCK"] if not rm_alerts_df.empty else pd.DataFrame()
 
-    # Sales lookup for brand & avg daily sales
     sales_lookup_sku = {}
     sales_lookup_key = {}
     if not prod_sales_df.empty:
@@ -786,19 +871,29 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
             bom_df, on="RM SKU", how="inner"
         )
         grouped_prods = store_oos_bom.groupby(
-            ["Store Name", geo_col, "AM", "Product SKU", "Product Name", "Product Key", "Product Category", "Product Brand"],
+            ["Store Name", geo_col, "AM", "Product Name", "Product Key"],
             dropna=False,
             as_index=False
         ).agg({
-            "Raw Material": lambda s: ", ".join(sorted(set(x for x in s if x)))
+            "Product SKU": "first",
+            "Product Category": "first",
+            "Product Brand": "first",
+            "Raw Material": lambda s: ", ".join(sorted(set(x for x in s if x))),
         })
 
         for _, pr in grouped_prods.iterrows():
             store = pr["Store Name"]
             p_sku = pr["Product SKU"]
             p_key = pr["Product Key"]
-            seen_store_prods.add((store, p_sku, p_key))
 
+            is_pos_so = ((store, p_sku) in pos_so_skus) or ((store, p_key) in pos_so_keys)
+            is_sold_at_store = ((store, p_sku) in active_store_products) or ((store, p_key) in active_store_products)
+
+            # Skip products that this store neither sells nor lists as Sold Out on POS
+            if active_store_products and not is_sold_at_store and not is_pos_so:
+                continue
+
+            seen_store_prods.add((store, p_key))
             matches = sales_lookup_sku.get((store, p_sku)) or sales_lookup_key.get((store, p_key)) or []
             if matches:
                 brand = matches[0]["Brand"]
@@ -809,7 +904,6 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
                 avg_daily_sales = 0.0
                 cat = pr["Product Category"]
 
-            is_pos_so = ((store, p_sku) in pos_so_skus) or ((store, p_key) in pos_so_keys)
             pos_label = "Marked Sold Out on POS" if is_pos_so else "Live on POS (Action Needed)"
 
             prod_rows.append({
@@ -831,8 +925,9 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
             store = p["branchName"]
             p_sku = p["Product SKU"]
             p_key = p["Product Key"]
-            if (store, p_sku, p_key) in seen_store_prods:
+            if (store, p_key) in seen_store_prods:
                 continue
+            seen_store_prods.add((store, p_key))
             matches = sales_lookup_sku.get((store, p_sku)) or sales_lookup_key.get((store, p_key)) or []
             brand = matches[0]["Brand"] if matches else "Frozen Bottle"
             avg_daily_sales = sum(float(m["Avg Daily Sales"]) for m in matches) if matches else 0.0
@@ -857,7 +952,7 @@ def analyze_morning_stock_alerts(stock_df, bom_df, prod_sales_df, pos_soldout_df
         ).reset_index(drop=True)
 
     # 4. Store-Wise Executive Summary Table
-    all_coco_stores = sorted(stock_df["branchName"].unique().tolist())
+    all_coco_stores = sorted(coco_branches.values())
     store_summary_rows = []
     for store in all_coco_stores:
         s_rm = rm_alerts_df[rm_alerts_df["Store Name"] == store] if not rm_alerts_df.empty else pd.DataFrame()
@@ -1015,10 +1110,6 @@ def send_morning_email(
 ):
     user = os.environ["EMAIL_USER"]
     password = os.environ["EMAIL_PASS"]
-    to_email = os.getenv("EMAIL_TO_MORNING_STOCK") or os.getenv("EMAIL_TO", "")
-    cc_email = os.getenv("EMAIL_CC_MORNING_STOCK") or os.getenv("EMAIL_CC", "")
-    if not to_email.strip():
-        raise ValueError("Set EMAIL_TO_MORNING_STOCK or EMAIL_TO for the Morning Stock Alert email")
 
     oos_rm_count = int((rm_alerts_df["Alert Status"] == "OUT OF STOCK").sum()) if not rm_alerts_df.empty else 0
     low_rm_count = int((rm_alerts_df["Alert Status"] == "LESS STOCK").sum()) if not rm_alerts_df.empty else 0
@@ -1029,7 +1120,6 @@ def send_morning_email(
     so_prod_count = len(stockout_products_df)
     at_risk_sales = float(stockout_products_df["Avg Daily Sales (3W)"].sum()) if not stockout_products_df.empty else 0.0
 
-    # Cap detailed tables in email body for readability while keeping full store summary
     rm_detail_view = rm_alerts_df.head(80)
     prod_detail_view = stockout_products_df.head(80)
 
@@ -1088,18 +1178,15 @@ def send_morning_email(
 
     msg = MIMEMultipart("alternative")
     msg["From"] = user
-    msg["To"] = to_email
-    if cc_email:
-        msg["Cc"] = cc_email
+    msg["To"] = RECIPIENT_EMAIL
     msg["Subject"] = f"🌅 Morning Store Stock Alert (Low Stock & Stock-Out Products) - {get_business_day(now).strftime('%d %b %Y')}"
     msg.attach(MIMEText(body, "html", "utf-8"))
 
-    recipients = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
         server.starttls()
         server.login(user, password)
-        server.sendmail(user, recipients, msg.as_string())
-    log.info("Morning Stock Alert email sent to %s", ", ".join(recipients))
+        server.sendmail(user, [RECIPIENT_EMAIL], msg.as_string())
+    log.info("Morning Stock Alert email sent exclusively to %s", RECIPIENT_EMAIL)
 
 
 def run_morning_stock_alert():
@@ -1117,7 +1204,7 @@ def run_morning_stock_alert():
     prod_sales_df = fetch_last_3_weeks_product_sales(coco_branches, maps, now)
 
     store_summary_df, rm_alerts_df, stockout_products_df, rm_rollup_df, _ = analyze_morning_stock_alerts(
-        stock_df, bom_df, prod_sales_df, pos_soldout_df, maps
+        stock_df, bom_df, prod_sales_df, pos_soldout_df, maps, coco_branches
     )
 
     log.info(
