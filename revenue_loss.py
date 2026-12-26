@@ -1,24 +1,22 @@
 """
-Top-of-Mail Brand Availability + Raw-Material Stock-Out Revenue Loss Email
+Top-of-Mail Brand Availability + Finished Product Stock-Outs +
+Zero Stock on Hold Raw Materials Revenue Loss Email
 --------------------------------------------------------------------------
-Part A (Top of Email - Availability):
-  Reads live item status ('Now' == LIVE vs total tracked items) from the 'Today'
-  tab of the availability workbook for COCO stores and calculates
-  Availability % = In-Stock / Total Items:
-    1. City-Level Availability by Brand
-    2. Store-Level Availability by Brand (Combined Overview, with AM Name)
-    3. Store-Level | Availability % | In-Stock / Items by Brand
+Part A (Top of Email - Live Menu Availability from Google Sheet 'Today'):
+  1. City-Level Availability by Brand (Availability % = In-Stock / Items)
+  2. Store-Level Availability by Brand (Combined Overview, with AM Name)
+  3. Store-Level | Availability % | In-Stock / Items by Brand
 
-Part B (Stock-Out Raw Materials & Mapped Product Potential Revenue Loss):
-  1. Fetches BOM / recipe mappings from Rista GET /v1/inventory/items
-     (Raw Material SKU -> Finished Product SKUs).
-  2. Fetches actual store-level inventory ledgers via Rista
-     GET /v1/inventory/item/activity/page (Today live Closing Stock with
-     Yesterday carry-forward + Last Week Sales Qty) and flags only moving
-     raw materials (LW Sales Qty > 0) with Live Stock <= 0 at each COCO store.
-  3. Fetches last 3 weeks' sales (LW -7d, L2W -14d, L3W -21d) of those mapped
-     finished products via Rista GET /v1/sales/page (Closed, COCO;
-     Net Sales = item_netDiscountAmount + item_netAmount).
+Part B (Stock-Out Finished Products from Rista POS /v1/items/soldout):
+  - Fetches finished products marked Sold Out / Stock-Out per COCO store
+    and calculates their last 3 weeks' sales (LW, L2W, L3W) & Avg 3W Loss.
+
+Part C (Zero Stock on Hold Raw Materials -> Mapped Products 3W Sales):
+  - Fetches store-level inventory ledgers via GET /v1/inventory/item/activity/page
+    (Today live Closing Stock with Yesterday carry-forward + Last Week Sales Qty).
+  - Excludes negative stock (< 0, pending GRN/variance) and non-moving items (LW Sales Qty <= 0).
+  - Flags only moving raw materials with exact Zero Stock on Hold (Live Stock == 0),
+    maps them to finished products via Rista BOM recipes, and calculates 3W sales loss.
 
 Required GitHub Actions secrets:
   API_KEY, SECRET_KEY, GOOGLE_CREDENTIALS,
@@ -399,7 +397,7 @@ def read_brand_availability(client, maps, now):
     store_total["Overall In-Stock / Items"] = f"{ov_ins} / {ov_tot}" if ov_tot > 0 else "-"
     store_avail_wide_df = pd.concat([store_avail_wide_df, pd.DataFrame([store_total])], ignore_index=True)
 
-    # 3. Per-Brand Store Level | Availability % | In-Stock / Items (Reference Layout)
+    # 3. Per-Brand Store Level | Availability % | In-Stock / Items
     brand_store_tables = {}
     avail_kpis = {}
     for brand in BRANDS:
@@ -439,10 +437,11 @@ def read_brand_availability(client, maps, now):
     return city_avail_df, store_avail_wide_df, brand_store_tables, avail_kpis
 
 
-def fetch_bom_mapping():
+def fetch_inventory_and_bom():
     """
-    Fetches Rista inventory items and flattens bomVariants -> materials into a
-    Raw Material SKU -> Finished Product mapping table.
+    Fetches Rista /v1/inventory/items and returns:
+      - bom_df: Raw Material SKU -> Finished Product mapping table
+      - product_catalog: Finished Product metadata lookup by SKU
     """
     all_items = []
     last_key = None
@@ -474,16 +473,30 @@ def fetch_bom_mapping():
         raise ValueError("Rista /v1/inventory/items returned no items")
 
     inactive_statuses = {"inactive", "deleted", "archived"}
-
     item_catalog = {}
+    product_catalog = {}
+
     for it in all_items:
         sku = str(it.get("skuCode") or it.get("itemCode") or "").strip()
-        if sku:
-            item_catalog[sku] = {
-                "name": str(it.get("name") or it.get("shortName") or it.get("longName") or sku).strip(),
-                "category": str(it.get("categoryName") or "Uncategorized").strip() or "Uncategorized",
-                "unit": str(it.get("measuringUnit") or it.get("uom") or "").strip(),
-                "status": str(it.get("status") or "").strip().lower(),
+        if not sku:
+            continue
+        status = str(it.get("status") or "").strip().lower()
+        name = str(it.get("shortName") or it.get("name") or it.get("longName") or sku).strip()
+        cat = str(it.get("categoryName") or "Uncategorized").strip() or "Uncategorized"
+        unit = str(it.get("measuringUnit") or it.get("uom") or "").strip()
+        brand = normalize_brand(it.get("brandName") or "")
+
+        item_catalog[sku] = {
+            "name": name,
+            "category": cat,
+            "unit": unit,
+            "status": status,
+        }
+        if status not in inactive_statuses:
+            product_catalog[sku] = {
+                "Product Name": name,
+                "Category": cat,
+                "Brand": brand if brand in BRANDS else "",
             }
 
     bom_rows = []
@@ -498,7 +511,7 @@ def fetch_bom_mapping():
         ).strip()
         parent_long = str(parent.get("longName") or parent_name).strip()
         parent_cat = str(parent.get("categoryName") or "Uncategorized").strip() or "Uncategorized"
-        parent_brand = str(parent.get("brandName") or "").strip()
+        parent_brand = normalize_brand(parent.get("brandName") or "")
 
         variants = parent.get("bomVariants") or []
         if not variants and parent.get("materials"):
@@ -555,7 +568,7 @@ def fetch_bom_mapping():
         "Loaded %s BOM links mapping %s raw materials to %s finished products",
         len(bom_df), bom_df["RM SKU"].nunique(), bom_df["Product Name"].nunique()
     )
-    return bom_df
+    return bom_df, product_catalog
 
 
 def get_coco_branches(store_type, sheet_branch_codes):
@@ -662,13 +675,17 @@ def fetch_activity_page_for_branch_day(branch_code, branch_name, day_str):
     return rows
 
 
-def fetch_stockout_raw_materials(coco_branches, bom_df, now):
+def fetch_zero_stock_on_hold_raw_materials(coco_branches, bom_df, now):
     """
-    Fetches actual store-level inventory ledgers via GET /v1/inventory/item/activity/page:
+    Fetches store-level inventory ledgers via GET /v1/inventory/item/activity/page:
       - Today (business_day)       : Live intraday Closing Stock
       - Yesterday (business_day-1d): Carry-forward Closing Stock for items with no movement yet today
-      - Last Week (business_day-7d): Last Week Sales Qty (excludes unassigned / non-moving SKUs)
-    Returns ONLY moving raw materials (LW Sales Qty > 0) with Live Stock <= 0 at each store.
+      - Last Week (business_day-7d): Last Week Sales Qty (excludes non-moving SKUs)
+
+    CRITICAL RULE:
+      - Negative Stock (Live Stock < 0, due to unpunched GRN / recipe variance) is EXCLUDED.
+      - Only moving raw materials (LW Sales Qty > 0) with exact Zero Stock on Hold
+        (round(Live Stock, 2) == 0) are returned.
     """
     business_day = get_business_day(now)
     today_str = business_day.strftime("%Y-%m-%d")
@@ -676,7 +693,7 @@ def fetch_stockout_raw_materials(coco_branches, bom_df, now):
     lw_str = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
 
     log.info(
-        "Fetching /v1/inventory/item/activity/page across %s COCO stores for Live Stock (%s, carry-forward %s) & LW Sales Qty (%s)...",
+        "Fetching /v1/inventory/item/activity/page across %s COCO stores for Stock on Hold (%s, carry-forward %s) & LW Sales Qty (%s)...",
         len(coco_branches), today_str, yest_str, lw_str
     )
 
@@ -743,7 +760,7 @@ def fetch_stockout_raw_materials(coco_branches, bom_df, now):
     )
 
     if merged.empty:
-        return pd.DataFrame(columns=["branchCode", "branchName", "RM SKU", "Current Stock"])
+        return pd.DataFrame(columns=["branchCode", "branchName", "RM SKU", "Stock on Hold"]), 0
 
     merged["Has Today Activity"] = merged["Has Today Activity"].fillna(False)
     merged["Yest Closing Stock"] = merged["Yest Closing Stock"].fillna(0.0)
@@ -752,22 +769,25 @@ def fetch_stockout_raw_materials(coco_branches, bom_df, now):
     ).fillna(0.0)
     merged["LW Sales Qty"] = merged["LW Sales Qty"].fillna(0.0)
 
-    # Keep only moving store-RM pairs (LW Sales Qty > 0) where Live Stock <= 0
     moving = merged[merged["LW Sales Qty"].round(2) > 0].copy()
-    stockout_df = moving[moving["Live Stock"].round(2) <= 0][
+    neg_stock_count = int((moving["Live Stock"].round(2) < 0).sum())
+
+    # Only exact Zero Stock on Hold (== 0); negative stock (< 0) is excluded
+    zero_soh_df = moving[moving["Live Stock"].round(2) == 0][
         ["branchCode", "branchName", "RM SKU", "Live Stock"]
-    ].rename(columns={"Live Stock": "Current Stock"}).drop_duplicates(
+    ].rename(columns={"Live Stock": "Stock on Hold"}).drop_duplicates(
         subset=["branchCode", "RM SKU"], keep="first"
     ).reset_index(drop=True)
 
     log.info(
-        "Moving store-RM pairs=%s | Stock-out RM instances (Live Stock <= 0)=%s (%s unique SKUs across %s COCO stores)",
+        "Moving store-RM pairs=%s | Zero Stock on Hold (==0)=%s (%s unique SKUs across %s COCO stores) | Negative Stock (<0, excluded)=%s",
         len(moving),
-        len(stockout_df),
-        stockout_df["RM SKU"].nunique() if not stockout_df.empty else 0,
-        stockout_df["branchName"].nunique() if not stockout_df.empty else 0,
+        len(zero_soh_df),
+        zero_soh_df["RM SKU"].nunique() if not zero_soh_df.empty else 0,
+        zero_soh_df["branchName"].nunique() if not zero_soh_df.empty else 0,
+        neg_stock_count,
     )
-    return stockout_df
+    return zero_soh_df, neg_stock_count
 
 
 def fetch_branch_sales_page(branch_code, day):
@@ -944,16 +964,201 @@ def fetch_last_3_weeks_sales(coco_branches, maps, now):
     return sales_agg
 
 
-def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
+def fetch_pos_stockout_products(coco_branches, product_catalog, sales_agg, maps, now):
     """
-    Links Store Stock-Out Raw Materials -> BOM Mapped Finished Products -> 3W Sales.
+    Fetches actual Stock-Out Finished Products from Rista POS (GET /v1/items/soldout)
+    across all COCO stores and pairs them with their last 3 weeks' sales (LW, L2W, L3W).
+    """
+    _, region_map, city_map, am_map, _, brand_map, _, has_city = maps
+    geo_col = "City" if has_city else "Region"
+    geo_map = city_map if has_city else region_map
+    today_str = get_business_day(now).strftime("%Y-%m-%d")
+
+    log.info("Fetching Stock-Out Finished Products via /v1/items/soldout across %s COCO stores...", len(coco_branches))
+
+    def fetch_soldout_branch(code, name):
+        rows = []
+        last_key = None
+        seen_keys = set()
+        while True:
+            params = {"branch": code, "day": today_str}
+            if last_key:
+                params["lastKey"] = last_key
+            try:
+                payload = api_request_with_retry("GET", "https://api.ristaapps.com/v1/items/soldout", params=params, timeout=30)
+            except requests.HTTPError:
+                break
+            if isinstance(payload, list):
+                batch = payload
+            elif isinstance(payload, dict):
+                batch = payload.get("data") or payload.get("items") or payload.get("soldOutItems") or []
+            else:
+                batch = []
+
+            for it in batch:
+                if not isinstance(it, dict):
+                    continue
+                sku = str(it.get("skuCode") or it.get("itemCode") or "").strip()
+                item_name = str(it.get("shortName") or it.get("name") or it.get("longName") or sku).strip()
+                cat = str(it.get("categoryName") or "").strip()
+                channel = str(it.get("channel") or "").strip().upper()
+                brand = brand_map.get(channel) or normalize_brand(it.get("brandName") or "")
+                if sku or item_name:
+                    rows.append({
+                        "Store Name": name,
+                        "Product SKU": sku,
+                        "Product Name": item_name,
+                        "Product Key": norm_text(item_name),
+                        "Sheet Category": cat,
+                        "Raw Brand": brand if brand in BRANDS else "",
+                    })
+
+            next_key = payload.get("lastKey") if isinstance(payload, dict) else None
+            if not next_key or next_key in seen_keys or not batch:
+                break
+            seen_keys.add(next_key)
+            last_key = next_key
+        return rows
+
+    soldout_rows = []
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        futures = [pool.submit(fetch_soldout_branch, code, name) for code, name in coco_branches.items()]
+        for f in as_completed(futures):
+            soldout_rows.extend(f.result())
+
+    if not soldout_rows:
+        log.info("No finished products marked Stock-Out in /v1/items/soldout today.")
+        return pd.DataFrame(), pd.DataFrame(), 0, 0.0
+
+    so_df = pd.DataFrame(soldout_rows).drop_duplicates(subset=["Store Name", "Product SKU", "Product Key"], keep="first")
+
+    # Aggregate sales_agg across sources per (branchName, Product SKU / Item Key)
+    sales_by_sku = {}
+    sales_by_key = {}
+    if not sales_agg.empty:
+        prod_sales = sales_agg.groupby(["branchName", "Product SKU", "Item Key"], as_index=False).agg({
+            "Brand": "first",
+            "Rista Category": "first",
+            "LW Sales": "sum",
+            "L2W Sales": "sum",
+            "L3W Sales": "sum",
+            "3W Total Sales": "sum",
+            "Avg 3W Loss": "sum",
+        })
+        for _, sr in prod_sales.iterrows():
+            if sr["Product SKU"]:
+                sales_by_sku[(sr["branchName"], sr["Product SKU"])] = sr
+            if sr["Item Key"]:
+                sales_by_key[(sr["branchName"], sr["Item Key"])] = sr
+
+    detail_rows = []
+    for _, r in so_df.iterrows():
+        store = r["Store Name"]
+        sku = r["Product SKU"]
+        pkey = r["Product Key"]
+        cat_meta = product_catalog.get(sku, {})
+        s_match = sales_by_sku.get((store, sku)) if sku else None
+        if s_match is None:
+            s_match = sales_by_key.get((store, pkey))
+
+        brand = (
+            r["Raw Brand"]
+            or (s_match["Brand"] if s_match is not None else "")
+            or cat_meta.get("Brand")
+            or "Frozen Bottle"
+        )
+        category = (
+            r["Sheet Category"]
+            or (s_match["Rista Category"] if s_match is not None else "")
+            or cat_meta.get("Category")
+            or "Uncategorized"
+        )
+
+        detail_rows.append({
+            "Store Name": store,
+            geo_col: geo_map.get(store, "Unmapped"),
+            "AM": am_map.get(store, "Unmapped"),
+            "Brand": brand,
+            "Category": category,
+            "Product SKU": sku,
+            "Stock-Out Finished Product": r["Product Name"],
+            "LW Sales": float(s_match["LW Sales"]) if s_match is not None else 0.0,
+            "L2W Sales": float(s_match["L2W Sales"]) if s_match is not None else 0.0,
+            "L3W Sales": float(s_match["L3W Sales"]) if s_match is not None else 0.0,
+            "3W Total Sales": float(s_match["3W Total Sales"]) if s_match is not None else 0.0,
+            "Potential Loss (Avg 3W)": float(s_match["Avg 3W Loss"]) if s_match is not None else 0.0,
+        })
+
+    pos_detail_all = pd.DataFrame(detail_rows).sort_values(
+        by=["Potential Loss (Avg 3W)", "Store Name", "Stock-Out Finished Product"],
+        ascending=[False, True, True]
+    ).reset_index(drop=True)
+
+    # Store-Wise Stock-Out Finished Products Summary
+    store_rows = []
+    for (store, geo_val, am_val), part in pos_detail_all.groupby(["Store Name", geo_col, "AM"], dropna=False):
+        fb_cnt = int((part["Brand"] == "Frozen Bottle").sum())
+        md_cnt = int((part["Brand"] == "Madno").sum())
+        sample_prods = ", ".join(part["Stock-Out Finished Product"].head(4).tolist())
+        if len(part) > 4:
+            sample_prods += f" (+{len(part) - 4} more)"
+
+        store_rows.append({
+            "Store Name": store,
+            geo_col: geo_val,
+            "AM": am_val,
+            "Frozen Bottle Stock-Out": fb_cnt,
+            "Madno Stock-Out": md_cnt,
+            "Total Stock-Out Products": len(part),
+            "LW Sales": float(part["LW Sales"].sum()),
+            "L2W Sales": float(part["L2W Sales"].sum()),
+            "L3W Sales": float(part["L3W Sales"].sum()),
+            "3W Total Sales": float(part["3W Total Sales"].sum()),
+            "Potential Loss (Avg 3W)": float(part["Potential Loss (Avg 3W)"].sum()),
+            "Stock-Out Finished Products": sample_prods,
+        })
+
+    pos_store_summary = pd.DataFrame(store_rows).sort_values(
+        by=["Potential Loss (Avg 3W)", "Total Stock-Out Products", "Store Name"],
+        ascending=[False, False, True]
+    ).reset_index(drop=True)
+
+    tot_pos = pd.DataFrame([{
+        "Store Name": "TOTAL",
+        geo_col: "",
+        "AM": "",
+        "Frozen Bottle Stock-Out": int(pos_store_summary["Frozen Bottle Stock-Out"].sum()),
+        "Madno Stock-Out": int(pos_store_summary["Madno Stock-Out"].sum()),
+        "Total Stock-Out Products": int(pos_store_summary["Total Stock-Out Products"].sum()),
+        "LW Sales": float(pos_store_summary["LW Sales"].sum()),
+        "L2W Sales": float(pos_store_summary["L2W Sales"].sum()),
+        "L3W Sales": float(pos_store_summary["L3W Sales"].sum()),
+        "3W Total Sales": float(pos_store_summary["3W Total Sales"].sum()),
+        "Potential Loss (Avg 3W)": float(pos_store_summary["Potential Loss (Avg 3W)"].sum()),
+        "Stock-Out Finished Products": "",
+    }])
+    pos_store_summary = pd.concat([pos_store_summary, tot_pos], ignore_index=True)
+
+    total_pos_count = len(pos_detail_all)
+    total_pos_loss = float(pos_detail_all["Potential Loss (Avg 3W)"].sum())
+    log.info(
+        "Stock-Out Finished Products (POS): %s items across %s COCO stores (Avg 3W Loss: ₹%.0f)",
+        total_pos_count, pos_detail_all["Store Name"].nunique(), total_pos_loss
+    )
+    return pos_store_summary, pos_detail_all.head(40), total_pos_count, total_pos_loss
+
+
+def build_zero_soh_loss_datasets(zero_soh_df, bom_df, sales_agg, maps):
+    """
+    Links Store Zero-Stock-on-Hold Raw Materials (Stock on Hold == 0) ->
+    BOM Mapped Finished Products -> Last 3 Weeks' Sales.
     """
     _, region_map, city_map, am_map, _, _, _, has_city = maps
 
-    if stockout_df.empty:
+    if zero_soh_df.empty:
         return pd.DataFrame(), pd.DataFrame(), has_city
 
-    store_bom = stockout_df.merge(bom_df, on="RM SKU", how="inner")
+    store_bom = zero_soh_df.merge(bom_df, on="RM SKU", how="inner")
     if store_bom.empty:
         return pd.DataFrame(), pd.DataFrame(), has_city
 
@@ -994,7 +1199,7 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
                     "RM Name": b_row["RM Name"],
                     "RM Category": b_row["RM Category"],
                     "RM Unit": b_row["RM Unit"],
-                    "Current Stock": b_row["Current Stock"],
+                    "Stock on Hold": b_row["Stock on Hold"],
                     "Product SKU": b_row["Product SKU"] or s_row["Product SKU"],
                     "Product Name": b_row["Product Name"] or s_row["Item Name"],
                     "Product Key": b_row["Product Key"] or s_row["Item Key"],
@@ -1019,7 +1224,7 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
                 "RM Name": b_row["RM Name"],
                 "RM Category": b_row["RM Category"],
                 "RM Unit": b_row["RM Unit"],
-                "Current Stock": b_row["Current Stock"],
+                "Stock on Hold": b_row["Stock on Hold"],
                 "Product SKU": b_row["Product SKU"],
                 "Product Name": b_row["Product Name"],
                 "Product Key": b_row["Product Key"],
@@ -1055,8 +1260,8 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
             "RM Name": lambda s: ", ".join(sorted(set(x for x in s if x))),
         })
         .rename(columns={
-            "RM SKU": "Stock-Out RM SKUs",
-            "RM Name": "Stock-Out Raw Materials",
+            "RM SKU": "Zero-SOH RM SKUs",
+            "RM Name": "Zero Stock on Hold RMs",
         })
     )
     return rm_product_df, prod_dedup_df, has_city
@@ -1064,7 +1269,7 @@ def build_stockout_loss_datasets(stockout_df, bom_df, sales_agg, maps):
 
 def aggregate_summary(prod_dedup_df, rm_product_df, group_cols, label_col):
     cols = [
-        label_col, "Impacted Stores", "Stock-Out RMs", "Mapped Products",
+        label_col, "Impacted Stores", "Zero-SOH RMs", "Mapped Products",
         "LW Sales", "L2W Sales", "L3W Sales", "3W Total Sales", "Potential Loss (Avg 3W)"
     ]
     if prod_dedup_df.empty:
@@ -1084,7 +1289,7 @@ def aggregate_summary(prod_dedup_df, rm_product_df, group_cols, label_col):
         rows.append({
             label_col: label,
             "Impacted Stores": part["branchName"].nunique(),
-            "Stock-Out RMs": rm_slice[["branchName", "RM SKU"]].drop_duplicates().shape[0],
+            "Zero-SOH RMs": rm_slice[["branchName", "RM SKU"]].drop_duplicates().shape[0],
             "Mapped Products": part[["branchName", "Product Key"]].drop_duplicates().shape[0],
             "LW Sales": part["LW Sales"].sum(),
             "L2W Sales": part["L2W Sales"].sum(),
@@ -1097,7 +1302,7 @@ def aggregate_summary(prod_dedup_df, rm_product_df, group_cols, label_col):
     total_row = pd.DataFrame([{
         label_col: "TOTAL",
         "Impacted Stores": prod_dedup_df["branchName"].nunique(),
-        "Stock-Out RMs": rm_product_df[["branchName", "RM SKU"]].drop_duplicates().shape[0],
+        "Zero-SOH RMs": rm_product_df[["branchName", "RM SKU"]].drop_duplicates().shape[0],
         "Mapped Products": prod_dedup_df[["branchName", "Product Key"]].drop_duplicates().shape[0],
         "LW Sales": prod_dedup_df["LW Sales"].sum(),
         "L2W Sales": prod_dedup_df["L2W Sales"].sum(),
@@ -1142,8 +1347,8 @@ def build_raw_material_summary(rm_product_df):
             "RM SKU": rm_sku,
             "RM Name": rm_name,
             "RM Unit": rm_unit,
-            "Stock-Out Stores": len(stores),
-            "Stock-Out Store Names": ", ".join(stores),
+            "Zero-SOH Stores": len(stores),
+            "Zero-SOH Store Names": ", ".join(stores),
             "Mapped Products": len(prod_names),
             "Mapped Product Names": prod_summary,
             "LW Sales": float(part["LW Sales"].sum()),
@@ -1154,7 +1359,7 @@ def build_raw_material_summary(rm_product_df):
         })
 
     return pd.DataFrame(rows).sort_values(
-        ["Potential Loss (Avg 3W)", "Stock-Out Stores"],
+        ["Potential Loss (Avg 3W)", "Zero-SOH Stores"],
         ascending=[False, False]
     ).reset_index(drop=True)
 
@@ -1165,7 +1370,7 @@ def build_store_raw_material_detail(rm_product_df, top_n=40):
 
     rm_store_prod = (
         rm_product_df.groupby(
-            ["branchName", "AM", "City", "RM SKU", "RM Name", "Current Stock", "Product Key", "Product Name"],
+            ["branchName", "AM", "City", "RM SKU", "RM Name", "Stock on Hold", "Product Key", "Product Name"],
             as_index=False
         )
         .agg({
@@ -1191,16 +1396,16 @@ def build_store_raw_material_detail(rm_product_df, top_n=40):
         return ", ".join(items[:4]) + f" (+{len(items) - 4} more)"
 
     rows = []
-    grp_cols = ["branchName", "AM", "City", "RM SKU", "RM Name", "Current Stock"]
+    grp_cols = ["branchName", "AM", "City", "RM SKU", "RM Name", "Stock on Hold"]
     for keys, part in rm_store_prod.groupby(grp_cols, dropna=False):
-        b_name, am, city, rm_sku, rm_name, cur_stock = keys
+        b_name, am, city, rm_sku, rm_name, soh_qty = keys
         rows.append({
             "Store": b_name,
             "AM": am,
             "City": city,
             "RM SKU": rm_sku,
             "Raw Material": rm_name,
-            "Stock": cur_stock,
+            "Stock on Hold": soh_qty,
             "Mapped Products (Avg 3W Loss)": format_mapped_list(part),
             "LW Sales": part["LW Sales"].sum(),
             "L2W Sales": part["L2W Sales"].sum(),
@@ -1227,7 +1432,7 @@ def build_mapped_product_table(prod_dedup_df, top_n=30):
             as_index=False
         )
         .agg({
-            "Stock-Out Raw Materials": lambda s: ", ".join(
+            "Zero Stock on Hold RMs": lambda s: ", ".join(
                 sorted(set(item.strip() for val in s for item in str(val).split(",") if item.strip()))
             ),
             "LW Sales": "sum",
@@ -1240,13 +1445,13 @@ def build_mapped_product_table(prod_dedup_df, top_n=30):
         .head(top_n)
         .rename(columns={
             "branchName": "Store",
-            "Product Name": "Mapped Product",
+            "Product Name": "Mapped Finished Product",
             "Potential Loss": "Potential Loss (Avg 3W)",
         })
     )
     cols = [
-        "Store", "Brand", "AM", "Category", "Product SKU", "Mapped Product",
-        "Stock-Out Raw Materials", "LW Sales", "L2W Sales", "L3W Sales",
+        "Store", "Brand", "AM", "Category", "Product SKU", "Mapped Finished Product",
+        "Zero Stock on Hold RMs", "LW Sales", "L2W Sales", "L3W Sales",
         "3W Total Sales", "Potential Loss (Avg 3W)"
     ]
     return prod_grp[cols]
@@ -1378,7 +1583,7 @@ def render_html_table(
             elif col in stock_cols:
                 text_align = "right"
                 disp = format_stock(raw_val)
-                cell_style += "background:#fde8e8;color:#9b1c1c;font-weight:bold;"
+                cell_style += "background:#fef3c7;color:#92400e;font-weight:bold;"
             elif col in int_cols:
                 text_align = "right"
                 disp = format_int(raw_val)
@@ -1389,7 +1594,13 @@ def render_html_table(
                     cell_style += "font-weight:bold;"
             else:
                 disp = "-" if pd.isna(raw_val) else str(raw_val)
-                if col in {"Mapped Products (Avg 3W Loss)", "Mapped Product Names", "Stock-Out Raw Materials", "Stock-Out Store Names"}:
+                if col in {
+                    "Mapped Products (Avg 3W Loss)",
+                    "Mapped Product Names",
+                    "Zero Stock on Hold RMs",
+                    "Zero-SOH Store Names",
+                    "Stock-Out Finished Products",
+                }:
                     cell_style = f"padding:7px;border:1px solid #e5e5e5;min-width:220px;max-width:380px;white-space:normal;{row_bg}"
 
             cells.append(f'<td style="{cell_style}text-align:{text_align};">{html.escape(disp)}</td>')
@@ -1403,7 +1614,18 @@ def render_html_table(
     )
 
 
-def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avail_kpis, has_city):
+def create_insights(
+    brand_df,
+    city_df,
+    am_df,
+    rm_summary_df,
+    prod_dedup_df,
+    avail_kpis,
+    total_pos_count,
+    total_pos_loss,
+    neg_stock_count,
+    has_city
+):
     ov = avail_kpis.get("Overall", {})
     fb = avail_kpis.get("Frozen Bottle", {})
     md = avail_kpis.get("Madno", {})
@@ -1414,20 +1636,26 @@ def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avai
         f"<b>Madno:</b> {format_pct(md.get('avail'))} ({md.get('in_stock', 0)} / {md.get('total', 0)})."
     )
 
+    pos_text = (
+        f"<b>Stock-Out Finished Products (POS):</b> <b>{total_pos_count}</b> finished products marked Sold Out "
+        f"with <b>{format_money(total_pos_loss)}/day</b> potential loss (Avg 3W)."
+    )
+
     usable_brand = brand_df[brand_df["Brand"] != "TOTAL"]
     brand_text = (
-        f"<b>{usable_brand.iloc[0]['Brand']}</b> has the highest stock-out potential revenue loss "
+        f"<b>{usable_brand.iloc[0]['Brand']}</b> has the highest Zero-Stock-on-Hold RM potential loss "
         f"({format_money(usable_brand.iloc[0]['Potential Loss (Avg 3W)'])}/day; "
         f"3W Sales: {format_money(usable_brand.iloc[0]['3W Total Sales'])})."
-        if not usable_brand.empty else "Brand revenue loss insight unavailable."
+        if not usable_brand.empty else "Brand Zero-Stock-on-Hold insight unavailable."
     )
 
     rm_text = (
-        f"Top stock-out raw material is <b>{rm_summary_df.iloc[0]['RM Name']} ({rm_summary_df.iloc[0]['RM SKU']})</b>, "
-        f"stocked out in <b>{int(rm_summary_df.iloc[0]['Stock-Out Stores'])}</b> COCO stores and mapped to "
+        f"Top Zero-Stock-on-Hold raw material (Stock on Hold = 0; {neg_stock_count} negative-stock entries excluded) is "
+        f"<b>{rm_summary_df.iloc[0]['RM Name']} ({rm_summary_df.iloc[0]['RM SKU']})</b>, "
+        f"at 0 stock in <b>{int(rm_summary_df.iloc[0]['Zero-SOH Stores'])}</b> COCO stores and mapped to "
         f"<b>{int(rm_summary_df.iloc[0]['Mapped Products'])}</b> products "
         f"({format_money(rm_summary_df.iloc[0]['Potential Loss (Avg 3W)'])}/day potential loss)."
-        if not rm_summary_df.empty else "No moving stocked-out raw materials mapped to products."
+        if not rm_summary_df.empty else f"No moving raw materials at exact 0 Stock on Hold ({neg_stock_count} negative-stock entries excluded)."
     )
 
     if not prod_dedup_df.empty:
@@ -1438,11 +1666,11 @@ def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avai
             .iloc[0]
         )
         prod_text = (
-            f"Most impacted finished product is <b>{top_prod['Product Name']} ({top_prod['Brand']})</b> "
+            f"Most impacted BOM-mapped finished product is <b>{top_prod['Product Name']} ({top_prod['Brand']})</b> "
             f"({format_money(top_prod['Potential Loss'])}/day potential loss)."
         )
     else:
-        prod_text = "No mapped product revenue loss recorded."
+        prod_text = "No BOM-mapped product loss from Zero-Stock-on-Hold RMs."
 
     if has_city:
         usable_city = city_df[city_df["City"] != "TOTAL"]
@@ -1462,7 +1690,7 @@ def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avai
         if not usable_am.empty else "AM insight unavailable."
     )
 
-    return avail_text, brand_text, rm_text, prod_text, city_text, am_text
+    return avail_text, pos_text, brand_text, rm_text, prod_text, city_text, am_text
 
 
 def send_report(
@@ -1470,6 +1698,10 @@ def send_report(
     store_avail_wide_df,
     brand_store_avail_tables,
     avail_kpis,
+    pos_store_summary,
+    pos_detail_top,
+    total_pos_count,
+    total_pos_loss,
     brand_table,
     city_table,
     am_table,
@@ -1479,6 +1711,7 @@ def send_report(
     cat_source_matrix,
     cat_matrix,
     prod_dedup_df,
+    neg_stock_count,
     total_coco_stores,
     has_city,
     now
@@ -1492,13 +1725,14 @@ def send_report(
 
     tot = brand_table[brand_table["Brand"] == "TOTAL"].iloc[0]
     impacted_stores = int(tot["Impacted Stores"])
-    stockout_rm_instances = int(tot["Stock-Out RMs"])
+    zero_soh_rm_instances = int(tot["Zero-SOH RMs"])
     total_3w_sales = float(tot["3W Total Sales"])
     total_potential_loss = float(tot["Potential Loss (Avg 3W)"])
 
     ov_avail = avail_kpis.get("Overall", {})
-    avail_ins, brand_ins, rm_ins, prod_ins, city_ins, am_ins = create_insights(
-        brand_table, city_table, am_table, rm_summary_df, prod_dedup_df, avail_kpis, has_city
+    avail_ins, pos_ins, brand_ins, rm_ins, prod_ins, city_ins, am_ins = create_insights(
+        brand_table, city_table, am_table, rm_summary_df, prod_dedup_df,
+        avail_kpis, total_pos_count, total_pos_loss, neg_stock_count, has_city
     )
     geo_heading = "City Level" if has_city else "Region Level"
 
@@ -1523,11 +1757,14 @@ def send_report(
         "</div>"
     )
 
-    int_cols = ["Impacted Stores", "Stock-Out RMs", "Mapped Products", "Stock-Out Stores"]
+    int_cols = [
+        "Impacted Stores", "Zero-SOH RMs", "Mapped Products", "Zero-SOH Stores",
+        "Frozen Bottle Stock-Out", "Madno Stock-Out", "Total Stock-Out Products"
+    ]
 
     body = f"""
     <div style="font-family:Arial;background:#f4f6f9;padding:20px;color:#222">
-      <h1 style="color:#1f4e78">📊 Availability &amp; Raw-Material Stock-Out Revenue Loss</h1>
+      <h1 style="color:#1f4e78">📊 Availability, Stock-Out Products &amp; Zero Stock on Hold RM Loss</h1>
       <p>Business date: <b>{get_business_day(now).strftime('%d %b %Y')}</b>
       | Snapshot time: <b>{now.strftime('%I:%M %p')}</b></p>
 
@@ -1536,13 +1773,16 @@ def send_report(
         <p>
           <b>Live Menu Availability (In-Stock / Items):</b> {format_pct(ov_avail.get('avail'))}
           ({ov_avail.get('in_stock', 0)} / {ov_avail.get('total', 0)} items) &nbsp;|&nbsp;
-          <b>COCO Stores with RM Stock-Out:</b> {impacted_stores} / {total_coco_stores} &nbsp;|&nbsp;
-          <b>Stock-Out RM Instances:</b> {stockout_rm_instances}<br/>
-          <b>Last 3 Weeks' Sales of Mapped Products (LW + L2W + L3W):</b> {format_money(total_3w_sales)} &nbsp;|&nbsp;
-          <b>Potential Daily Revenue Loss (Avg 3W):</b> <span style="color:#9b1c1c;">{format_money(total_potential_loss)}</span>
+          <b>Stock-Out Finished Products (POS):</b> {total_pos_count} ({format_money(total_pos_loss)}/day) &nbsp;|&nbsp;
+          <b>COCO Stores with Zero-SOH RMs:</b> {impacted_stores} / {total_coco_stores}<br/>
+          <b>Zero-SOH RM Instances (Stock on Hold = 0):</b> {zero_soh_rm_instances}
+          <span style="color:#666;font-size:11px;">(Negative stock &lt; 0 excluded: {neg_stock_count} entries)</span> &nbsp;|&nbsp;
+          <b>Mapped 3W Sales:</b> {format_money(total_3w_sales)} &nbsp;|&nbsp;
+          <b>Potential Daily Loss (Avg 3W):</b> <span style="color:#9b1c1c;">{format_money(total_potential_loss)}</span>
         </p>
         <ul>
           <li>{avail_ins}</li>
+          <li>{pos_ins}</li>
           <li>{brand_ins}</li>
           <li>{rm_ins}</li>
           <li>{prod_ins}</li>
@@ -1551,6 +1791,7 @@ def send_report(
         </ul>
       </div>
 
+      <!-- PART A: LIVE MENU AVAILABILITY -->
       <h2>1. {geo_heading} Availability by Brand</h2>
       <p style="font-size:12px;color:#555">
         COCO stores from '{AVAILABILITY_ITEM_TAB}' tab (Availability % = In-Stock / Tracked Items), sorted lowest availability first.
@@ -1576,66 +1817,86 @@ def send_report(
       {per_brand_store_html}
       <br/>
 
+      <!-- PART B: STOCK-OUT FINISHED PRODUCTS (POS) -->
       <hr style="border:none;border-top:2px solid #d9d9d9;margin:24px 0;"/>
-      <h1 style="color:#1f4e78;font-size:20px;">📦 Stock-Out Raw Materials &amp; Mapped Product Potential Revenue Loss</h1>
+      <h1 style="color:#6a1b9a;font-size:20px;">🚫 Stock-Out Finished Products (Rista POS Sold-Out Items)</h1>
       <p style="font-size:11px;color:#666">
-        Identifies moving raw materials (LW Sales Qty &gt; 0) with Live Closing Stock &le; 0 in Rista Inventory
-        activity ledgers across COCO stores, maps each stocked-out raw material to finished menu products via Rista BOM
-        recipes, and pulls Closed Net Sales (item_netDiscountAmount + item_netAmount) for LW (−7d), L2W (−14d), and L3W (−21d).
+        Finished menu products marked Stock-Out / Sold Out on Rista POS across COCO stores, paired with their last 3 weeks' sales (LW, L2W, L3W).
       </p>
 
-      <h2>4. Overall Brand Stock-Out Loss Summary</h2>
+      <h2>4. Store-Wise Stock-Out Finished Products Summary</h2>
+      <div style="overflow-x:auto;">
+        {render_html_table(pos_store_summary, int_cols=int_cols, header_bg="#6a1b9a")}
+      </div>
+      <br/>
+
+      <h2>5. Top {len(pos_detail_top)} Stock-Out Finished Products (of {total_pos_count})</h2>
+      <div style="overflow-x:auto;">
+        {render_html_table(pos_detail_top, header_bg="#6a1b9a")}
+      </div>
+      <br/>
+
+      <!-- PART C: ZERO STOCK ON HOLD RAW MATERIALS -> MAPPED PRODUCTS -->
+      <hr style="border:none;border-top:2px solid #d9d9d9;margin:24px 0;"/>
+      <h1 style="color:#1f4e78;font-size:20px;">📦 Zero Stock on Hold Raw Materials &amp; Mapped Product Potential Revenue Loss</h1>
+      <p style="font-size:11px;color:#666">
+        Tracks moving raw materials (LW Sales Qty &gt; 0) with exact <b>Zero Stock on Hold (Stock on Hold = 0)</b> in Rista
+        Inventory activity ledgers. Negative stock (&lt; 0, unpunched GRN / recipe variance) is excluded so only true zero-stock
+        raw materials are mapped to finished products for LW (−7d), L2W (−14d), and L3W (−21d) revenue loss.
+      </p>
+
+      <h2>6. Overall Brand Zero Stock on Hold Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(brand_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>5. {geo_heading} Stock-Out Loss Summary</h2>
+      <h2>7. {geo_heading} Zero Stock on Hold Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(city_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>6. Area Manager (AM) Stock-Out Loss Summary</h2>
+      <h2>8. Area Manager (AM) Zero Stock on Hold Loss Summary</h2>
       <div style="overflow-x:auto;">
         {render_html_table(am_table, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>7. Stock-Out Raw Materials &amp; Mapped Products Summary</h2>
+      <h2>9. Zero Stock on Hold Raw Materials &amp; Mapped Products Summary</h2>
       <p style="font-size:12px;color:#555">
-        Stocked-out raw materials ranked by potential revenue loss of their mapped finished products.
+        Raw materials at exact 0 Stock on Hold (negative stock excluded), ranked by potential revenue loss of their mapped finished products.
       </p>
       <div style="overflow-x:auto;">
         {render_html_table(rm_summary_df, int_cols=int_cols)}
       </div>
       <br/>
 
-      <h2>8. Store × Stock-Out Raw Material → Mapped Products &amp; 3W Sales (Top {len(store_rm_detail_df)})</h2>
+      <h2>10. Store × Zero Stock on Hold Raw Material → Mapped Products &amp; 3W Sales (Top {len(store_rm_detail_df)})</h2>
       <p style="font-size:12px;color:#555">
-        Actionable store-level list of stocked-out raw materials, current stock, mapped finished products, and 3W sales.
+        Actionable store-level list of Zero Stock on Hold raw materials, mapped finished products, and 3W sales.
       </p>
       <div style="overflow-x:auto;">
-        {render_html_table(store_rm_detail_df, stock_cols=["Stock"])}
+        {render_html_table(store_rm_detail_df, stock_cols=["Stock on Hold"])}
       </div>
       <br/>
 
-      <h2>9. Top {len(mapped_prod_df)} Affected Finished Products (Deduplicated Store × Product)</h2>
+      <h2>11. Top {len(mapped_prod_df)} Affected Finished Products (from Zero Stock on Hold RMs)</h2>
       <p style="font-size:12px;color:#555">
-        Finished products impacted by raw-material stock-outs, showing the exact missing raw material(s) and 3W sales.
+        Finished products mapped to Zero Stock on Hold raw materials, showing the exact missing raw material(s) and 3W sales.
       </p>
       <div style="overflow-x:auto;">
         {render_html_table(mapped_prod_df)}
       </div>
       <br/>
 
-      <h2>10. Source × Category Potential Revenue Loss (Avg 3W)</h2>
+      <h2>12. Source × Category Potential Revenue Loss (Avg 3W)</h2>
       <div style="overflow-x:auto;">
         {render_html_table(cat_source_matrix, all_money_except=["Category"], hide_zero=True)}
       </div>
       <br/>
 
-      <h2>11. Category × Store Potential Revenue Loss (Avg 3W)</h2>
+      <h2>13. Category × Store Potential Revenue Loss (Avg 3W)</h2>
       <div style="overflow-x:auto;">
         {render_html_table(cat_matrix, all_money_except=["Category"], hide_zero=True)}
       </div>
@@ -1647,7 +1908,7 @@ def send_report(
     msg["To"] = to_email
     if cc_email:
         msg["Cc"] = cc_email
-    msg["Subject"] = f"📉 Availability & Stock-Out Revenue Loss - {get_business_day(now).strftime('%d %b %Y')}"
+    msg["Subject"] = f"📉 Availability, Stock-Out Products & Zero SOH RM Loss - {get_business_day(now).strftime('%d %b %Y')}"
     msg.attach(MIMEText(body, "html", "utf-8"))
 
     recipients = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
@@ -1655,7 +1916,7 @@ def send_report(
         server.starttls()
         server.login(user, password)
         server.sendmail(user, recipients, msg.as_string())
-    log.info("Availability & Stock-Out Revenue Loss email sent to %s", ", ".join(recipients))
+    log.info("Availability, Stock-Out Products & Zero SOH RM Loss email sent to %s", ", ".join(recipients))
 
 
 def run_revenue_loss_report():
@@ -1670,20 +1931,26 @@ def run_revenue_loss_report():
         client, maps, now
     )
 
-    # Part B: Fetch Rista BOM, Live Raw-Material Stock-Outs (from Activity Ledger) & 3-Week Mapped Product Sales
-    bom_df = fetch_bom_mapping()
+    # Fetch Rista BOM, Product Catalog, Active COCO Branches & 3-Week Sales
+    bom_df, product_catalog = fetch_inventory_and_bom()
     coco_branches = get_coco_branches(store_type, sheet_branch_codes)
-    stockout_df = fetch_stockout_raw_materials(coco_branches, bom_df, now)
     sales_agg = fetch_last_3_weeks_sales(coco_branches, maps, now)
 
-    rm_product_df, prod_dedup_df, has_city = build_stockout_loss_datasets(
-        stockout_df, bom_df, sales_agg, maps
+    # Part B: Stock-Out Finished Products (from Rista POS /v1/items/soldout)
+    pos_store_summary, pos_detail_top, total_pos_count, total_pos_loss = fetch_pos_stockout_products(
+        coco_branches, product_catalog, sales_agg, maps, now
+    )
+
+    # Part C: Zero Stock on Hold Raw Materials (Stock on Hold == 0; Negative Stock < 0 excluded)
+    zero_soh_df, neg_stock_count = fetch_zero_stock_on_hold_raw_materials(coco_branches, bom_df, now)
+    rm_product_df, prod_dedup_df, has_city = build_zero_soh_loss_datasets(
+        zero_soh_df, bom_df, sales_agg, maps
     )
 
     if prod_dedup_df.empty:
-        log.warning("No stocked-out moving raw materials mapped to products found today.")
+        log.warning("No moving raw materials with exact Zero Stock on Hold mapped to products found today.")
         brand_table = pd.DataFrame([{
-            "Brand": "TOTAL", "Impacted Stores": 0, "Stock-Out RMs": 0, "Mapped Products": 0,
+            "Brand": "TOTAL", "Impacted Stores": 0, "Zero-SOH RMs": 0, "Mapped Products": 0,
             "LW Sales": 0.0, "L2W Sales": 0.0, "L3W Sales": 0.0,
             "3W Total Sales": 0.0, "Potential Loss (Avg 3W)": 0.0
         }])
@@ -1711,6 +1978,10 @@ def run_revenue_loss_report():
         store_avail_wide_df=store_avail_wide_df,
         brand_store_avail_tables=brand_store_avail_tables,
         avail_kpis=avail_kpis,
+        pos_store_summary=pos_store_summary,
+        pos_detail_top=pos_detail_top,
+        total_pos_count=total_pos_count,
+        total_pos_loss=total_pos_loss,
         brand_table=brand_table,
         city_table=city_table,
         am_table=am_table,
@@ -1720,6 +1991,7 @@ def run_revenue_loss_report():
         cat_source_matrix=cat_source_matrix,
         cat_matrix=cat_matrix,
         prod_dedup_df=prod_dedup_df,
+        neg_stock_count=neg_stock_count,
         total_coco_stores=len(coco_branches),
         has_city=has_city,
         now=now
