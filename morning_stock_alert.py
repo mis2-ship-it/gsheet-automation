@@ -41,7 +41,7 @@ from google.oauth2.service_account import Credentials
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("morning_stock_alert")
 
-RECIPIENT_EMAIL = "ops.all@frozenbottle.in"
+RECIPIENT_EMAIL = "mis2@frozenbottle.in"
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
 BRAND_ALIAS_MAP = {
@@ -59,10 +59,6 @@ def ist_now():
 
 def norm_text(value):
     return " ".join(str(value or "").strip().casefold().split())
-
-
-def norm_alnum(value):
-    return re.sub(r"[^a-z0-9]+", "", str(value or "").casefold())
 
 
 def normalize_brand(value):
@@ -401,10 +397,12 @@ def fetch_activity_page_for_branch_day(branch_code, branch_name, day_str):
                     elif any(k in act_type for k in ("transfer out", "shrink", "wast", "damage", "issue")):
                         total_out_qty += q
 
-            # Fallback if consumption is at top level rather than nested activities
-            if sale_qty == 0.0 and entry.get("saleQuantity") is not None:
-                sale_qty = abs(parse_float(entry.get("saleQuantity"), 0.0))
-                total_out_qty = max(total_out_qty, sale_qty)
+            if sale_qty == 0.0:
+                for field in ("saleQuantity", "consumedQuantity", "consumption"):
+                    if entry.get(field) is not None:
+                        sale_qty = abs(parse_float(entry.get(field), 0.0))
+                        total_out_qty = max(total_out_qty, sale_qty)
+                        break
 
             rows.append({
                 "branchCode": branch_code,
@@ -467,11 +465,9 @@ def fetch_raw_material_closing_stock(coco_branches, rm_catalog, now):
     lw_rm = lw_df[lw_df["RM SKU"].isin(rm_skus)].copy()
     l2w_rm = l2w_df[l2w_df["RM SKU"].isin(rm_skus)].copy()
 
-    # Deduplicate per (branchName, RM SKU) for yesterday's closing stock
     if not yest_rm.empty:
         yest_rm = yest_rm.drop_duplicates(subset=["branchName", "RM SKU"], keep="last")
 
-    # Compute 3-day average daily consumption per (branchName, RM SKU)
     usage_frames = []
     for df_part, col_name in [(yest_rm, "Yest_Use"), (lw_rm, "LW_Use"), (l2w_rm, "L2W_Use")]:
         if not df_part.empty:
@@ -491,14 +487,12 @@ def fetch_raw_material_closing_stock(coco_branches, rm_catalog, now):
     else:
         usage_df = pd.DataFrame(columns=["branchName", "RM SKU", "Yest_Use", "LW_Use", "L2W_Use", "Avg Daily Usage"])
 
-    # Merge yesterday's closing stock with usage
     merged = yest_rm.merge(usage_df, on=["branchName", "RM SKU"], how="outer")
     merged["Opening Stock"] = merged["Opening Stock"].fillna(0.0)
     merged["Closing Stock"] = merged["Closing Stock"].fillna(0.0)
     merged["Yest_Use"] = merged["Yest_Use"].fillna(0.0)
     merged["Avg Daily Usage"] = merged["Avg Daily Usage"].fillna(0.0)
 
-    # Keep only rows that exist in yesterday's store ledger OR had positive historical usage at that store
     merged = merged[(merged["day"].notna()) | (merged["Avg Daily Usage"] > 0)].copy()
 
     log.info(
@@ -567,7 +561,6 @@ def build_critical_rm_tables(rm_stock_df, rm_catalog, maps):
     if rm_detail_df.empty:
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), has_city
 
-    # Sort LESS STOCK (lowest Days Cover first) and ZERO STOCK (highest Avg Daily Usage first)
     rm_detail_df["StatusOrder"] = rm_detail_df["Stock Status"].map({"LESS STOCK": 0, "ZERO STOCK": 1}).fillna(2)
     rm_detail_df = (
         rm_detail_df.sort_values(
@@ -579,7 +572,6 @@ def build_critical_rm_tables(rm_stock_df, rm_catalog, maps):
         .reset_index(drop=True)
     )
 
-    # Store-Wise Critical Raw Material Closing Stock Summary
     store_rows = []
     for (store, geo_val, am_val), part in rm_detail_df.groupby(["Store Name", geo_col, "AM"], dropna=False):
         less_cnt = int((part["Stock Status"] == "LESS STOCK").sum())
@@ -617,7 +609,6 @@ def build_critical_rm_tables(rm_stock_df, rm_catalog, maps):
     }])
     rm_store_summary_df = pd.concat([rm_store_summary_df, tot_rm_store], ignore_index=True)
 
-    # Consolidated Raw Material Rollup (Warehouse / Purchase View)
     rm_rollup_df = (
         rm_detail_df.groupby(["RM SKU", "Raw Material", "Unit"], as_index=False)
         .agg(
@@ -733,7 +724,6 @@ def fetch_out_of_stock_finished_products(coco_branches, product_catalog, maps, n
 
     so_df = pd.DataFrame(soldout_rows).drop_duplicates(subset=["Store Name", "Product SKU", "Product Key"], keep="first")
 
-    # Fetch 3-week product sales (LW, L2W, L3W) to enrich Brand, Category, and Avg Daily Sales
     period_days = [
         (business_day - timedelta(days=7)).strftime("%Y-%m-%d"),
         (business_day - timedelta(days=14)).strftime("%Y-%m-%d"),
@@ -827,7 +817,6 @@ def fetch_out_of_stock_finished_products(coco_branches, product_catalog, maps, n
         ascending=[False, True, True]
     ).reset_index(drop=True)
 
-    # Store-Wise Out-of-Stock Finished Products Summary
     store_prod_rows = []
     for (store, geo_val, am_val), part in prod_detail_df.groupby(["Store Name", geo_col, "AM"], dropna=False):
         fb_cnt = int((part["Brand"] == "Frozen Bottle").sum())
@@ -1119,4 +1108,4 @@ def run_morning_stock_alert():
 
 
 if __name__ == "__main__":
-    run_morning_stock
+    run_morning_stock_alert()
