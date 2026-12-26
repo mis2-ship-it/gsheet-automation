@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force_backfill:
-        description: 'Re-fetch all available months from Jan 2026 (true/false)'
+        description: 'Re-fetch all available months from Oct 2026 (true/false)'
         required: false
         default: 'false'
 
@@ -55,6 +55,7 @@ jobs:
             echo "No new retention data changes to commit."
           else
             git commit -m "Update Zomato COCO Customer Retention data ($(date -u +'%Y-%m-%d'))"
+            git pull --rebase --autostash origin main
             git push origin main
           fi
 
