@@ -53,6 +53,19 @@ FINAL_COLUMNS = [
     "Rating",
 ]
 
+MONTH_FULL_NAMES = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+MONTH_ABBR_NAMES = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+]
+ANY_MONTH_RE = re.compile(
+    r"\b(?:" + "|".join(MONTH_FULL_NAMES + MONTH_ABBR_NAMES) + r")\b",
+    re.IGNORECASE,
+)
+
 
 def load_gmail_app_password() -> str:
     """Reads GMAIL_APP_PASSWORD from GitHub Secret or local file."""
@@ -121,13 +134,6 @@ def fetch_coco_rid_mapping() -> dict[str, dict[str, str]]:
         print(f"Authenticated via Service Account ({sa_info.get('client_email', 'SA')}) -> '{ws.title}'")
     else:
         resp = requests.get(RID_CSV_URL, timeout=30)
-        if resp.status_code == 401:
-            raise RuntimeError(
-                "401 Unauthorized reading Live RID List. Either:\n"
-                "1) Add your Google Service Account JSON as GitHub Secret 'GOOGLE_CREDENTIALS' "
-                "and share Live RID List with that service account email, OR\n"
-                "2) Set Live RID List sharing to 'Anyone with the link -> Viewer'."
-            )
         resp.raise_for_status()
         map_df = pd.read_csv(io.StringIO(resp.text))
         map_df.columns = [str(c).strip() for c in map_df.columns]
@@ -420,61 +426,139 @@ def build_month_chunks(yesterday: datetime) -> list[dict]:
     return plan
 
 
-def navigate_calendar_to_month(target_frame, page, f_box: dict, target_dt: datetime) -> float | None:
-    """Navigates Zomato's two-month calendar backward until target_dt's month header is visible."""
-    month_full = target_dt.strftime("%B")
-    month_abbr = target_dt.strftime("%b")
-    year_str = str(target_dt.year)
-    header_re = re.compile(rf"\b(?:{month_full}|{month_abbr})\b.*{year_str}", re.IGNORECASE)
-
-    def find_month_header_x() -> float | None:
+def open_order_history_calendar(target_frame, page, f_box: dict) -> bool:
+    """Opens the Order History date picker next to 'Filter' and confirms day '15' is visible."""
+    def is_calendar_open() -> bool:
         for scope in (target_frame, page):
-            headers = scope.get_by_text(header_re).locator("visible=true")
-            for i in range(headers.count()):
-                b = headers.nth(i).bounding_box()
-                if b and b["y"] > f_box["y"] + 15 and b["width"] < 260:
-                    return b["x"] + b["width"] / 2
-        return None
+            cells = scope.get_by_text(re.compile(r"^\s*15\s*$")).locator("visible=true")
+            for i in range(cells.count()):
+                b = cells.nth(i).bounding_box()
+                if b and b["y"] > f_box["y"] + 25 and 0 < b["width"] < 65 and 0 < b["height"] < 65:
+                    return True
+        return False
 
-    for _ in range(18):
-        mx = find_month_header_x()
-        if mx is not None:
-            return mx
+    if is_calendar_open():
+        return True
 
-        prev_clicked = False
-        for scope in (target_frame, page):
-            btns = scope.locator("button:visible, [role='button']:visible")
-            left_arrows = []
-            for i in range(btns.count()):
-                b = btns.nth(i).bounding_box()
-                if (
-                    b
-                    and f_box["y"] + 20 < b["y"] < f_box["y"] + 120
-                    and b["width"] < 48
-                    and b["height"] < 48
-                ):
-                    left_arrows.append((b["x"], btns.nth(i)))
-            if left_arrows:
-                left_arrows.sort(key=lambda item: item[0])
-                arrow_btn = left_arrows[0][1]
-                try:
-                    if arrow_btn.is_disabled():
-                        return None
-                except Exception:
-                    pass
-                arrow_btn.click()
-                prev_clicked = True
-                time.sleep(0.7)
-                break
+    date_btn = target_frame.get_by_text(
+        re.compile(r"\bto\s+\d+(?:st|nd|rd|th)?\s+[A-Za-z]+", re.IGNORECASE)
+    ).locator("visible=true")
+    if date_btn.count() > 0:
+        robust_click(date_btn.first)
+        time.sleep(1.2)
+        if is_calendar_open():
+            return True
 
-        if not prev_clicked:
+    # Fallback: click the button box positioned immediately left of 'Filter'
+    page.mouse.click(f_box["x"] - 95, f_box["y"] + f_box["height"] / 2)
+    time.sleep(1.2)
+    return is_calendar_open()
+
+
+def get_visible_calendar_month_headers(target_frame, page, f_box: dict) -> list[dict]:
+    """Returns visible month header boxes inside the open calendar popover (below Filter bar)."""
+    headers = []
+    for scope in (target_frame, page):
+        locs = scope.get_by_text(ANY_MONTH_RE).locator("visible=true")
+        for i in range(locs.count()):
+            el = locs.nth(i)
+            txt = (el.inner_text() or "").strip()
+            # Exclude the toolbar button itself ('24th to 25th Dec')
+            if "to " in txt.lower():
+                continue
+            b = el.bounding_box()
+            if b and b["y"] > f_box["y"] + 20 and b["width"] < 260:
+                headers.append(
+                    {
+                        "text": txt,
+                        "cx": b["x"] + b["width"] / 2,
+                        "cy": b["y"] + b["height"] / 2,
+                        "x": b["x"],
+                        "y": b["y"],
+                    }
+                )
+        if headers:
             break
 
-    return find_month_header_x()
+    headers.sort(key=lambda h: h["cx"])
+    return headers
+
+
+def navigate_calendar_to_month(
+    target_frame, page, f_box: dict, target_dt: datetime, logged_headers: set[str]
+) -> float | None:
+    """Steps backward in Zomato's calendar until target_dt's month appears. Returns its center X."""
+    month_full = target_dt.strftime("%B")
+    month_abbr = target_dt.strftime("%b")
+    target_re = re.compile(rf"\b(?:{month_full}|{month_abbr})\b", re.IGNORECASE)
+
+    last_signature = ""
+    unchanged_clicks = 0
+
+    for step in range(16):
+        headers = get_visible_calendar_month_headers(target_frame, page, f_box)
+        sig = " | ".join(h["text"] for h in headers)
+        if sig and sig not in logged_headers:
+            print(f"Calendar visible month header(s): {sig}")
+            logged_headers.add(sig)
+
+        for h in headers:
+            if target_re.search(h["text"]):
+                return h["cx"]
+
+        if not headers:
+            return None
+
+        if sig == last_signature:
+            unchanged_clicks += 1
+            if unchanged_clicks >= 2:
+                # Reached the earliest month Zomato allows on the calendar
+                return None
+        else:
+            last_signature = sig
+            unchanged_clicks = 0
+
+        # Click the '<' previous-month chevron on the same horizontal row to the left of the leftmost header
+        leftmost = headers[0]
+        clicked_prev = False
+
+        for scope in (target_frame, page):
+            # Look for any small clickable icon/button/svg on the header row to the left of leftmost header
+            candidates = scope.locator("button:visible, [role='button']:visible, svg:visible, i:visible, span:visible, div:visible")
+            best_icon = None
+            best_dist = 9999.0
+            for i in range(candidates.count()):
+                b = candidates.nth(i).bounding_box()
+                if (
+                    b
+                    and 6 <= b["width"] <= 44
+                    and 6 <= b["height"] <= 44
+                    and abs((b["y"] + b["height"] / 2) - leftmost["cy"]) < 18
+                    and (leftmost["x"] - 90) <= (b["x"] + b["width"] / 2) < leftmost["x"]
+                ):
+                    dist = leftmost["x"] - (b["x"] + b["width"] / 2)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_icon = candidates.nth(i)
+            if best_icon is not None:
+                try:
+                    best_icon.click(force=True, timeout=2000)
+                    clicked_prev = True
+                    break
+                except Exception:
+                    pass
+
+        if not clicked_prev:
+            # Coordinate fallback 28px to the left of the leftmost month header
+            page.mouse.click(max(10, leftmost["x"] - 28), leftmost["cy"])
+
+        time.sleep(0.8)
+
+    return None
 
 
 def select_chunk_range_on_order_history(
-    target_frame, page, start_dt: datetime, end_dt: datetime
+    target_frame, page, start_dt: datetime, end_dt: datetime, logged_headers: set[str]
 ) -> bool:
     """Selects a <= 10-day range inside a single month on the Order History calendar."""
     filter_btn = target_frame.get_by_text("Filter", exact=True).locator("visible=true").first
@@ -482,19 +566,15 @@ def select_chunk_range_on_order_history(
     if not f_box:
         raise RuntimeError("Could not find 'Filter' button on Order History page.")
 
-    date_btn = target_frame.get_by_text(
-        re.compile(r"\bto\s+\d+(?:st|nd|rd|th)?\s+[A-Za-z]+", re.IGNORECASE)
-    ).locator("visible=true")
-    if date_btn.count() > 0:
-        date_btn.first.click()
-    else:
-        page.mouse.click(f_box["x"] - 95, f_box["y"] + f_box["height"] / 2)
-    time.sleep(1.5)
+    if not open_order_history_calendar(target_frame, page, f_box):
+        print(f"Could not open calendar popover for {start_dt.strftime('%b %Y')} — skipping.")
+        return False
 
-    month_x = navigate_calendar_to_month(target_frame, page, f_box, start_dt)
+    month_x = navigate_calendar_to_month(target_frame, page, f_box, start_dt, logged_headers)
     if month_x is None:
         print(f"Month {start_dt.strftime('%b %Y')} not selectable in Zomato calendar — skipping.")
         page.keyboard.press("Escape")
+        time.sleep(0.4)
         return False
 
     def click_day_in_target_month(day_num: int, is_start: bool) -> bool:
@@ -561,18 +641,19 @@ def click_order_history_menu_item(target_frame, page, btn_box: dict) -> bool:
     return False
 
 
-def download_chunk_archive(context, page, chunk_id: str, start_dt: datetime, end_dt: datetime) -> Path | None:
-    """Downloads raw Order History ZIP/CSV for a <= 10-day chunk."""
-    page.goto(ORDER_HISTORY_URL, wait_until="domcontentloaded")
-    target_frame, dl_data_btn = ensure_logged_in(page, "Download data", timeout_sec=240)
-    time.sleep(2)
-
-    if not select_chunk_range_on_order_history(target_frame, page, start_dt, end_dt):
-        return None
+def download_chunk_archive(
+    context, page, target_frame, dl_data_btn, chunk_id: str, start_dt: datetime, end_dt: datetime, logged_headers: set[str]
+) -> tuple[Path | None, bool]:
+    """
+    Downloads raw Order History ZIP/CSV for a <= 10-day chunk.
+    Returns (archive_path, month_is_selectable).
+    """
+    if not select_chunk_range_on_order_history(target_frame, page, start_dt, end_dt, logged_headers):
+        return None, False
 
     btn_box = dl_data_btn.bounding_box()
     if not btn_box:
-        return None
+        return None, True
 
     captured_downloads = []
 
@@ -585,7 +666,7 @@ def download_chunk_archive(context, page, chunk_id: str, start_dt: datetime, end
         time.sleep(1.2)
 
         if not click_order_history_menu_item(target_frame, page, btn_box):
-            return None
+            return None, True
 
         dl_now_re = re.compile(r"^\s*Download\s+now\s*$", re.IGNORECASE)
         clicked_dl_now = False
@@ -603,8 +684,8 @@ def download_chunk_archive(context, page, chunk_id: str, start_dt: datetime, end
             page.wait_for_timeout(500)
 
         if not clicked_dl_now and not captured_downloads:
-            print(f"No download available for {chunk_id} (0 orders / outside portal retention window).")
-            return None
+            print(f"No download available for {chunk_id} (0 orders / outside retention window).")
+            return None, True
 
         dl_deadline = time.time() + 120
         while time.time() < dl_deadline and not captured_downloads:
@@ -612,13 +693,13 @@ def download_chunk_archive(context, page, chunk_id: str, start_dt: datetime, end
 
         if not captured_downloads:
             print(f"Timed out downloading {chunk_id} — skipping.")
-            return None
+            return None, True
 
         download = captured_downloads[0]
         save_path = TMP_DOWNLOAD_DIR / f"{chunk_id}_{download.suggested_filename}"
         download.save_as(save_path)
         print(f"Downloaded chunk {chunk_id} -> {save_path.name}")
-        return save_path
+        return save_path, True
     finally:
         context.remove_listener("download", on_download)
 
@@ -724,19 +805,10 @@ def process_archive_to_coco_records(
 
 
 def merge_dedup_rows(existing_rows: list[list], new_rows: list[list]) -> list[list]:
-    """Merges rows and removes duplicates by (Order ID, Item Name) while preserving multi-item counts."""
-    merged = []
-    seen_order_item_counts: dict[tuple[str, str], int] = {}
-
-    # Count occurrences per Order ID in existing vs new so re-fetched chunks replace cleanly
-    existing_order_ids = {r[0] for r in new_rows if r[0]}
-    for r in existing_rows:
-        if r[0] not in existing_order_ids:
-            merged.append(r)
-
-    for r in new_rows:
-        merged.append(r)
-
+    """Replaces orders present in new_rows cleanly while preserving prior non-overlapping orders."""
+    new_order_ids = {r[0] for r in new_rows if r[0]}
+    merged = [r for r in existing_rows if r[0] not in new_order_ids]
+    merged.extend(new_rows)
     return merged
 
 
@@ -806,7 +878,6 @@ def main():
             print(f"Skipping {m_key} (already archived at {out_file.name})")
             continue
 
-        # Only fetch chunks not yet locked in completed_chunks (plus the latest incomplete chunk)
         pending_chunks = []
         for ch in m_info["chunks"]:
             c_days = (ch["end_dt"] - ch["start_dt"]).days + 1
@@ -826,6 +897,12 @@ def main():
         page = context.pages[0] if context.pages else context.new_page()
 
         try:
+            page.goto(ORDER_HISTORY_URL, wait_until="domcontentloaded")
+            target_frame, dl_data_btn = ensure_logged_in(page, "Download data", timeout_sec=240)
+            time.sleep(2)
+
+            logged_headers: set[str] = set()
+
             for m_info, existing_payload, pending_chunks in work_queue:
                 m_key = m_info["month_key"]
                 out_file = OUTPUT_DATA_DIR / f"{m_key}.json"
@@ -839,7 +916,12 @@ def main():
                     s_dt, e_dt = ch["start_dt"], ch["end_dt"]
                     print(f"Fetching chunk {c_id} ({(e_dt - s_dt).days + 1} days)...")
 
-                    archive_path = download_chunk_archive(context, page, c_id, s_dt, e_dt)
+                    archive_path, month_selectable = download_chunk_archive(
+                        context, page, target_frame, dl_data_btn, c_id, s_dt, e_dt, logged_headers
+                    )
+                    if not month_selectable:
+                        # Skip remaining chunks of this month immediately if month isn't in Zomato calendar
+                        break
                     if archive_path is None:
                         continue
 
