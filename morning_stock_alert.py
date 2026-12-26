@@ -1,27 +1,25 @@
 """
 Daily 9:00 AM IST Moving Raw-Material Closing Stock (Zero / Critical / Less) &
-Out-of-Stock Finished Products Alert — Ranked by Sales Cost
+Out-of-Stock Finished Products Alert — Tiered Email Distribution
 -----------------------------------------------------------------------------
-Part A — Moving Raw Material Closing Stock by Store:
+Email Routing (from Sales Dashboard > Help Sheet G:N):
+  1. Overall Report      -> mis2@frozenbottle.in, faraz@frozenbottle.in
+  2. Store-Level by AM   -> Each store's AM Mail (Col J), filtered to that AM's stores
+  3. Region-Wise by TM   -> Each Region's TM Mail (Col K), filtered to that TM's stores
+
+Part A — Moving Raw Material Closing Stock (Sorted by Last Week Sales Cost):
   - Fetches store-level inventory activity via Rista GET /v1/inventory/item/activity/page
     for Yesterday (Opening Stock, Yesterday Used, Closing Stock) and Last Week (-7d)
-    Sales Qty & Sales Cost (RM consumption from Sales).
-  - Excludes all zero / non-moving stock (LW Sales Qty <= 0).
+    Sales Qty & Sales Cost.
+  - Excludes zero / non-moving stock (LW Sales Qty <= 0).
   - Classifies moving RMs per COCO store into 3 alert tiers:
       * ZERO STOCK     : Closing Stock <= 0
       * CRITICAL STOCK : 0 < Closing Stock < 1.0 day of LW Sales Qty (< 1x LW Sales Qty)
       * LESS STOCK     : 1.0 to 2.0 days of LW Sales Qty (or <= configured Min Stock)
-  - Displays (sorted by LW Sales Cost largest -> lowest):
-      1. Store-Wise Moving RM Stock Alert Summary
-      2. Top 200 Moving RM Closing Stock Details (Sorted by LW Sales Cost Largest -> Lowest)
-      3. RM-Wise Stores Facing Stock Issue (All Affected Store Names Listed per RM)
 
-Part B — Out-of-Stock Finished Products by Store (Separate Section):
+Part B — Out-of-Stock Finished Products (Separate Section):
   - Fetches live Sold-Out finished products per COCO store via Rista GET /v1/items/soldout.
   - Enriches with Brand, Category, and 3-week Avg Daily Sales (LW, L2W, L3W /v1/sales/page).
-
-Recipient:
-  - Sent ONLY to ops.all@frozenbottle.in
 """
 
 import os
@@ -45,7 +43,7 @@ from google.oauth2.service_account import Credentials
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("morning_stock_alert")
 
-RECIPIENT_EMAIL = "mis2@frozenbottle.in"
+OVERALL_RECIPIENTS = ["mis2@frozenbottle.in", "faraz@frozenbottle.in"]
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
 BRAND_ALIAS_MAP = {
@@ -83,6 +81,19 @@ def parse_float(value, default=0.0):
         return float(s)
     except ValueError:
         return default
+
+
+def parse_emails(raw_value):
+    """Extracts clean, valid lowercase email addresses from a cell (handles comma/semicolon lists)."""
+    if not raw_value:
+        return []
+    emails = []
+    for part in str(raw_value).replace(";", ",").split(","):
+        addr = part.strip().lower()
+        if "@" in addr and "." in addr.split("@")[-1] and " " not in addr:
+            if addr not in emails:
+                emails.append(addr)
+    return emails
 
 
 def get_api_headers():
@@ -180,6 +191,18 @@ def read_master_maps(client):
         if am_col else {}
     )
 
+    am_mail_col = next((c for c in branch_master.columns if c.lower() in {"am mail", "am email"}), None)
+    am_mail_map = (
+        dict(zip(branch_master["Store Name"], branch_master[am_mail_col]))
+        if am_mail_col else {}
+    )
+
+    tm_mail_col = next((c for c in branch_master.columns if c.lower() in {"tm mail", "tm email"}), None)
+    tm_mail_map = (
+        dict(zip(branch_master["Store Name"], branch_master[tm_mail_col]))
+        if tm_mail_col else {}
+    )
+
     city_col = next((c for c in branch_master.columns if c.lower() == "city"), None)
     city_map = (
         {k: (v if v else "Unmapped") for k, v in zip(branch_master["Store Name"], branch_master[city_col])}
@@ -195,7 +218,19 @@ def read_master_maps(client):
 
     source_map = dict(zip(source_master["Channel"].str.upper(), source_master["Source Group"]))
     brand_map = dict(zip(source_master["Channel"].str.upper(), source_master["Brand"]))
-    return store_type, region_map, city_map, am_map, source_map, brand_map, sheet_branch_codes, bool(city_col)
+
+    return {
+        "store_type": store_type,
+        "region_map": region_map,
+        "city_map": city_map,
+        "am_map": am_map,
+        "am_mail_map": am_mail_map,
+        "tm_mail_map": tm_mail_map,
+        "source_map": source_map,
+        "brand_map": brand_map,
+        "sheet_branch_codes": sheet_branch_codes,
+        "has_city": bool(city_col),
+    }
 
 
 def fetch_inventory_catalog():
@@ -325,7 +360,9 @@ def fetch_inventory_catalog():
     return rm_catalog, product_catalog
 
 
-def get_coco_branches(store_type, sheet_branch_codes):
+def get_coco_branches(maps):
+    store_type = maps["store_type"]
+    sheet_branch_codes = maps["sheet_branch_codes"]
     payload = api_request_with_retry(
         "GET",
         "https://api.ristaapps.com/v1/branch/list",
@@ -546,7 +583,6 @@ def fetch_raw_material_stock_and_lw_sales(coco_branches, rm_catalog, now):
     merged["LW Sales Cost"] = merged["LW Sales Cost"].fillna(0.0)
     merged["Entry Unit Cost"] = merged[["Entry Unit Cost", "Entry Unit Cost_lw"]].fillna(0.0).max(axis=1)
 
-    # Fallback: if LW Sales Cost == 0 but LW Sales Qty > 0, estimate from Entry Unit Cost or Catalog Unit Cost
     def resolve_lw_cost(row):
         cost = float(row["LW Sales Cost"])
         if cost > 0:
@@ -569,167 +605,6 @@ def fetch_raw_material_stock_and_lw_sales(coco_branches, rm_catalog, now):
         float(moving_df["LW Sales Cost"].sum()) if not moving_df.empty else 0.0,
     )
     return moving_df
-
-
-def build_critical_rm_tables(moving_rm_df, rm_catalog, maps):
-    """
-    Evaluates moving Raw Materials (LW Sales Qty > 0) per COCO store into:
-      - ZERO STOCK     : Closing Stock <= 0
-      - CRITICAL STOCK : 0 < Closing Stock < 1.0 * LW Sales Qty (< 1 day cover)
-      - LESS STOCK     : 1.0 * LW Sales Qty <= Closing Stock <= 2.0 * LW Sales Qty (or <= Min Stock)
-
-    Sorts all tables largest to lowest by LW Sales Cost so gram-based items do not
-    skew rankings ahead of high-value ingredients.
-    """
-    _, region_map, city_map, am_map, _, _, _, has_city = maps
-    geo_col = "City" if has_city else "Region"
-    geo_map = city_map if has_city else region_map
-
-    if moving_rm_df.empty:
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0, has_city
-
-    alert_rows = []
-    for _, r in moving_rm_df.iterrows():
-        store = r["branchName"]
-        rm_sku = r["RM SKU"]
-        meta = rm_catalog.get(rm_sku, {})
-        rm_name = meta.get("RM Name") or r.get("Item Name") or rm_sku
-        rm_unit = meta.get("RM Unit") or ""
-        min_stock = round(float(meta.get("RM Min Stock") or 0.0), 2)
-
-        opening_stk = round(float(r["Opening Stock"]), 2)
-        yest_sales = round(float(r["Yest Sales Qty"]), 2)
-        closing_stk = round(float(r["Closing Stock"]), 2)
-        lw_sales = round(float(r["LW Sales Qty"]), 2)
-        lw_cost = round(float(r["LW Sales Cost"]), 2)
-
-        if lw_sales <= 0:
-            continue
-
-        days_cover = round(closing_stk / lw_sales, 2) if closing_stk > 0 else 0.0
-
-        status = None
-        if closing_stk <= 0:
-            status = "ZERO STOCK"
-        elif closing_stk < (CRITICAL_DAYS_COVER * lw_sales):
-            status = "CRITICAL STOCK"
-        elif closing_stk <= (LESS_DAYS_COVER * lw_sales) or (min_stock > 0 and closing_stk <= min_stock):
-            status = "LESS STOCK"
-
-        if status:
-            alert_rows.append({
-                "Store Name": store,
-                geo_col: geo_map.get(store, "Unmapped"),
-                "AM": am_map.get(store, "Unmapped"),
-                "RM SKU": rm_sku,
-                "Raw Material": rm_name,
-                "Unit": rm_unit,
-                "LW Sales Qty": lw_sales,
-                "LW Sales Cost": lw_cost,
-                "Opening Stock": opening_stk,
-                "Yesterday Used": yest_sales,
-                "Closing Stock": closing_stk,
-                "Days Cover": days_cover,
-                "Stock Status": status,
-            })
-
-    rm_detail_all = pd.DataFrame(alert_rows)
-    if rm_detail_all.empty:
-        return pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), 0, has_city
-
-    # Sort moving items by LW Sales Cost largest to lowest
-    rm_detail_all = rm_detail_all.sort_values(
-        by=["LW Sales Cost", "LW Sales Qty", "Days Cover", "Store Name"],
-        ascending=[False, False, True, True]
-    ).reset_index(drop=True)
-
-    # Top 200 items for Closing Stock Details
-    rm_detail_top200 = rm_detail_all.head(TOP_DETAIL_ITEMS).copy()
-
-    # 1. Store-Wise Moving Raw Material Stock Alert Summary (sorted by Affected LW Sales Cost descending)
-    store_rows = []
-    for (store, geo_val, am_val), part in rm_detail_all.groupby(["Store Name", geo_col, "AM"], dropna=False):
-        zero_cnt = int((part["Stock Status"] == "ZERO STOCK").sum())
-        crit_cnt = int((part["Stock Status"] == "CRITICAL STOCK").sum())
-        less_cnt = int((part["Stock Status"] == "LESS STOCK").sum())
-
-        # Part is already sorted by LW Sales Cost descending
-        top_items = ", ".join(
-            f"{row['Raw Material']} (Cls: {row['Closing Stock']:g} {row['Unit']} | LW Cost: ₹{row['LW Sales Cost']:,.0f})".strip()
-            for _, row in part.head(4).iterrows()
-        )
-        if len(part) > 4:
-            top_items += f" (+{len(part) - 4} more)"
-
-        store_rows.append({
-            "Store Name": store,
-            geo_col: geo_val,
-            "AM": am_val,
-            "Zero Stock RMs": zero_cnt,
-            "Critical Stock RMs": crit_cnt,
-            "Less Stock RMs": less_cnt,
-            "Total Alert RMs": zero_cnt + crit_cnt + less_cnt,
-            "Affected LW Sales Cost": float(part["LW Sales Cost"].sum()),
-            "Top Moving Alert RMs (by LW Sales Cost)": top_items,
-        })
-
-    rm_store_summary_df = pd.DataFrame(store_rows).sort_values(
-        by=["Affected LW Sales Cost", "Zero Stock RMs", "Critical Stock RMs", "Less Stock RMs"],
-        ascending=[False, False, False, False]
-    ).reset_index(drop=True)
-
-    tot_rm_store = pd.DataFrame([{
-        "Store Name": "TOTAL",
-        geo_col: "",
-        "AM": "",
-        "Zero Stock RMs": int(rm_store_summary_df["Zero Stock RMs"].sum()),
-        "Critical Stock RMs": int(rm_store_summary_df["Critical Stock RMs"].sum()),
-        "Less Stock RMs": int(rm_store_summary_df["Less Stock RMs"].sum()),
-        "Total Alert RMs": int(rm_store_summary_df["Total Alert RMs"].sum()),
-        "Affected LW Sales Cost": float(rm_store_summary_df["Affected LW Sales Cost"].sum()),
-        "Top Moving Alert RMs (by LW Sales Cost)": "",
-    }])
-    rm_store_summary_df = pd.concat([rm_store_summary_df, tot_rm_store], ignore_index=True)
-
-    # 3. RM-Wise Stores Facing Stock Issue (Sorted by Total LW Sales Cost descending; ALL store names listed)
-    status_rank = {"ZERO STOCK": 0, "CRITICAL STOCK": 1, "LESS STOCK": 2}
-    short_tag = {"ZERO STOCK": "Zero", "CRITICAL STOCK": "Critical", "LESS STOCK": "Less"}
-
-    rm_rollup_rows = []
-    for (rm_sku, rm_name, rm_unit), part in rm_detail_all.groupby(["RM SKU", "Raw Material", "Unit"], dropna=False):
-        part_sorted = part.assign(_rank=part["Stock Status"].map(status_rank).fillna(3)).sort_values(
-            by=["_rank", "LW Sales Cost", "Closing Stock", "Store Name"],
-            ascending=[True, False, True, True]
-        )
-        zero_stores = int((part["Stock Status"] == "ZERO STOCK").sum())
-        crit_stores = int((part["Stock Status"] == "CRITICAL STOCK").sum())
-        less_stores = int((part["Stock Status"] == "LESS STOCK").sum())
-
-        # List ALL affected store names without truncation
-        all_store_labels = ", ".join(
-            f"{row['Store Name']} ({row['Closing Stock']:g} - {short_tag.get(row['Stock Status'], row['Stock Status'])})"
-            for _, row in part_sorted.iterrows()
-        )
-
-        rm_rollup_rows.append({
-            "RM SKU": rm_sku,
-            "Raw Material": rm_name,
-            "Unit": rm_unit,
-            "Total LW Sales Qty": round(float(part["LW Sales Qty"].sum()), 2),
-            "Total LW Sales Cost": float(part["LW Sales Cost"].sum()),
-            "Zero Stock Stores": zero_stores,
-            "Critical Stock Stores": crit_stores,
-            "Less Stock Stores": less_stores,
-            "Total Issue Stores": int(part["Store Name"].nunique()),
-            "All Stores Facing Issue (Closing Stock & Status)": all_store_labels,
-        })
-
-    rm_rollup_df = pd.DataFrame(rm_rollup_rows).sort_values(
-        by=["Total LW Sales Cost", "Total Issue Stores", "Zero Stock Stores"],
-        ascending=[False, False, False]
-    ).reset_index(drop=True)
-
-    return rm_store_summary_df, rm_detail_top200, rm_rollup_df, len(rm_detail_all), has_city
 
 
 def fetch_branch_sales_page(branch_code, day):
@@ -757,12 +632,18 @@ def fetch_branch_sales_page(branch_code, day):
     return rows
 
 
-def fetch_out_of_stock_finished_products(coco_branches, product_catalog, maps, now):
+def fetch_all_oos_finished_products(coco_branches, product_catalog, maps, now):
     """
-    Fetches Out-of-Stock Finished Products separately via Rista GET /v1/items/soldout
-    across all active COCO stores, enriched with 3-week Avg Daily Sales from /v1/sales/page.
+    Fetches Out-of-Stock Finished Products across all COCO stores via GET /v1/items/soldout,
+    enriched with Brand, Category, and 3-week Avg Daily Sales from /v1/sales/page.
     """
-    store_type, region_map, city_map, am_map, _, brand_map, _, has_city = maps
+    store_type = maps["store_type"]
+    region_map = maps["region_map"]
+    city_map = maps["city_map"]
+    am_map = maps["am_map"]
+    brand_map = maps["brand_map"]
+    has_city = maps["has_city"]
+
     geo_col = "City" if has_city else "Region"
     geo_map = city_map if has_city else region_map
     business_day = get_business_day(now)
@@ -822,7 +703,7 @@ def fetch_out_of_stock_finished_products(coco_branches, product_catalog, maps, n
 
     if not soldout_rows:
         log.info("No finished products marked Sold Out in /v1/items/soldout today.")
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame()
 
     so_df = pd.DataFrame(soldout_rows).drop_duplicates(subset=["Store Name", "Product SKU", "Product Key"], keep="first")
 
@@ -914,52 +795,229 @@ def fetch_out_of_stock_finished_products(coco_branches, product_catalog, maps, n
             "Avg Daily Sales (3W)": avg_sales,
         })
 
-    prod_detail_df = pd.DataFrame(detail_rows).sort_values(
+    prod_detail_all = pd.DataFrame(detail_rows).sort_values(
         by=["Avg Daily Sales (3W)", "Store Name", "Finished Product"],
         ascending=[False, True, True]
     ).reset_index(drop=True)
 
-    store_prod_rows = []
-    for (store, geo_val, am_val), part in prod_detail_df.groupby(["Store Name", geo_col, "AM"], dropna=False):
-        fb_cnt = int((part["Brand"] == "Frozen Bottle").sum())
-        md_cnt = int((part["Brand"] == "Madno").sum())
-        sample_prods = ", ".join(part["Finished Product"].head(4).tolist())
-        if len(part) > 4:
-            sample_prods += f" (+{len(part) - 4} more)"
-
-        store_prod_rows.append({
-            "Store Name": store,
-            geo_col: geo_val,
-            "AM": am_val,
-            "Frozen Bottle OOS": fb_cnt,
-            "Madno OOS": md_cnt,
-            "Total OOS Products": len(part),
-            "Avg Daily Sales (3W)": float(part["Avg Daily Sales (3W)"].sum()),
-            "Out-of-Stock Products": sample_prods,
-        })
-
-    prod_store_summary_df = pd.DataFrame(store_prod_rows).sort_values(
-        by=["Avg Daily Sales (3W)", "Total OOS Products", "Store Name"],
-        ascending=[False, False, True]
-    ).reset_index(drop=True)
-
-    tot_prod_store = pd.DataFrame([{
-        "Store Name": "TOTAL",
-        geo_col: "",
-        "AM": "",
-        "Frozen Bottle OOS": int(prod_store_summary_df["Frozen Bottle OOS"].sum()),
-        "Madno OOS": int(prod_store_summary_df["Madno OOS"].sum()),
-        "Total OOS Products": int(prod_store_summary_df["Total OOS Products"].sum()),
-        "Avg Daily Sales (3W)": float(prod_store_summary_df["Avg Daily Sales (3W)"].sum()),
-        "Out-of-Stock Products": "",
-    }])
-    prod_store_summary_df = pd.concat([prod_store_summary_df, tot_prod_store], ignore_index=True)
-
     log.info(
         "Out-of-Stock Finished Products: %s items across %s COCO stores",
-        len(prod_detail_df), prod_detail_df["Store Name"].nunique()
+        len(prod_detail_all), prod_detail_all["Store Name"].nunique()
     )
-    return prod_store_summary_df, prod_detail_df
+    return prod_detail_all
+
+
+def build_report_tables_for_stores(target_stores, moving_rm_all, prod_detail_all, rm_catalog, maps):
+    """
+    Builds all 5 report tables filtered exclusively to `target_stores`.
+    Used identically for:
+      - Overall Report (all COCO stores)
+      - Store-Level AM Report (stores under that AM Mail)
+      - Region-Wise TM Report (stores under that TM Mail)
+    """
+    region_map = maps["region_map"]
+    city_map = maps["city_map"]
+    am_map = maps["am_map"]
+    has_city = maps["has_city"]
+    geo_col = "City" if has_city else "Region"
+    geo_map = city_map if has_city else region_map
+
+    target_set = set(target_stores)
+
+    # --- PART A: Moving Raw Material Alerts ---
+    sub_rm = moving_rm_all[moving_rm_all["branchName"].isin(target_set)].copy() if not moving_rm_all.empty else pd.DataFrame()
+    alert_rows = []
+    for _, r in sub_rm.iterrows():
+        store = r["branchName"]
+        rm_sku = r["RM SKU"]
+        meta = rm_catalog.get(rm_sku, {})
+        rm_name = meta.get("RM Name") or r.get("Item Name") or rm_sku
+        rm_unit = meta.get("RM Unit") or ""
+        min_stock = round(float(meta.get("RM Min Stock") or 0.0), 2)
+
+        opening_stk = round(float(r["Opening Stock"]), 2)
+        yest_sales = round(float(r["Yest Sales Qty"]), 2)
+        closing_stk = round(float(r["Closing Stock"]), 2)
+        lw_sales = round(float(r["LW Sales Qty"]), 2)
+        lw_cost = round(float(r["LW Sales Cost"]), 2)
+
+        if lw_sales <= 0:
+            continue
+
+        days_cover = round(closing_stk / lw_sales, 2) if closing_stk > 0 else 0.0
+
+        status = None
+        if closing_stk <= 0:
+            status = "ZERO STOCK"
+        elif closing_stk < (CRITICAL_DAYS_COVER * lw_sales):
+            status = "CRITICAL STOCK"
+        elif closing_stk <= (LESS_DAYS_COVER * lw_sales) or (min_stock > 0 and closing_stk <= min_stock):
+            status = "LESS STOCK"
+
+        if status:
+            alert_rows.append({
+                "Store Name": store,
+                geo_col: geo_map.get(store, "Unmapped"),
+                "AM": am_map.get(store, "Unmapped"),
+                "RM SKU": rm_sku,
+                "Raw Material": rm_name,
+                "Unit": rm_unit,
+                "LW Sales Qty": lw_sales,
+                "LW Sales Cost": lw_cost,
+                "Opening Stock": opening_stk,
+                "Yesterday Used": yest_sales,
+                "Closing Stock": closing_stk,
+                "Days Cover": days_cover,
+                "Stock Status": status,
+            })
+
+    rm_detail_all = pd.DataFrame(alert_rows)
+    if not rm_detail_all.empty:
+        rm_detail_all = rm_detail_all.sort_values(
+            by=["LW Sales Cost", "LW Sales Qty", "Days Cover", "Store Name"],
+            ascending=[False, False, True, True]
+        ).reset_index(drop=True)
+
+        rm_detail_top200 = rm_detail_all.head(TOP_DETAIL_ITEMS).copy()
+
+        # 1. Store-Wise Moving RM Stock Alert Summary
+        store_rows = []
+        for (store, geo_val, am_val), part in rm_detail_all.groupby(["Store Name", geo_col, "AM"], dropna=False):
+            zero_cnt = int((part["Stock Status"] == "ZERO STOCK").sum())
+            crit_cnt = int((part["Stock Status"] == "CRITICAL STOCK").sum())
+            less_cnt = int((part["Stock Status"] == "LESS STOCK").sum())
+
+            top_items = ", ".join(
+                f"{row['Raw Material']} (Cls: {row['Closing Stock']:g} {row['Unit']} | LW Cost: ₹{row['LW Sales Cost']:,.0f})".strip()
+                for _, row in part.head(4).iterrows()
+            )
+            if len(part) > 4:
+                top_items += f" (+{len(part) - 4} more)"
+
+            store_rows.append({
+                "Store Name": store,
+                geo_col: geo_val,
+                "AM": am_val,
+                "Zero Stock RMs": zero_cnt,
+                "Critical Stock RMs": crit_cnt,
+                "Less Stock RMs": less_cnt,
+                "Total Alert RMs": zero_cnt + crit_cnt + less_cnt,
+                "Affected LW Sales Cost": float(part["LW Sales Cost"].sum()),
+                "Top Moving Alert RMs (by LW Sales Cost)": top_items,
+            })
+
+        rm_store_summary_df = pd.DataFrame(store_rows).sort_values(
+            by=["Affected LW Sales Cost", "Zero Stock RMs", "Critical Stock RMs", "Less Stock RMs"],
+            ascending=[False, False, False, False]
+        ).reset_index(drop=True)
+
+        tot_rm_store = pd.DataFrame([{
+            "Store Name": "TOTAL",
+            geo_col: "",
+            "AM": "",
+            "Zero Stock RMs": int(rm_store_summary_df["Zero Stock RMs"].sum()),
+            "Critical Stock RMs": int(rm_store_summary_df["Critical Stock RMs"].sum()),
+            "Less Stock RMs": int(rm_store_summary_df["Less Stock RMs"].sum()),
+            "Total Alert RMs": int(rm_store_summary_df["Total Alert RMs"].sum()),
+            "Affected LW Sales Cost": float(rm_store_summary_df["Affected LW Sales Cost"].sum()),
+            "Top Moving Alert RMs (by LW Sales Cost)": "",
+        }])
+        rm_store_summary_df = pd.concat([rm_store_summary_df, tot_rm_store], ignore_index=True)
+
+        # 3. RM-Wise Stores Facing Stock Issue (All Affected Store Names Listed)
+        status_rank = {"ZERO STOCK": 0, "CRITICAL STOCK": 1, "LESS STOCK": 2}
+        short_tag = {"ZERO STOCK": "Zero", "CRITICAL STOCK": "Critical", "LESS STOCK": "Less"}
+
+        rm_rollup_rows = []
+        for (rm_sku, rm_name, rm_unit), part in rm_detail_all.groupby(["RM SKU", "Raw Material", "Unit"], dropna=False):
+            part_sorted = part.assign(_rank=part["Stock Status"].map(status_rank).fillna(3)).sort_values(
+                by=["_rank", "LW Sales Cost", "Closing Stock", "Store Name"],
+                ascending=[True, False, True, True]
+            )
+            zero_stores = int((part["Stock Status"] == "ZERO STOCK").sum())
+            crit_stores = int((part["Stock Status"] == "CRITICAL STOCK").sum())
+            less_stores = int((part["Stock Status"] == "LESS STOCK").sum())
+
+            all_store_labels = ", ".join(
+                f"{row['Store Name']} ({row['Closing Stock']:g} - {short_tag.get(row['Stock Status'], row['Stock Status'])})"
+                for _, row in part_sorted.iterrows()
+            )
+
+            rm_rollup_rows.append({
+                "RM SKU": rm_sku,
+                "Raw Material": rm_name,
+                "Unit": rm_unit,
+                "Total LW Sales Qty": round(float(part["LW Sales Qty"].sum()), 2),
+                "Total LW Sales Cost": float(part["LW Sales Cost"].sum()),
+                "Zero Stock Stores": zero_stores,
+                "Critical Stock Stores": crit_stores,
+                "Less Stock Stores": less_stores,
+                "Total Issue Stores": int(part["Store Name"].nunique()),
+                "All Stores Facing Issue (Closing Stock & Status)": all_store_labels,
+            })
+
+        rm_rollup_df = pd.DataFrame(rm_rollup_rows).sort_values(
+            by=["Total LW Sales Cost", "Total Issue Stores", "Zero Stock Stores"],
+            ascending=[False, False, False]
+        ).reset_index(drop=True)
+    else:
+        rm_detail_top200 = pd.DataFrame()
+        rm_store_summary_df = pd.DataFrame()
+        rm_rollup_df = pd.DataFrame()
+
+    # --- PART B: Out-of-Stock Finished Products ---
+    sub_prod = (
+        prod_detail_all[prod_detail_all["Store Name"].isin(target_set)].copy().reset_index(drop=True)
+        if not prod_detail_all.empty else pd.DataFrame()
+    )
+    if not sub_prod.empty:
+        store_prod_rows = []
+        for (store, geo_val, am_val), part in sub_prod.groupby(["Store Name", geo_col, "AM"], dropna=False):
+            fb_cnt = int((part["Brand"] == "Frozen Bottle").sum())
+            md_cnt = int((part["Brand"] == "Madno").sum())
+            sample_prods = ", ".join(part["Finished Product"].head(4).tolist())
+            if len(part) > 4:
+                sample_prods += f" (+{len(part) - 4} more)"
+
+            store_prod_rows.append({
+                "Store Name": store,
+                geo_col: geo_val,
+                "AM": am_val,
+                "Frozen Bottle OOS": fb_cnt,
+                "Madno OOS": md_cnt,
+                "Total OOS Products": len(part),
+                "Avg Daily Sales (3W)": float(part["Avg Daily Sales (3W)"].sum()),
+                "Out-of-Stock Products": sample_prods,
+            })
+
+        prod_store_summary_df = pd.DataFrame(store_prod_rows).sort_values(
+            by=["Avg Daily Sales (3W)", "Total OOS Products", "Store Name"],
+            ascending=[False, False, True]
+        ).reset_index(drop=True)
+
+        tot_prod_store = pd.DataFrame([{
+            "Store Name": "TOTAL",
+            geo_col: "",
+            "AM": "",
+            "Frozen Bottle OOS": int(prod_store_summary_df["Frozen Bottle OOS"].sum()),
+            "Madno OOS": int(prod_store_summary_df["Madno OOS"].sum()),
+            "Total OOS Products": int(prod_store_summary_df["Total OOS Products"].sum()),
+            "Avg Daily Sales (3W)": float(prod_store_summary_df["Avg Daily Sales (3W)"].sum()),
+            "Out-of-Stock Products": "",
+        }])
+        prod_store_summary_df = pd.concat([prod_store_summary_df, tot_prod_store], ignore_index=True)
+    else:
+        prod_store_summary_df = pd.DataFrame()
+
+    return {
+        "rm_store_summary_df": rm_store_summary_df,
+        "rm_detail_top200_df": rm_detail_top200,
+        "rm_rollup_df": rm_rollup_df,
+        "total_moving_alerts": len(rm_detail_all),
+        "prod_store_summary_df": prod_store_summary_df,
+        "prod_detail_df": sub_prod,
+        "total_scope_stores": len(target_set),
+    }
 
 
 def format_money(v):
@@ -1048,18 +1106,14 @@ def render_html_table(df, int_cols=None, stock_cols=None, money_cols=None, heade
     )
 
 
-def send_morning_email(
-    rm_store_summary_df,
-    rm_detail_top200_df,
-    rm_rollup_df,
-    total_moving_alerts,
-    prod_store_summary_df,
-    prod_detail_df,
-    total_coco_stores,
-    now
-):
-    user = os.environ["EMAIL_USER"]
-    password = os.environ["EMAIL_PASS"]
+def build_email_html(report_data, scope_title, scope_subtitle, now):
+    rm_store_summary_df = report_data["rm_store_summary_df"]
+    rm_detail_top200_df = report_data["rm_detail_top200_df"]
+    rm_rollup_df = report_data["rm_rollup_df"]
+    total_moving_alerts = report_data["total_moving_alerts"]
+    prod_store_summary_df = report_data["prod_store_summary_df"]
+    prod_detail_df = report_data["prod_detail_df"]
+    total_scope_stores = report_data["total_scope_stores"]
 
     if not rm_store_summary_df.empty and "TOTAL" in rm_store_summary_df["Store Name"].values:
         tot_row = rm_store_summary_df[rm_store_summary_df["Store Name"] == "TOTAL"].iloc[0]
@@ -1080,17 +1134,20 @@ def send_morning_email(
     oos_sales_at_risk = float(prod_detail_df["Avg Daily Sales (3W)"].sum()) if not prod_detail_df.empty else 0.0
     prod_detail_view = prod_detail_df.head(100)
 
-    body = f"""
+    return f"""
     <div style="font-family:Arial;background:#f4f6f9;padding:20px;color:#222">
-      <h1 style="color:#1f4e78">🌅 9:00 AM Moving Raw Material Stock &amp; Out-of-Stock Products</h1>
-      <p>Business date: <b>{get_business_day(now).strftime('%d %b %Y')}</b>
-      | Report generated at: <b>{now.strftime('%I:%M %p')} IST</b></p>
+      <h1 style="color:#1f4e78;margin-bottom:4px;">🌅 {html.escape(scope_title)}</h1>
+      <p style="margin-top:0;color:#444;">
+        <b>Scope:</b> {html.escape(scope_subtitle)} &nbsp;|&nbsp;
+        <b>Business date:</b> {get_business_day(now).strftime('%d %b %Y')} &nbsp;|&nbsp;
+        <b>Generated:</b> {now.strftime('%I:%M %p')} IST
+      </p>
 
       <div style="background:#fff;padding:16px;border-radius:8px;margin-bottom:18px">
         <h2>Executive Snapshot</h2>
         <p style="margin:6px 0;">
           <b>1. Moving Raw Materials (LW Sales Qty &gt; 0):</b>
-          <b>{rm_alert_stores} / {total_coco_stores}</b> COCO stores affected &nbsp;|&nbsp;
+          <b>{rm_alert_stores} / {total_scope_stores}</b> COCO stores affected &nbsp;|&nbsp;
           <span style="color:#9b1c1c;"><b>Zero Stock:</b> {zero_rm_count}</span> &nbsp;|&nbsp;
           <span style="color:#9a3412;"><b>Critical Stock (&lt;1d LW Sales):</b> {crit_rm_count}</span> &nbsp;|&nbsp;
           <span style="color:#854d0e;"><b>Less Stock (1–2d LW Sales):</b> {less_rm_count}</span> &nbsp;|&nbsp;
@@ -1098,7 +1155,7 @@ def send_morning_email(
         </p>
         <p style="margin:6px 0;">
           <b>2. Out-of-Stock Finished Products:</b>
-          <b>{oos_prod_count}</b> items marked Sold Out across <b>{oos_prod_stores} / {total_coco_stores}</b> COCO stores &nbsp;|&nbsp;
+          <b>{oos_prod_count}</b> items marked Sold Out across <b>{oos_prod_stores} / {total_scope_stores}</b> COCO stores &nbsp;|&nbsp;
           <b>Avg Daily Sales (3W):</b> <b>{format_money(oos_sales_at_risk)}</b>
         </p>
         <p style="font-size:11px;color:#666;margin-top:8px;">
@@ -1180,56 +1237,162 @@ def send_morning_email(
     </div>
     """
 
-    msg = MIMEMultipart("alternative")
-    msg["From"] = user
-    msg["To"] = RECIPIENT_EMAIL
-    msg["Subject"] = f"🌅 Morning Moving RM Stock (Zero/Critical/Less) & OOS Products - {get_business_day(now).strftime('%d %b %Y')}"
-    msg.attach(MIMEText(body, "html", "utf-8"))
 
-    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
-        server.starttls()
-        server.login(user, password)
-        server.sendmail(user, [RECIPIENT_EMAIL], msg.as_string())
-    log.info("Morning Stock Alert email sent exclusively to %s", RECIPIENT_EMAIL)
+def send_single_email(smtp_server, sender, recipients, subject, html_body):
+    msg = MIMEMultipart("alternative")
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = subject
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+    smtp_server.sendmail(sender, recipients, msg.as_string())
+
+
+def dispatch_all_morning_emails(coco_branches, moving_rm_all, prod_detail_all, rm_catalog, maps, now):
+    user = os.environ["EMAIL_USER"]
+    password = os.environ["EMAIL_PASS"]
+    date_str = get_business_day(now).strftime("%d %b %Y")
+
+    all_coco_stores = sorted(coco_branches.values())
+    am_mail_map = maps["am_mail_map"]
+    tm_mail_map = maps["tm_mail_map"]
+    am_map = maps["am_map"]
+    region_map = maps["region_map"]
+
+    # Group COCO stores by AM Mail (Store-level AM distribution)
+    am_groups = {}
+    for store in all_coco_stores:
+        for email_addr in parse_emails(am_mail_map.get(store, "")):
+            am_groups.setdefault(email_addr, []).append(store)
+
+    # Group COCO stores by TM Mail (Region-wise TM distribution)
+    tm_groups = {}
+    for store in all_coco_stores:
+        for email_addr in parse_emails(tm_mail_map.get(store, "")):
+            tm_groups.setdefault(email_addr, []).append(store)
+
+    # Queue all emails: (log_tag, recipients_list, subject, html_body)
+    email_queue = []
+
+    # 1. Overall Report -> mis2@frozenbottle.in, faraz@frozenbottle.in
+    overall_data = build_report_tables_for_stores(
+        all_coco_stores, moving_rm_all, prod_detail_all, rm_catalog, maps
+    )
+    overall_html = build_email_html(
+        overall_data,
+        scope_title="9:00 AM Moving RM Stock & Out-of-Stock Products (Overall)",
+        scope_subtitle=f"All {len(all_coco_stores)} COCO Stores (Pan-India)",
+        now=now,
+    )
+    email_queue.append((
+        "OVERALL",
+        OVERALL_RECIPIENTS,
+        f"🌅 [Overall] Morning Moving RM Stock & OOS Products - {date_str}",
+        overall_html,
+    ))
+
+    # 2. Store-Level Reports -> AM's Mail
+    for am_email in sorted(am_groups.keys()):
+        stores = sorted(set(am_groups[am_email]))
+        am_names = sorted({am_map.get(s, "") for s in stores if am_map.get(s, "") and am_map.get(s, "") != "Unmapped"})
+        am_label = " / ".join(am_names) if am_names else am_email
+        rep_data = build_report_tables_for_stores(
+            stores, moving_rm_all, prod_detail_all, rm_catalog, maps
+        )
+        if rep_data["total_moving_alerts"] == 0 and rep_data["prod_detail_df"].empty:
+            log.info("Skipping AM email to %s (%s) — 0 alerts across %s stores", am_email, am_label, len(stores))
+            continue
+        am_html = build_email_html(
+            rep_data,
+            scope_title=f"9:00 AM Store-Level Moving RM Stock & OOS Products — AM: {am_label}",
+            scope_subtitle=f"AM Patch: {am_label} ({len(stores)} Stores: {', '.join(stores)})",
+            now=now,
+        )
+        email_queue.append((
+            f"AM ({am_label})",
+            [am_email],
+            f"🌅 [Store-Level | AM: {am_label}] Morning Moving RM Stock & OOS Products - {date_str}",
+            am_html,
+        ))
+
+    # 3. Region-Wise Reports -> TM's Mail
+    for tm_email in sorted(tm_groups.keys()):
+        stores = sorted(set(tm_groups[tm_email]))
+        regions = sorted({region_map.get(s, "") for s in stores if region_map.get(s, "")})
+        reg_label = ", ".join(regions) if regions else "Territory"
+        rep_data = build_report_tables_for_stores(
+            stores, moving_rm_all, prod_detail_all, rm_catalog, maps
+        )
+        if rep_data["total_moving_alerts"] == 0 and rep_data["prod_detail_df"].empty:
+            log.info("Skipping TM email to %s (Region: %s) — 0 alerts across %s stores", tm_email, reg_label, len(stores))
+            continue
+        tm_html = build_email_html(
+            rep_data,
+            scope_title=f"9:00 AM Region-Wise Moving RM Stock & OOS Products — Region: {reg_label}",
+            scope_subtitle=f"Region / Territory: {reg_label} ({len(stores)} COCO Stores)",
+            now=now,
+        )
+        email_queue.append((
+            f"TM (Region: {reg_label})",
+            [tm_email],
+            f"🌅 [Region: {reg_label}] Morning Moving RM Stock & OOS Products - {date_str}",
+            tm_html,
+        ))
+
+    log.info(
+        "Dispatching %s tiered emails (1 Overall + %s AM + %s Region/TM)...",
+        len(email_queue),
+        sum(1 for tag, _, _, _ in email_queue if tag.startswith("AM ")),
+        sum(1 for tag, _, _, _ in email_queue if tag.startswith("TM ")),
+    )
+
+    server = smtplib.SMTP("smtp.gmail.com", 587, timeout=30)
+    server.starttls()
+    server.login(user, password)
+    try:
+        for tag, recipients, subject, html_body in email_queue:
+            try:
+                send_single_email(server, user, recipients, subject, html_body)
+                log.info("Sent [%s] email to: %s", tag, ", ".join(recipients))
+                time.sleep(0.5)
+            except smtplib.SMTPException:
+                # Reconnect once if Gmail drops an idle/long connection
+                try:
+                    server.quit()
+                except Exception:
+                    pass
+                server = smtplib.SMTP("smtp.gmail.com", 587, timeout=30)
+                server.starttls()
+                server.login(user, password)
+                send_single_email(server, user, recipients, subject, html_body)
+                log.info("Sent [%s] email (after reconnect) to: %s", tag, ", ".join(recipients))
+                time.sleep(0.5)
+    finally:
+        try:
+            server.quit()
+        except Exception:
+            pass
 
 
 def run_morning_stock_alert():
     now = ist_now()
     client = get_gspread_client()
     maps = read_master_maps(client)
-    store_type = maps[0]
-    sheet_branch_codes = maps[6]
 
     rm_catalog, product_catalog = fetch_inventory_catalog()
-    coco_branches = get_coco_branches(store_type, sheet_branch_codes)
+    coco_branches = get_coco_branches(maps)
 
     # Part A: Moving Raw Material Closing Stock & Last Week Sales Cost
-    moving_rm_df = fetch_raw_material_stock_and_lw_sales(coco_branches, rm_catalog, now)
-    rm_store_summary_df, rm_detail_top200_df, rm_rollup_df, total_moving_alerts, _ = build_critical_rm_tables(
-        moving_rm_df, rm_catalog, maps
-    )
+    moving_rm_all = fetch_raw_material_stock_and_lw_sales(coco_branches, rm_catalog, now)
 
-    # Part B: Out-of-Stock Finished Products by Store (Separate)
-    prod_store_summary_df, prod_detail_df = fetch_out_of_stock_finished_products(
-        coco_branches, product_catalog, maps, now
-    )
+    # Part B: Out-of-Stock Finished Products across all COCO stores
+    prod_detail_all = fetch_all_oos_finished_products(coco_branches, product_catalog, maps, now)
 
-    log.info(
-        "Morning Report Ready -> Moving Alert Rows: %s (Top %s shown by LW Sales Cost) | Affected RMs: %s | OOS Finished Products: %s",
-        total_moving_alerts,
-        len(rm_detail_top200_df),
-        len(rm_rollup_df),
-        len(prod_detail_df),
-    )
-
-    send_morning_email(
-        rm_store_summary_df=rm_store_summary_df,
-        rm_detail_top200_df=rm_detail_top200_df,
-        rm_rollup_df=rm_rollup_df,
-        total_moving_alerts=total_moving_alerts,
-        prod_store_summary_df=prod_store_summary_df,
-        prod_detail_df=prod_detail_df,
-        total_coco_stores=len(coco_branches),
+    dispatch_all_morning_emails(
+        coco_branches=coco_branches,
+        moving_rm_all=moving_rm_all,
+        prod_detail_all=prod_detail_all,
+        rm_catalog=rm_catalog,
+        maps=maps,
         now=now,
     )
 
