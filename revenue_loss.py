@@ -12,8 +12,10 @@ Part A (Top of Email - Availability):
 Part B (Stock-Out Raw Materials & Mapped Product Potential Revenue Loss):
   1. Fetches BOM / recipe mappings from Rista GET /v1/inventory/items
      (Raw Material SKU -> Finished Product SKUs).
-  2. Checks live stock levels across all active COCO stores via Rista
-     POST /v1/inventory/item/stock and flags stocked-out raw materials (stock <= 0).
+  2. Fetches actual store-level inventory ledgers via Rista
+     GET /v1/inventory/item/activity/page (Today live Closing Stock with
+     Yesterday carry-forward + Last Week Sales Qty) and flags only moving
+     raw materials (LW Sales Qty > 0) with Live Stock <= 0 at each COCO store.
   3. Fetches last 3 weeks' sales (LW -7d, L2W -14d, L3W -21d) of those mapped
      finished products via Rista GET /v1/sales/page (Closed, COCO;
      Net Sales = item_netDiscountAmount + item_netAmount).
@@ -34,7 +36,6 @@ import time
 import uuid
 import smtplib
 import logging
-import threading
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -63,7 +64,6 @@ BRAND_ALIAS_MAP = {
     "md": "Madno",
 }
 
-STOCK_BATCH_SIZE = 100
 USE_SAME_HOUR_CUTOFF = False  # False = full-day LW/L2W/L3W sales of mapped products
 
 
@@ -145,13 +145,9 @@ def get_business_day(now):
     return (now - timedelta(days=1)).date() if now.hour < 6 else now.date()
 
 
-def api_request_with_retry(method, url, headers=None, params=None, json_body=None, timeout=45):
+def api_request_with_retry(method, url, params=None, json_body=None, timeout=45):
     for attempt in range(3):
         req_headers = get_api_headers()
-        if headers:
-            for k, v in headers.items():
-                if k.lower() not in {"x-api-key", "x-api-token", "x-message-id"}:
-                    req_headers[k] = v
         try:
             response = requests.request(
                 method=method,
@@ -336,7 +332,6 @@ def read_brand_availability(client, maps, now):
     if date_i is not None and (avail_df["Biz Date"] == today_str).any():
         avail_df = avail_df[avail_df["Biz Date"] == today_str].copy()
 
-    # Deduplicate at Store x Brand x Item level so In-Stock / Items counts unique items
     item_dedup = (
         avail_df.groupby(["Store Name", "Store Key", "Brand", "Item Unique Key"], as_index=False)
         .agg({"In Stock": "max", "AM": "first"})
@@ -444,7 +439,7 @@ def read_brand_availability(client, maps, now):
     return city_avail_df, store_avail_wide_df, brand_store_tables, avail_kpis
 
 
-def fetch_bom_mapping(request_headers):
+def fetch_bom_mapping():
     """
     Fetches Rista inventory items and flattens bomVariants -> materials into a
     Raw Material SKU -> Finished Product mapping table.
@@ -458,7 +453,6 @@ def fetch_bom_mapping(request_headers):
         payload = api_request_with_retry(
             "GET",
             "https://api.ristaapps.com/v1/inventory/items",
-            headers=request_headers,
             params=params,
             timeout=60
         )
@@ -564,11 +558,10 @@ def fetch_bom_mapping(request_headers):
     return bom_df
 
 
-def get_coco_branches(store_type, sheet_branch_codes, request_headers):
+def get_coco_branches(store_type, sheet_branch_codes):
     payload = api_request_with_retry(
         "GET",
         "https://api.ristaapps.com/v1/branch/list",
-        headers=request_headers,
         timeout=30
     )
     branch_list = payload.get("data", []) if isinstance(payload, dict) else (payload or [])
@@ -597,151 +590,187 @@ def get_coco_branches(store_type, sheet_branch_codes, request_headers):
     return coco_branches
 
 
-def fetch_stock_chunk_safe(branch_code, branch_name, chunk, request_headers, bad_skus, state_lock, state_flags):
+def fetch_activity_page_for_branch_day(branch_code, branch_name, day_str):
     """
-    Queries POST /v1/inventory/item/stock for a chunk of skuCodes.
-    If Rista returns 400 Bad Request on an invalid/non-inventory SKU,
-    bisects the batch so valid SKUs succeed and rejected SKUs are skipped.
+    Fetches Rista GET /v1/inventory/item/activity/page for a single branch & day.
+    Extracts closingBalance and Sales Qty (consumption from Sales).
     """
-    with state_lock:
-        filtered = [s for s in chunk if s not in bad_skus]
-    if not filtered:
-        return []
+    rows = []
+    last_key = None
+    seen_keys = set()
 
-    try:
+    while True:
+        params = {"branch": branch_code, "day": day_str}
+        if last_key:
+            params["lastKey"] = last_key
         payload = api_request_with_retry(
-            "POST",
-            "https://api.ristaapps.com/v1/inventory/item/stock",
-            headers=request_headers,
-            json_body={"branchCode": branch_code, "skuCodes": filtered},
+            "GET",
+            "https://api.ristaapps.com/v1/inventory/item/activity/page",
+            params=params,
             timeout=45
         )
-    except requests.HTTPError as err:
-        status = err.response.status_code if err.response is not None else 0
-        if status != 400:
-            raise
+        if isinstance(payload, list):
+            batch = payload
+        elif isinstance(payload, dict):
+            batch = payload.get("data") or payload.get("items") or payload.get("activities") or []
+        else:
+            batch = []
 
-        err_body = ""
-        if err.response is not None:
-            err_body = (err.response.text or "")[:300]
+        for entry in batch:
+            if not isinstance(entry, dict):
+                continue
+            sku = str(entry.get("skuCode") or entry.get("itemCode") or "").strip()
+            if not sku:
+                continue
 
-        with state_lock:
-            if not state_flags["logged_400"]:
-                log.warning(
-                    "HTTP 400 from /v1/inventory/item/stock (branch=%s, batch=%s): %s -- bisecting batch...",
-                    branch_code, len(filtered), err_body
-                )
-                state_flags["logged_400"] = True
+            closing_bal = parse_float(
+                entry.get("closingBalance") if entry.get("closingBalance") is not None else entry.get("closingStock"),
+                0.0
+            )
 
-        if len(filtered) == 1:
-            bad_sku = filtered[0]
-            with state_lock:
-                if bad_sku not in bad_skus:
-                    bad_skus.add(bad_sku)
-                    log.warning("Skipping rejected SKU %s (%s)", bad_sku, err_body)
-            return []
+            sale_qty = 0.0
+            activities = entry.get("activities") or []
+            if isinstance(activities, list):
+                for act in activities:
+                    if not isinstance(act, dict):
+                        continue
+                    act_type = str(act.get("type") or act.get("activityType") or "").strip().lower()
+                    if "sale" in act_type or "consum" in act_type:
+                        q = abs(parse_float(act.get("quantity") if act.get("quantity") is not None else act.get("qty"), 0.0))
+                        sale_qty += q
 
-        mid = len(filtered) // 2
-        left = fetch_stock_chunk_safe(
-            branch_code, branch_name, filtered[:mid], request_headers, bad_skus, state_lock, state_flags
+            if sale_qty == 0.0:
+                for field in ("saleQuantity", "salesQuantity", "consumedQuantity", "consumption"):
+                    if entry.get(field) is not None:
+                        sale_qty = abs(parse_float(entry.get(field), 0.0))
+                        break
+
+            rows.append({
+                "branchCode": branch_code,
+                "branchName": branch_name,
+                "RM SKU": sku,
+                "Closing Stock": closing_bal,
+                "Sales Qty": sale_qty,
+            })
+
+        next_key = payload.get("lastKey") if isinstance(payload, dict) else None
+        if not next_key or next_key in seen_keys or not batch:
+            break
+        seen_keys.add(next_key)
+        last_key = next_key
+
+    return rows
+
+
+def fetch_stockout_raw_materials(coco_branches, bom_df, now):
+    """
+    Fetches actual store-level inventory ledgers via GET /v1/inventory/item/activity/page:
+      - Today (business_day)       : Live intraday Closing Stock
+      - Yesterday (business_day-1d): Carry-forward Closing Stock for items with no movement yet today
+      - Last Week (business_day-7d): Last Week Sales Qty (excludes unassigned / non-moving SKUs)
+    Returns ONLY moving raw materials (LW Sales Qty > 0) with Live Stock <= 0 at each store.
+    """
+    business_day = get_business_day(now)
+    today_str = business_day.strftime("%Y-%m-%d")
+    yest_str = (business_day - timedelta(days=1)).strftime("%Y-%m-%d")
+    lw_str = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
+
+    log.info(
+        "Fetching /v1/inventory/item/activity/page across %s COCO stores for Live Stock (%s, carry-forward %s) & LW Sales Qty (%s)...",
+        len(coco_branches), today_str, yest_str, lw_str
+    )
+
+    def fetch_day_all_stores(day_str):
+        rows = []
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            futures = [
+                pool.submit(fetch_activity_page_for_branch_day, code, name, day_str)
+                for code, name in coco_branches.items()
+            ]
+            for f in as_completed(futures):
+                rows.extend(f.result())
+        return pd.DataFrame(rows) if rows else pd.DataFrame(
+            columns=["branchCode", "branchName", "RM SKU", "Closing Stock", "Sales Qty"]
         )
-        right = fetch_stock_chunk_safe(
-            branch_code, branch_name, filtered[mid:], request_headers, bad_skus, state_lock, state_flags
-        )
-        return left + right
 
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        items = payload.get("data") or payload.get("items") or payload.get("stocks") or []
+    today_df = fetch_day_all_stores(today_str)
+    yest_df = fetch_day_all_stores(yest_str)
+    lw_df = fetch_day_all_stores(lw_str)
+
+    rm_skus = set(bom_df["RM SKU"].dropna().unique().tolist())
+    today_rm = today_df[today_df["RM SKU"].isin(rm_skus)].copy()
+    yest_rm = yest_df[yest_df["RM SKU"].isin(rm_skus)].copy()
+    lw_rm = lw_df[lw_df["RM SKU"].isin(rm_skus)].copy()
+
+    if not today_rm.empty:
+        today_grp = (
+            today_rm.groupby(["branchCode", "branchName", "RM SKU"], as_index=False)
+            .agg({"Closing Stock": "last"})
+            .rename(columns={"Closing Stock": "Today Closing Stock"})
+        )
+        today_grp["Has Today Activity"] = True
     else:
-        items = []
-
-    out_rows = []
-    returned_skus = set()
-    for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        sku = str(entry.get("skuCode") or entry.get("itemCode") or "").strip()
-        if not sku:
-            continue
-        returned_skus.add(sku)
-        raw_qty = None
-        for field in ("quantity", "stockQuantity", "stockQty", "currentStock", "closingStock", "availableStock"):
-            if field in entry and entry[field] is not None:
-                raw_qty = entry[field]
-                break
-        qty = parse_float(raw_qty, default=0.0)
-        if qty <= 0:
-            out_rows.append({
-                "branchCode": branch_code,
-                "branchName": branch_name,
-                "RM SKU": sku,
-                "Current Stock": qty,
-            })
-
-    for sku in filtered:
-        if sku not in returned_skus:
-            out_rows.append({
-                "branchCode": branch_code,
-                "branchName": branch_name,
-                "RM SKU": sku,
-                "Current Stock": 0.0,
-            })
-    return out_rows
-
-
-def fetch_branch_stock(branch_code, branch_name, rm_skus, request_headers, bad_skus, state_lock, state_flags):
-    out_rows = []
-    for i in range(0, len(rm_skus), STOCK_BATCH_SIZE):
-        chunk = rm_skus[i:i + STOCK_BATCH_SIZE]
-        if not chunk:
-            continue
-        out_rows.extend(
-            fetch_stock_chunk_safe(
-                branch_code, branch_name, chunk, request_headers, bad_skus, state_lock, state_flags
-            )
+        today_grp = pd.DataFrame(
+            columns=["branchCode", "branchName", "RM SKU", "Today Closing Stock", "Has Today Activity"]
         )
-    return out_rows
 
+    if not yest_rm.empty:
+        yest_grp = (
+            yest_rm.groupby(["branchCode", "branchName", "RM SKU"], as_index=False)
+            .agg({"Closing Stock": "last"})
+            .rename(columns={"Closing Stock": "Yest Closing Stock"})
+        )
+    else:
+        yest_grp = pd.DataFrame(
+            columns=["branchCode", "branchName", "RM SKU", "Yest Closing Stock"]
+        )
 
-def fetch_stockout_raw_materials(coco_branches, bom_df, request_headers):
-    rm_skus = sorted(bom_df["RM SKU"].dropna().unique().tolist())
-    log.info("Checking live stock for %s BOM raw materials across %s COCO stores...", len(rm_skus), len(coco_branches))
+    if not lw_rm.empty:
+        lw_grp = (
+            lw_rm.groupby(["branchCode", "branchName", "RM SKU"], as_index=False)
+            .agg({"Sales Qty": "sum"})
+            .rename(columns={"Sales Qty": "LW Sales Qty"})
+        )
+    else:
+        lw_grp = pd.DataFrame(
+            columns=["branchCode", "branchName", "RM SKU", "LW Sales Qty"]
+        )
 
-    bad_skus = set()
-    state_lock = threading.Lock()
-    state_flags = {"logged_400": False}
+    merged = (
+        lw_grp
+        .merge(today_grp, on=["branchCode", "branchName", "RM SKU"], how="left")
+        .merge(yest_grp, on=["branchCode", "branchName", "RM SKU"], how="left")
+    )
 
-    all_stockouts = []
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        futures = [
-            pool.submit(
-                fetch_branch_stock, code, name, rm_skus,
-                request_headers, bad_skus, state_lock, state_flags
-            )
-            for code, name in coco_branches.items()
-        ]
-        for future in as_completed(futures):
-            all_stockouts.extend(future.result())
-
-    if bad_skus:
-        log.info("Skipped %s inactive/rejected SKUs during stock lookup: %s", len(bad_skus), sorted(bad_skus))
-
-    if not all_stockouts:
+    if merged.empty:
         return pd.DataFrame(columns=["branchCode", "branchName", "RM SKU", "Current Stock"])
 
-    stockout_df = pd.DataFrame(all_stockouts).drop_duplicates(subset=["branchCode", "RM SKU"], keep="first")
+    merged["Has Today Activity"] = merged["Has Today Activity"].fillna(False)
+    merged["Yest Closing Stock"] = merged["Yest Closing Stock"].fillna(0.0)
+    merged["Live Stock"] = merged["Today Closing Stock"].where(
+        merged["Has Today Activity"], merged["Yest Closing Stock"]
+    ).fillna(0.0)
+    merged["LW Sales Qty"] = merged["LW Sales Qty"].fillna(0.0)
+
+    # Keep only moving store-RM pairs (LW Sales Qty > 0) where Live Stock <= 0
+    moving = merged[merged["LW Sales Qty"].round(2) > 0].copy()
+    stockout_df = moving[moving["Live Stock"].round(2) <= 0][
+        ["branchCode", "branchName", "RM SKU", "Live Stock"]
+    ].rename(columns={"Live Stock": "Current Stock"}).drop_duplicates(
+        subset=["branchCode", "RM SKU"], keep="first"
+    ).reset_index(drop=True)
+
     log.info(
-        "Detected %s stock-out raw material instances (%s unique SKUs across %s COCO stores)",
+        "Moving store-RM pairs=%s | Stock-out RM instances (Live Stock <= 0)=%s (%s unique SKUs across %s COCO stores)",
+        len(moving),
         len(stockout_df),
-        stockout_df["RM SKU"].nunique(),
-        stockout_df["branchName"].nunique()
+        stockout_df["RM SKU"].nunique() if not stockout_df.empty else 0,
+        stockout_df["branchName"].nunique() if not stockout_df.empty else 0,
     )
     return stockout_df
 
 
-def fetch_branch_sales_page(branch_code, day, request_headers):
+def fetch_branch_sales_page(branch_code, day):
     rows = []
     last_key = None
     seen_keys = set()
@@ -752,7 +781,6 @@ def fetch_branch_sales_page(branch_code, day, request_headers):
         payload = api_request_with_retry(
             "GET",
             "https://api.ristaapps.com/v1/sales/page",
-            headers=request_headers,
             params=params,
             timeout=45
         )
@@ -767,11 +795,11 @@ def fetch_branch_sales_page(branch_code, day, request_headers):
     return rows
 
 
-def fetch_sales_page_for_day(branch_codes, day, request_headers):
+def fetch_sales_page_for_day(branch_codes, day):
     all_invoices = []
     with ThreadPoolExecutor(max_workers=12) as pool:
         futures = [
-            pool.submit(fetch_branch_sales_page, code, day, request_headers)
+            pool.submit(fetch_branch_sales_page, code, day)
             for code in branch_codes
         ]
         for future in as_completed(futures):
@@ -846,7 +874,7 @@ def prepare_item_sales(invoices, period_label, coco_branches, maps, now):
     return df
 
 
-def fetch_last_3_weeks_sales(coco_branches, maps, now, request_headers):
+def fetch_last_3_weeks_sales(coco_branches, maps, now):
     business_day = get_business_day(now)
     period_days = {
         "LW": (business_day - timedelta(days=7)).strftime("%Y-%m-%d"),
@@ -861,7 +889,7 @@ def fetch_last_3_weeks_sales(coco_branches, maps, now, request_headers):
     branch_codes = list(coco_branches.keys())
     frames = []
     for label, day_str in period_days.items():
-        invoices = fetch_sales_page_for_day(branch_codes, day_str, request_headers)
+        invoices = fetch_sales_page_for_day(branch_codes, day_str)
         df = prepare_item_sales(invoices, label, coco_branches, maps, now)
         if not df.empty:
             frames.append(df)
@@ -1085,8 +1113,9 @@ def build_raw_material_summary(rm_product_df):
         return pd.DataFrame()
 
     rm_store_prod = (
-        rm_product_df.groupby(["RM SKU", "RM Name", "RM Unit", "branchName", "Product Key", "Product Name"], as_index=False)
+        rm_product_df.groupby(["RM SKU", "RM Name", "RM Unit", "branchName", "Product Key"], as_index=False)
         .agg({
+            "Product Name": "first",
             "LW Sales": "sum",
             "L2W Sales": "sum",
             "L3W Sales": "sum",
@@ -1095,29 +1124,39 @@ def build_raw_material_summary(rm_product_df):
         })
     )
 
-    def summarize_products(series):
-        prods = sorted(set(str(x).strip() for x in series if str(x).strip()))
-        if len(prods) <= 5:
-            return ", ".join(prods)
-        return ", ".join(prods[:5]) + f" (+{len(prods) - 5} more)"
-
-    rm_summary = (
-        rm_store_prod.groupby(["RM SKU", "RM Name", "RM Unit"], as_index=False)
-        .agg(
-            **{
-                "Stock-Out Stores": ("branchName", "nunique"),
-                "Mapped Products": ("Product Key", "nunique"),
-                "Mapped Product Names": ("Product Name", summarize_products),
-                "LW Sales": ("LW Sales", "sum"),
-                "L2W Sales": ("L2W Sales", "sum"),
-                "L3W Sales": ("L3W Sales", "sum"),
-                "3W Total Sales": ("3W Total Sales", "sum"),
-                "Potential Loss (Avg 3W)": ("Potential Loss", "sum"),
-            }
+    rows = []
+    for (rm_sku, rm_name, rm_unit), part in rm_store_prod.groupby(["RM SKU", "RM Name", "RM Unit"], dropna=False):
+        stores = sorted(set(str(x).strip() for x in part["branchName"] if str(x).strip()))
+        unique_prods = (
+            part[["Product Key", "Product Name"]]
+            .drop_duplicates(subset=["Product Key"], keep="first")
+            .sort_values("Product Name")
         )
-        .sort_values(["Potential Loss (Avg 3W)", "Stock-Out Stores"], ascending=[False, False])
-    )
-    return rm_summary
+        prod_names = unique_prods["Product Name"].tolist()
+        if len(prod_names) <= 5:
+            prod_summary = ", ".join(prod_names)
+        else:
+            prod_summary = ", ".join(prod_names[:5]) + f" (+{len(prod_names) - 5} more)"
+
+        rows.append({
+            "RM SKU": rm_sku,
+            "RM Name": rm_name,
+            "RM Unit": rm_unit,
+            "Stock-Out Stores": len(stores),
+            "Stock-Out Store Names": ", ".join(stores),
+            "Mapped Products": len(prod_names),
+            "Mapped Product Names": prod_summary,
+            "LW Sales": float(part["LW Sales"].sum()),
+            "L2W Sales": float(part["L2W Sales"].sum()),
+            "L3W Sales": float(part["L3W Sales"].sum()),
+            "3W Total Sales": float(part["3W Total Sales"].sum()),
+            "Potential Loss (Avg 3W)": float(part["Potential Loss"].sum()),
+        })
+
+    return pd.DataFrame(rows).sort_values(
+        ["Potential Loss (Avg 3W)", "Stock-Out Stores"],
+        ascending=[False, False]
+    ).reset_index(drop=True)
 
 
 def build_store_raw_material_detail(rm_product_df, top_n=40):
@@ -1350,8 +1389,8 @@ def render_html_table(
                     cell_style += "font-weight:bold;"
             else:
                 disp = "-" if pd.isna(raw_val) else str(raw_val)
-                if col in {"Mapped Products (Avg 3W Loss)", "Mapped Product Names", "Stock-Out Raw Materials"}:
-                    cell_style = f"padding:7px;border:1px solid #e5e5e5;min-width:220px;max-width:360px;white-space:normal;{row_bg}"
+                if col in {"Mapped Products (Avg 3W Loss)", "Mapped Product Names", "Stock-Out Raw Materials", "Stock-Out Store Names"}:
+                    cell_style = f"padding:7px;border:1px solid #e5e5e5;min-width:220px;max-width:380px;white-space:normal;{row_bg}"
 
             cells.append(f'<td style="{cell_style}text-align:{text_align};">{html.escape(disp)}</td>')
         body_rows.append(f"<tr>{''.join(cells)}</tr>")
@@ -1388,7 +1427,7 @@ def create_insights(brand_df, city_df, am_df, rm_summary_df, prod_dedup_df, avai
         f"stocked out in <b>{int(rm_summary_df.iloc[0]['Stock-Out Stores'])}</b> COCO stores and mapped to "
         f"<b>{int(rm_summary_df.iloc[0]['Mapped Products'])}</b> products "
         f"({format_money(rm_summary_df.iloc[0]['Potential Loss (Avg 3W)'])}/day potential loss)."
-        if not rm_summary_df.empty else "No stocked-out raw materials mapped to products."
+        if not rm_summary_df.empty else "No moving stocked-out raw materials mapped to products."
     )
 
     if not prod_dedup_df.empty:
@@ -1540,9 +1579,9 @@ def send_report(
       <hr style="border:none;border-top:2px solid #d9d9d9;margin:24px 0;"/>
       <h1 style="color:#1f4e78;font-size:20px;">📦 Stock-Out Raw Materials &amp; Mapped Product Potential Revenue Loss</h1>
       <p style="font-size:11px;color:#666">
-        Identifies raw materials with Current Stock &le; 0 in Rista Inventory across COCO stores, maps each
-        stocked-out raw material to finished menu products via Rista BOM recipes, and pulls Closed Net Sales
-        (item_netDiscountAmount + item_netAmount) for LW (−7d), L2W (−14d), and L3W (−21d).
+        Identifies moving raw materials (LW Sales Qty &gt; 0) with Live Closing Stock &le; 0 in Rista Inventory
+        activity ledgers across COCO stores, maps each stocked-out raw material to finished menu products via Rista BOM
+        recipes, and pulls Closed Net Sales (item_netDiscountAmount + item_netAmount) for LW (−7d), L2W (−14d), and L3W (−21d).
       </p>
 
       <h2>4. Overall Brand Stock-Out Loss Summary</h2>
@@ -1565,7 +1604,7 @@ def send_report(
 
       <h2>7. Stock-Out Raw Materials &amp; Mapped Products Summary</h2>
       <p style="font-size:12px;color:#555">
-        All stocked-out raw materials ranked by potential revenue loss of their mapped finished products.
+        Stocked-out raw materials ranked by potential revenue loss of their mapped finished products.
       </p>
       <div style="overflow-x:auto;">
         {render_html_table(rm_summary_df, int_cols=int_cols)}
@@ -1631,19 +1670,18 @@ def run_revenue_loss_report():
         client, maps, now
     )
 
-    # Part B: Fetch Rista BOM, Live Raw-Material Stock-Outs & 3-Week Mapped Product Sales
-    request_headers = get_api_headers()
-    bom_df = fetch_bom_mapping(request_headers)
-    coco_branches = get_coco_branches(store_type, sheet_branch_codes, request_headers)
-    stockout_df = fetch_stockout_raw_materials(coco_branches, bom_df, request_headers)
-    sales_agg = fetch_last_3_weeks_sales(coco_branches, maps, now, request_headers)
+    # Part B: Fetch Rista BOM, Live Raw-Material Stock-Outs (from Activity Ledger) & 3-Week Mapped Product Sales
+    bom_df = fetch_bom_mapping()
+    coco_branches = get_coco_branches(store_type, sheet_branch_codes)
+    stockout_df = fetch_stockout_raw_materials(coco_branches, bom_df, now)
+    sales_agg = fetch_last_3_weeks_sales(coco_branches, maps, now)
 
     rm_product_df, prod_dedup_df, has_city = build_stockout_loss_datasets(
         stockout_df, bom_df, sales_agg, maps
     )
 
     if prod_dedup_df.empty:
-        log.warning("No stocked-out raw materials mapped to products found today.")
+        log.warning("No stocked-out moving raw materials mapped to products found today.")
         brand_table = pd.DataFrame([{
             "Brand": "TOTAL", "Impacted Stores": 0, "Stock-Out RMs": 0, "Mapped Products": 0,
             "LW Sales": 0.0, "L2W Sales": 0.0, "L3W Sales": 0.0,
