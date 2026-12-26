@@ -45,7 +45,7 @@ from google.oauth2.service_account import Credentials
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("morning_stock_alert")
 
-RECIPIENT_EMAIL = "ops.all@frozenbottle.in"
+RECIPIENT_EMAIL = "mis2@frozenbottle.in"
 SALES_MASTER_SHEET_NAME = "Sales Dashboard"
 BRANDS = ["Frozen Bottle", "Madno"]
 BRAND_ALIAS_MAP = {
