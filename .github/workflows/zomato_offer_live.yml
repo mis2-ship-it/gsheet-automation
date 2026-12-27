@@ -1,0 +1,44 @@
+name: Zomato Offer Codes Live Sync
+
+on:
+  schedule:
+    # Runs daily at 11:30 AM IST (06:00 UTC) and 5:30 PM IST (12:00 UTC)
+    - cron: '0 6,12 * * *'
+  workflow_dispatch:
+
+jobs:
+  fetch-zomato-offers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies & Playwright Chromium
+        run: |
+          pip install --upgrade pip
+          pip install playwright beautifulsoup4 gspread google-auth
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Run Zomato Offer Live Fetcher
+        env:
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          ZOMATO_EMAIL: ${{ secrets.ZOMATO_EMAIL }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        run: |
+          xvfb-run -a --server-args="-screen 0 1440x900x24" python zomato_offer_live.py
+
+      - name: Upload debug screenshot on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zomato-offer-debug
+          path: Zomato_Reports/
+          if-no-files-found: ignore
