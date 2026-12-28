@@ -101,7 +101,8 @@
     parts.sort((x, y) => x.gap - y.gap);
     return parts.length ? parts.map(p => p.text).join("; ") : "—";
   }
-  window.FB_LIVE_RCA = { rcaText, storeSourceNet, liKpi };
+  window.FB_LIVE_RCA = { rcaText, storeSourceNet, liKpi, channelBlock, storeBlock, hourSelect, placeAfterAm, hourSel: c => hourSel(c),
+    setHour: h => { LIVE_HOUR = h; }, getHour: () => LIVE_HOUR };
   // The KPI cards on top of the Live tab: net, orders, average order and discount, against last week's same hours.
   function liKpi(t, l, mt, ml) {
     if (typeof document !== "undefined" && document.getElementById && !document.getElementById("li-kpi-style")) {
@@ -127,8 +128,79 @@
       `</div>`;
   }
 
+  // The hour filter (Live tab): null is all hours so far; otherwise the hour index (0 = 9 AM) chosen in the list.
+  let LIVE_HOUR = null;
+  const clk = c => { const x = c % 24; return `${x % 12 === 0 ? 12 : x % 12} ${x < 12 ? "AM" : "PM"}`; };
+  const hourSel = cut => (LIVE_HOUR !== null && LIVE_HOUR < cut ? LIVE_HOUR : null);
+  function hourSelect(cut) {
+    const opts = ['<option value="">All hours so far</option>'];
+    for (let h = 0; h <= Math.min(cut, DAY_HOURS - 1); h++) {
+      opts.push(`<option value="${h}"${hourSel(cut) === h ? " selected" : ""}>${clk(9 + h)}${h === cut ? " (in progress)" : ""}</option>`);
+    }
+    return `<section class="block li-hour"><label>Hour <select id="li-hour">${opts.join("")}</select></label>` +
+      `<p class="sub">The figures, the channels and the stores in this tab follow the hour you choose.</p></section>`;
+  }
+  // HOURLY rows for the chosen hours of a day: one hour, or every hour before the cut. Store type, brand, region and session
+  // filters apply; the source filter does not, so every channel shows.
+  const chosenRows = (day, cut, hs) => (typeof HOURLY !== "undefined" && HOURLY ? HOURLY : []).filter(r =>
+    r[0] === day && (hs === null ? r[7] < cut : r[7] === hs) && rcaPass(r));
+  const chanName = k => (k === 0 ? "In store" : nameOf(5, k) || "Source " + k);
+  // Channels: today's net against last week's, for the chosen hours. A dropped channel shows its change; a channel with no
+  // sales today shows "No sales today".
+  function channelBlock(day, cut, hs) {
+    const cur = new Map(), prev = new Map();
+    for (const r of chosenRows(day, cut, hs)) cur.set(r[5], (cur.get(r[5]) || 0) + r[8]);
+    for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[5], (prev.get(r[5]) || 0) + r[8]);
+    const rows = [...new Set([...cur.keys(), ...prev.keys()])].map(k => {
+      const now = cur.get(k) || 0, base = prev.get(k) || 0, change = now - base;
+      const status = now === 0 && base > 0 ? "No sales today" : change < 0 ? "Dropped" : change > 0 ? "Up" : "Flat";
+      const colour = status === "Dropped" || status === "No sales today" ? "var(--down)" : "var(--up)";
+      return { name: chanName(k), now, base, change, status, colour };
+    }).sort((a, b) => a.change - b.change);
+    const what = hs === null ? "all hours so far" : clk(9 + hs);
+    const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${liRs(x.now)}</td><td>${liRs(x.base)}</td>` +
+      `<td>${liSigned(x.change)}</td><td>${liG(liGrowth(x.now, x.base))}</td><td style="color:${x.colour}">${x.status}</td></tr>`).join("");
+    return `<section class="block"><h2>Channels: which one dropped, ${what}</h2>` +
+      `<p class="sub">Each channel's net today against last week's same hours. Worst first.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Channel</th><th>Today net</th><th>Last week net</th><th>Change</th>` +
+      `<th>Growth</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="6">No sales in these hours.</td></tr>'}</tbody></table></div></section>`;
+  }
+  // Stores: today's net against last week's, for the chosen hours, with each store's area manager. Biggest first.
+  function storeBlock(day, cut, hs) {
+    const cur = new Map(), prev = new Map();
+    for (const r of chosenRows(day, cut, hs)) cur.set(r[1], (cur.get(r[1]) || 0) + r[8]);
+    for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[1], (prev.get(r[1]) || 0) + r[8]);
+    const amOf = st => (typeof st.a === "number" ? (M.ams || [])[st.a] : st.a) || "No area manager";
+    const rows = (M.stores || []).map(st => ({ name: st.name, am: amOf(st), now: cur.get(st.i) || 0, base: prev.get(st.i) || 0 }))
+      .filter(x => x.now || x.base).sort((a, b) => b.now - a.now);
+    const what = hs === null ? "all hours so far" : clk(9 + hs);
+    const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${escA(x.am)}</td><td>${liRs(x.now)}</td><td>${liRs(x.base)}</td>` +
+      `<td>${liG(liGrowth(x.now, x.base))}</td><td>${x.now === 0 ? '<span style="color:var(--down)">Zero sales</span>' : "Sold"}</td></tr>`).join("");
+    return `<section class="block"><h2>Store performance, ${what}</h2>` +
+      `<p class="sub">Each store's net against last week's same hours, with its area manager. Zero sales is shown in red.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Area manager</th><th>Today net</th><th>Last week net</th>` +
+      `<th>Growth</th><th>Today</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+  }
+  // The store performance goes directly after the By area manager section of the Live tab.
+  function placeAfterAm(html, block) {
+    const at = html.indexOf("<h2>By area manager</h2>");
+    if (at < 0) return html + block;
+    const close = "</section>", end = html.indexOf(close, at);
+    if (end < 0) return html + block;
+    return html.slice(0, end + close.length) + block + html.slice(end + close.length);
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("change", e => {
+      if (!e.target || e.target.id !== "li-hour") return;
+      LIVE_HOUR = e.target.value === "" ? null : +e.target.value;
+      if (typeof render === "function") render();
+    });
+  }
+
   function liView(day, cut) {
-    const t = sumHours(hourTotals(day), 0, cut), l = sumHours(hourTotals(day - 7), 0, cut);
+    const hs = hourSel(cut);
+    const t = hs === null ? sumHours(hourTotals(day), 0, cut) : sumHours(hourTotals(day), hs, hs + 1);
+    const l = hs === null ? sumHours(hourTotals(day - 7), 0, cut) : sumHours(hourTotals(day - 7), hs, hs + 1);
     const g = liGrowth(t.net, l.net);
     const mt = metrics(t), ml = metrics(l);
     const verdict = g === null ? "there were no sales last week in these hours"
@@ -187,7 +259,7 @@
       .join("");
     const lowPart = sec("Sources and sessions", "Worst first. A source or session below last week's same hours is doing less.",
       tbl(["Dimension", "Name", "Today net", "Last week net", "Growth", "Gap"], lowRows));
-    return liKpi(t, l, mt, ml) + dayPart + zeroPart + lessPart + lowPart;
+    return hourSelect(cut) + liKpi(t, l, mt, ml) + channelBlock(day, cut, hs) + dayPart + zeroPart + lessPart + lowPart;
   }
 
   const liveViewInsights = salesLiveView;
@@ -196,6 +268,7 @@
     if (S.store !== "all" || typeof HOURLY === "undefined" || !HOURLY || !M.has_live) return base;
     const clock = liveClock();
     if (!clock.active || clock.cut === 0) return base;
-    return liView(M.live_day, clock.cut) + base;
+    const hs = hourSel(clock.cut);
+    return liView(M.live_day, clock.cut) + placeAfterAm(base, storeBlock(M.live_day, clock.cut, hs));
   };
 })();

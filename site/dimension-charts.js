@@ -106,6 +106,26 @@
       `<th>Growth</th><th>Share of change</th></tr></thead><tbody>${rowsHtml}</tbody></table></div></div>`;
   }
 
+  // Channels for the whole Daily day: each channel's net today against last week, with its status, so a drop shows which
+  // channel fell (store rows carry the source; values are paise, shown in lakhs).
+  function channelDaily(day) {
+    const cur = new Map(), prev = new Map();
+    for (const st of M.stores) for (const r of STORE_ROWS.get(st.i) || []) {
+      if (!salesPass(r)) continue;
+      if (r[0] === day) cur.set(r[5], (cur.get(r[5]) || 0) + r[7]);
+      else if (r[0] === day - 7) prev.set(r[5], (prev.get(r[5]) || 0) + r[7]);
+    }
+    const rows = [...new Set([...cur.keys(), ...prev.keys()])].map(k => {
+      const now = (cur.get(k) || 0) / 100, base = (prev.get(k) || 0) / 100, change = now - base;
+      const status = now === 0 && base > 0 ? "No sales today" : change < 0 ? "Dropped" : change > 0 ? "Up" : "Flat";
+      return { name: k === 0 ? "In store" : nameOf(5, k), now, base, change, status };
+    }).sort((a, b) => a.change - b.change);
+    const body = rows.map(x => `<tr><td>${esc(x.name)}</td><td>${money(x.now)}</td><td>${money(x.base)}</td><td>${sgn(x.change)}</td>` +
+      `<td>${dlt(rel(x.now, x.base), "%", true)}</td><td style="color:${x.status === "Up" || x.status === "Flat" ? "var(--up)" : "var(--down)"}">${x.status}</td></tr>`).join("");
+    return `<section class="block dc-block"><h2>Channels: which one dropped, today against LW</h2>` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>Channel</th><th>Today</th><th>Last week</th><th>Change</th>` +
+      `<th>Growth</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+  }
   function dimItems(kind, key, pos) {
     const w = sumWins(kind, key), rows = baseSales();
     const cur = aggByDim(rows, w.cur[0], w.cur[1], pos, salesPass);
@@ -176,7 +196,8 @@
     try { out = basePeriod.apply(this, arguments); } finally { PENDING = saved; }
     const kpi = safe(() => kpiBlock(kind, PERIOD.key));
     const am = safe(() => amBlock(kind, PERIOD.key));
-    return kpi + charts.join("") + am + out;
+    const chan = safe(() => channelDaily(PERIOD.key));
+    return kpi + charts.join("") + chan + am + out;
   };
   // A chart block for a list of items ({name, cur}), placed above a table. Used by the Area manager table.
   function topChart(items, title) { return `<section class="block dc-block"><h2>${esc(title)}</h2>${columnChart(items)}</section>`; }
@@ -212,5 +233,5 @@
       card("Discount %", c.discPct.toFixed(1) + "%", pts(c.discPct, p.discPct)) +
       `</div></section>`;
   }
-  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock, money, topChart, kpiBlock };
+  window.FB_DIM_CHARTS = { dimBlock, amBlock, rcaBlock, money, topChart, kpiBlock, channelDaily };
 })();
