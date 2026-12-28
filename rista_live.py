@@ -301,7 +301,6 @@ final_df["Net Sales"] = (
 sheet = client.open(
     "Sales Dashboard"
 ).worksheet("Help Sheet")
-
 # =========================================================
 # STORE / REGION / AM / TM / CITY / STORE-KITCHEN MASTER
 # =========================================================
@@ -355,9 +354,6 @@ for col in branch_master.columns:
         .astype(str)
         .str.strip()
     )
-
-# =========================================================
-# STORE TYPE MAP
 # =========================================================
 
 storetype_map = dict(
@@ -382,13 +378,6 @@ city_map = dict(
     zip(
         branch_master["Store Name"],
         branch_master["City"]
-    )
-)
-
-store_kitchen_map = dict(
-    zip(
-        branch_master["Store Name"],
-        branch_master["Store/Kitchen"]
     )
 )
 
@@ -538,6 +527,13 @@ final_df["City"] = (
     .fillna("UNKNOWN")
 )
 
+store_kitchen_map = dict(
+    zip(
+        branch_master["Store Name"],
+        branch_master["Store/Kitchen"]
+    )
+)
+
 final_df["Store/Kitchen"] = (
     final_df["branchName"]
     .astype(str)
@@ -609,7 +605,7 @@ def _source_label(value):
 
 
 def _eligible_channel_frame(frame):
-    """Restrict Offline eligibility strictly to Store model outlets across all summaries."""
+    '''Restrict Offline eligibility strictly to Store model outlets across all summaries.'''
     if frame is None or frame.empty or "Store/Kitchen" not in frame.columns:
         return frame
     is_offline = frame["Source Group"].map(_source_label) == "Offline"
@@ -720,7 +716,6 @@ def add_session(df):
 
 
 final_df = add_session(final_df)
-
 # =========================================================
 # 🔥 KPI FUNCTION
 # =========================================================
@@ -789,6 +784,10 @@ def get_same_weekday_last_year(date):
     
     return last_year_date
 
+
+# =========================================================
+# 📈 OVERALL EXTENDED FUNCTION
+# =========================================================
 
 # =========================================================
 # 📈 OVERALL EXTENDED FUNCTION
@@ -934,17 +933,16 @@ print("LW rows:", len(lastweek_cut))
 print("L2W rows:", len(last2week_cut))
 print("MoM rows:", len(month_on_month_cut))
 print("LY rows:", len(lastyear_cut))
-
 # =====================================================
 # 📌 STORE FILTER
 # =====================================================
 
 def filter_store_data(store_list):
-    return _eligible_channel_frame(final_df[
+    return final_df[
         (final_df["branchName"].isin(store_list)) &
         (final_df["Store Type"] == "COCO") &
         (final_df["status"] == "Closed")
-    ])
+    ].copy()
 
 
 # =====================================================
@@ -1050,6 +1048,7 @@ def brand_report(df, lw_df):
 
 
 # =========================================================
+# =========================================================
 # 🔥 INSIGHT ENGINE
 # =========================================================
 
@@ -1080,7 +1079,6 @@ def generate_insight(overall):
         return text
     except:
         return "Insight not available"
-
 # =========================================================
 # 🔥 SAFE ANALYSIS BUILDER
 # =========================================================
@@ -1211,6 +1209,10 @@ today_target_row = target_df[
     target_df["Date"] == business_day
 ]
 
+total_target = 0.0
+offline_target = 0.0
+online_target = 0.0
+
 if not today_target_row.empty:
 
     # =====================================================
@@ -1227,7 +1229,7 @@ if not today_target_row.empty:
             .strip()
         )
     except:
-        total_target = 0
+        total_target = 0.0
 
     try:
         offline_target = float(
@@ -1239,7 +1241,7 @@ if not today_target_row.empty:
             .strip()
         )
     except:
-        offline_target = 0
+        offline_target = 0.0
 
     try:
         online_target = float(
@@ -1251,7 +1253,7 @@ if not today_target_row.empty:
             .strip()
         )
     except:
-        online_target = 0
+        online_target = 0.0
 
 
 today_sales_total = today_cut["Net Sales"].sum()
@@ -1280,6 +1282,40 @@ offline_eod = eod * offline_mix
 online_eod = eod * online_mix
 
 
+target_summary = pd.DataFrame([
+    {
+        "Metric": "Total",
+        "Target": round(total_target,2),
+        "EOD Projection": round(eod,2),
+        "Ach %": round(
+            (eod /
+             max(total_target,1))*100,
+            2
+        )
+    },
+    {
+        "Metric": "Offline",
+        "Target": round(offline_target,2),
+        "EOD Projection": round(offline_eod,2),
+        "Ach %": round(
+            (offline_eod /
+             max(offline_target,1))*100,
+            2
+        )
+    },
+    {
+        "Metric": "Online",
+        "Target": round(online_target,2),
+        "EOD Projection": round(online_eod,2),
+        "Ach %": round(
+            (online_eod /
+             max(online_target,1))*100,
+            2
+        )
+    }
+])
+
+print("✅ Target Summary Created")
 target_summary = pd.DataFrame([
     {
         "Metric": "Total",
@@ -2211,8 +2247,51 @@ def create_discount_chart():
     return img_buffer
 
 # =========================================================
-# 🔥 TOP 10 STORES
+# 🔥 STORE CHANNEL RCA HELPER + TOP / BOTTOM 10 STORES
 # =========================================================
+
+def _store_channel_rca(store_name, include_today=True):
+    s_clean = str(store_name).strip()
+    t_s = today_cut[today_cut["branchName"].astype(str).str.strip() == s_clean]
+    lw_s = lastweek_cut[lastweek_cut["branchName"].astype(str).str.strip() == s_clean]
+
+    base_order = ["Swiggy", "Zomato", "Offline", "Ownly"]
+    present = set()
+    if not t_s.empty:
+        present.update(t_s["Source Group"].dropna().map(_source_label).unique())
+    if not lw_s.empty:
+        present.update(lw_s["Source Group"].dropna().map(_source_label).unique())
+    ordered_channels = [c for c in base_order if c in present] + sorted(
+        c for c in present if c not in base_order and c not in {"", "Nan", "Unknown"}
+    )
+
+    parts = []
+    for ch in ordered_channels:
+        t_val = float(
+            pd.to_numeric(
+                t_s.loc[t_s["Source Group"].map(_source_label) == ch, "Net Sales"],
+                errors="coerce"
+            ).fillna(0).sum()
+        ) if not t_s.empty else 0.0
+        lw_val = float(
+            pd.to_numeric(
+                lw_s.loc[lw_s["Source Group"].map(_source_label) == ch, "Net Sales"],
+                errors="coerce"
+            ).fillna(0).sum()
+        ) if not lw_s.empty else 0.0
+
+        if include_today:
+            if t_val > 0 or lw_val > 0:
+                g_pct = ((t_val - lw_val) / abs(lw_val) * 100.0) if lw_val else (0.0 if t_val == 0 else 100.0)
+                parts.append(f"{ch}: ₹{t_val:,.0f} vs ₹{lw_val:,.0f} ({g_pct:+.1f}%)")
+        else:
+            if lw_val > 0:
+                parts.append(f"{ch}: ₹{lw_val:,.0f}")
+
+    if parts:
+        return " | ".join(parts)
+    return "—" if include_today else "No LW sales"
+
 
 top_stores = (
     today_cut.groupby("branchName")
@@ -2228,24 +2307,23 @@ lw_store = (
 
 top_stores = top_stores.join(lw_store, how="left").fillna(0)
 
-top_stores["Growth %"] = (
-    (top_stores["Today_Sales"] - top_stores["LW_Sales"])
-    / top_stores["LW_Sales"].replace(0, 1)
-) * 100
+top_stores["Growth %"] = top_stores.apply(
+    lambda r: ((r["Today_Sales"] - r["LW_Sales"]) / abs(r["LW_Sales"]) * 100.0)
+    if r["LW_Sales"] else (0.0 if r["Today_Sales"] == 0 else 100.0),
+    axis=1
+)
 
 top_stores = top_stores.reset_index()
 top_stores.rename(columns={"branchName": "Store Name"}, inplace=True)
-
+top_stores["RCA Channel Breakdown"] = top_stores["Store Name"].apply(
+    lambda s: _store_channel_rca(s, include_today=True)
+)
 top_stores = top_stores.round(2)
-
-# =========================================================
-# 🔥 BOTTOM 10 STORES
-# =========================================================
 
 bottom_stores = (
     today_cut.groupby("branchName")
     .agg(Today_Sales=("Net Sales", "sum"))
-    .sort_values("Today_Sales", ascending=True)  # 👈 change here
+    .sort_values("Today_Sales", ascending=True)
     .head(10)
 )
 
@@ -2256,14 +2334,17 @@ lw_store = (
 
 bottom_stores = bottom_stores.join(lw_store, how="left").fillna(0)
 
-bottom_stores["Growth %"] = (
-    (bottom_stores["Today_Sales"] - bottom_stores["LW_Sales"])
-    / bottom_stores["LW_Sales"].replace(0, 1)
-) * 100
+bottom_stores["Growth %"] = bottom_stores.apply(
+    lambda r: ((r["Today_Sales"] - r["LW_Sales"]) / abs(r["LW_Sales"]) * 100.0)
+    if r["LW_Sales"] else (0.0 if r["Today_Sales"] == 0 else 100.0),
+    axis=1
+)
 
 bottom_stores = bottom_stores.reset_index()
 bottom_stores.rename(columns={"branchName": "Store Name"}, inplace=True)
-
+bottom_stores["RCA Channel Breakdown"] = bottom_stores["Store Name"].apply(
+    lambda s: _store_channel_rca(s, include_today=True)
+)
 bottom_stores = bottom_stores.round(2)
 
 
@@ -2290,6 +2371,7 @@ print(final_df.columns.tolist())
 
 print("\nTotal Rows :", len(final_df))
 
+# =========================================================
 # =========================================================
 # 🚀 BI DASHBOARD SUMMARY SYNC (FAST GROUPBY)
 # =========================================================
@@ -2386,6 +2468,7 @@ def push_dashboard_summary(df, client):
         print(f"✅ Successfully pushed {len(summary_df)} summary rows to '_Dashboard_Summary'")
 
     except Exception as e:
+        print(f"⚠️ Dashboard Summary Sync skipped/error: {str(e)}")
         print(f"⚠️ Dashboard Summary Sync skipped/error: {str(e)}")
 
 # ---------------- PUSH ---------------- #
@@ -3819,6 +3902,8 @@ push_dashboard_summary(final_df, client)
 # =========================================================
 # 📊 REDESIGNED LIVE SALES EMAIL + SEPARATE AVAILABILITY LOSS EMAIL
 # =========================================================
+# 📊 REDESIGNED LIVE SALES EMAIL + SEPARATE AVAILABILITY LOSS EMAIL
+# =========================================================
 
 import html
 import smtplib
@@ -3876,12 +3961,18 @@ def _metric_row(label, t, y, lw, l2w, l3w):
         "Group": label,
         "Revenue": tr, "Rev DoD%": _pct_change(tr, yr), "Rev LW%": _pct_change(tr, lr),
         "Rev L2W%": _pct_change(tr, r2), "Rev L3W%": _pct_change(tr, r3),
-        "Orders": to, "Ord DoD%": _pct_change(to, yo), "Ord LW%": _pct_change(to, lo),
-        "Ord L2W%": _pct_change(to, o2), "Ord L3W%": _pct_change(to, o3),
-        "Dis%": td, "Dis DoD%": td - yd, "Dis LW%": td - ld,
-        "Dis L2W%": td - d2, "Dis L3W%": td - d3,
-        "AOV": taov, "AOV DoD%": _pct_change(taov, yaov), "AOV LW%": _pct_change(taov, laov),
-        "AOV L2W%": _pct_change(taov, a2ov), "AOV L3W%": _pct_change(taov, a3ov)
+        "Orders": to, "Ord DoD%": _pct_change(to, yo),
+        "Ord LW%": _pct_change(to, lo), "Ord LW": lo,
+        "Ord L2W%": _pct_change(to, o2), "Ord L2W": o2,
+        "Ord L3W%": _pct_change(to, o3), "Ord L3W": o3,
+        "Dis%": td, "Dis DoD%": td - yd,
+        "Dis LW%": td - ld, "Dis LW": ld,
+        "Dis L2W%": td - d2, "Dis L2W": d2,
+        "Dis L3W%": td - d3, "Dis L3W": d3,
+        "AOV": taov, "AOV DoD%": _pct_change(taov, yaov),
+        "AOV LW%": _pct_change(taov, laov), "AOV LW": laov,
+        "AOV L2W%": _pct_change(taov, a2ov), "AOV L2W": a2ov,
+        "AOV L3W%": _pct_change(taov, a3ov), "AOV L3W": a3ov
     }
 
 
@@ -3911,6 +4002,17 @@ def _render_grouped_kpi(df):
                "Orders", "Ord DoD%", "Ord LW%", "Ord L2W%", "Ord L3W%",
                "Dis%", "Dis DoD%", "Dis LW%", "Dis L2W%", "Dis L3W%",
                "AOV", "AOV DoD%", "AOV LW%", "AOV L2W%", "AOV L3W%"]
+    bracket_map = {
+        "Ord LW%": ("Ord LW", "int"),
+        "Ord L2W%": ("Ord L2W", "int"),
+        "Ord L3W%": ("Ord L3W", "int"),
+        "Dis LW%": ("Dis LW", "pct"),
+        "Dis L2W%": ("Dis L2W", "pct"),
+        "Dis L3W%": ("Dis L3W", "pct"),
+        "AOV LW%": ("AOV LW", "curr"),
+        "AOV L2W%": ("AOV L2W", "curr"),
+        "AOV L3W%": ("AOV L3W", "curr"),
+    }
     header = '''<thead>
       <tr style="background:#17365d;color:white">
         <th rowspan="2">Particulars</th><th colspan="5">Revenue</th>
@@ -3929,15 +4031,28 @@ def _render_grouped_kpi(df):
             value = float(row[c]) if pd.notna(row[c]) else 0.0
             if "%" in c and c != "Dis%":
                 color = "#008000" if value >= 0 else "#c00000"
-                body += f'<td style="text-align:right;color:{color};white-space:nowrap">{value:+.1f}%</td>'
+                if c in bracket_map:
+                    base_col, fmt_type = bracket_map[c]
+                    base_val = float(row[base_col]) if base_col in row and pd.notna(row[base_col]) else 0.0
+                    if fmt_type == "int":
+                        base_txt = f"({base_val:,.0f})"
+                    elif fmt_type == "pct":
+                        base_txt = f"({base_val:.1f}%)"
+                    else:
+                        base_txt = f"(₹{base_val:,.0f})"
+                    body += (
+                        f'<td style="text-align:right;white-space:nowrap">'
+                        f'<span style="color:{color}">{value:+.1f}%</span> '
+                        f'<span style="color:#444;font-weight:normal">{base_txt}</span></td>'
+                    )
+                else:
+                    body += f'<td style="text-align:right;color:{color};white-space:nowrap">{value:+.1f}%</td>'
             elif c == "Dis%":
-                body += f'<td style="text-align:right;font-weight:bold;white-space:nowrap">({value:.1f}%)</td>'
+                body += f'<td style="text-align:right;white-space:nowrap">{value:.1f}%</td>'
             elif c == "Orders":
-                body += f'<td style="text-align:right;font-weight:bold;white-space:nowrap">({value:,.0f})</td>'
-            elif c == "AOV":
-                body += f'<td style="text-align:right;font-weight:bold;white-space:nowrap">(₹{value:,.0f})</td>'
+                body += f'<td style="text-align:right;white-space:nowrap">{value:,.0f}</td>'
             else:
-                body += f'<td style="text-align:right">₹{value:,.0f}</td>'
+                body += f'<td style="text-align:right;white-space:nowrap">₹{value:,.0f}</td>'
         body += '</tr>'
     body += '</tbody>'
     return ('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
@@ -3994,26 +4109,129 @@ def _build_brand_source_tables(report_sources):
     return result
 
 
-def _build_zero_store_table(report_sources):
+def _render_store_rank_table(df):
+    if df is None or df.empty:
+        return '<p style="color:#777">No store data available.</p>'
+    table_df = df.copy()
+    if "Today_Sales" in table_df.columns and "Today" not in table_df.columns:
+        table_df = table_df.rename(columns={"Today_Sales": "Today"})
+    if "LW_Sales" in table_df.columns and "Last Week" not in table_df.columns:
+        table_df = table_df.rename(columns={"LW_Sales": "Last Week"})
+    if "RCA Channel Breakdown" not in table_df.columns:
+        table_df["RCA Channel Breakdown"] = table_df["Store Name"].apply(
+            lambda s: _store_channel_rca(s, include_today=True)
+        )
+
+    cols = ["Store Name", "Today", "Last Week", "Growth %", "RCA Channel Breakdown"]
+    header = (
+        '<thead><tr style="background:#1f4e78;color:white">'
+        '<th style="text-align:left;white-space:nowrap">Store Name</th>'
+        '<th style="text-align:right;white-space:nowrap">Today</th>'
+        '<th style="text-align:right;white-space:nowrap">Last Week</th>'
+        '<th style="text-align:right;white-space:nowrap">Growth %</th>'
+        '<th style="text-align:left;white-space:nowrap">RCA Channel Breakdown</th>'
+        '</tr></thead>'
+    )
+    body = '<tbody>'
+    for _, row in table_df[cols].iterrows():
+        store_name = html.escape(str(row["Store Name"]))
+        t_val = float(row["Today"]) if pd.notna(row["Today"]) else 0.0
+        lw_val = float(row["Last Week"]) if pd.notna(row["Last Week"]) else 0.0
+        g_val = float(row["Growth %"]) if pd.notna(row["Growth %"]) else 0.0
+        g_color = "#008000" if g_val >= 0 else "#c00000"
+        rca_txt = html.escape(str(row["RCA Channel Breakdown"] or "—"))
+        body += (
+            '<tr>'
+            f'<td style="text-align:left;font-weight:bold;white-space:nowrap;border-bottom:1px solid #e5e9f2">{store_name}</td>'
+            f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{t_val:,.0f}</td>'
+            f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{lw_val:,.0f}</td>'
+            f'<td style="text-align:right;font-weight:bold;color:{g_color};white-space:nowrap;border-bottom:1px solid #e5e9f2">{g_val:+.1f}%</td>'
+            f'<td style="text-align:left;white-space:normal;line-height:1.4;color:#333;border-bottom:1px solid #e5e9f2">{rca_txt}</td>'
+            '</tr>'
+        )
+    body += '</tbody>'
+    return (
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2">'
+        + header + body + '</table>'
+    )
+
+
+def _build_zero_store_table():
     stores = branch_master.copy()
     stores = stores[stores["Ownership"].astype(str).str.strip().str.upper() == "COCO"]
-    store_col = "Store Name"
     rows = []
-    for source in report_sources:
-        eligible_stores = stores
-        if source == "Offline" and "Store/Kitchen" in stores.columns:
-            eligible_stores = stores[_is_store_model(stores["Store/Kitchen"])]
-        zero = []
-        for store in eligible_stores[store_col].dropna().astype(str).str.strip().unique():
-            if not store:
-                continue
-            sold = today_cut[(today_cut["branchName"].astype(str).str.strip() == store) &
-                             (today_cut["Source Group"].map(_source_label) == source)]["Net Sales"].sum()
-            if sold <= 0:
-                zero.append(store)
-        rows.append({"Channel": source, "Zero Sales Stores": len(zero),
-                     "Store Names": ", ".join(sorted(zero)) if zero else "—"})
-    return pd.DataFrame(rows)
+    for store in sorted(stores["Store Name"].dropna().astype(str).str.strip().unique()):
+        if not store:
+            continue
+        t_sold = _safe_sum(
+            today_cut[today_cut["branchName"].astype(str).str.strip() == store],
+            "Net Sales"
+        )
+        if t_sold <= 0:
+            lw_sold = _safe_sum(
+                lastweek_cut[lastweek_cut["branchName"].astype(str).str.strip() == store],
+                "Net Sales"
+            )
+            rows.append({
+                "Store Name": store,
+                "Today": 0.0,
+                "Last Week Sales": round(lw_sold, 2),
+                "Break down channel": _store_channel_rca(store, include_today=False)
+            })
+
+    zero_df = pd.DataFrame(rows)
+    if zero_df.empty:
+        return pd.DataFrame(columns=["Store Name", "Today", "Last Week Sales", "Break down channel"])
+
+    zero_df = zero_df.sort_values(
+        by=["Last Week Sales", "Store Name"],
+        ascending=[False, True]
+    ).reset_index(drop=True)
+
+    total_row = pd.DataFrame([{
+        "Store Name": "TOTAL",
+        "Today": 0.0,
+        "Last Week Sales": round(float(zero_df["Last Week Sales"].sum()), 2),
+        "Break down channel": f"{len(zero_df)} stores with ₹0 sales today"
+    }])
+    return pd.concat([zero_df, total_row], ignore_index=True)
+
+
+def _render_zero_stores_table(df):
+    if df is None or df.empty:
+        return '<p style="color:#155724;font-weight:bold">No zero-sales COCO stores today.</p>'
+    cols = ["Store Name", "Today", "Last Week Sales", "Break down channel"]
+    header = (
+        '<thead><tr style="background:#1f4e78;color:white">'
+        '<th style="text-align:left;white-space:nowrap">Store Name</th>'
+        '<th style="text-align:right;white-space:nowrap">Today</th>'
+        '<th style="text-align:right;white-space:nowrap">Last Week Sales</th>'
+        '<th style="text-align:left;white-space:nowrap">Break down channel</th>'
+        '</tr></thead>'
+    )
+    body = '<tbody>'
+    for _, row in df[cols].iterrows():
+        is_total = str(row["Store Name"]).upper() == "TOTAL"
+        tr_style = ' style="font-weight:bold;background:#eaf0f6"' if is_total else ''
+        store_name = html.escape(str(row["Store Name"]))
+        t_val = float(row["Today"]) if pd.notna(row["Today"]) else 0.0
+        lw_val = float(row["Last Week Sales"]) if pd.notna(row["Last Week Sales"]) else 0.0
+        ch_txt = html.escape(str(row["Break down channel"] or "—"))
+        body += (
+            f'<tr{tr_style}>'
+            f'<td style="text-align:left;font-weight:bold;white-space:nowrap;border-bottom:1px solid #e5e9f2">{store_name}</td>'
+            f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{t_val:,.0f}</td>'
+            f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{lw_val:,.0f}</td>'
+            f'<td style="text-align:left;white-space:normal;line-height:1.4;color:#333;border-bottom:1px solid #e5e9f2">{ch_txt}</td>'
+            '</tr>'
+        )
+    body += '</tbody>'
+    return (
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2">'
+        + header + body + '</table>'
+    )
 
 
 def _format_hour_slot(bh):
@@ -4141,6 +4359,323 @@ def _render_hourly_trend(df):
             'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>')
 
 
+def _build_growth_highlights(
+    overall_source,
+    brand_table,
+    brand_source_tables,
+    city_table,
+    hourly_trend_table,
+    zero_table
+):
+    '''Build Top 5 Positive and Top 5 Negative growth points aligned with all email tables.'''
+    positives = []
+    negatives = []
+
+    def add_point(bucket, category, score, label, detail):
+        bucket.append({
+            "category": category,
+            "score": float(score),
+            "label": str(label),
+            "detail": str(detail)
+        })
+
+    # 1. Overall KPI signals (exact match with Overall Revenue TOTAL row)
+    if overall_source is not None and not overall_source.empty:
+        tot_rows = overall_source[overall_source["Group"].astype(str).str.upper() == "TOTAL"]
+        if not tot_rows.empty:
+            tot = tot_rows.iloc[0]
+            rev = float(tot["Revenue"])
+            rev_lw = float(tot["Rev LW%"])
+            rev_l2w = float(tot["Rev L2W%"])
+            rev_dod = float(tot["Rev DoD%"])
+            orders = float(tot["Orders"])
+            ord_lw = float(tot["Ord LW%"])
+            aov = float(tot["AOV"])
+            aov_lw = float(tot["AOV LW%"])
+            dis = float(tot["Dis%"])
+            dis_lw = float(tot["Dis LW%"])
+
+            lw_base_rev = rev / (1 + rev_lw / 100.0) if (1 + rev_lw / 100.0) != 0 else rev
+            rev_swing = abs(rev - lw_base_rev)
+
+            if rev_lw >= 0:
+                add_point(
+                    positives, "Overall", rev_swing * 1.15,
+                    "Overall Net Revenue",
+                    f"₹{rev:,.0f} ({rev_lw:+.1f}% vs LW, {rev_l2w:+.1f}% vs L2W, {rev_dod:+.1f}% DoD)."
+                )
+            else:
+                add_point(
+                    negatives, "Overall", rev_swing * 1.15,
+                    "Overall Net Revenue",
+                    f"₹{rev:,.0f} ({rev_lw:+.1f}% vs LW, {rev_l2w:+.1f}% vs L2W, {rev_dod:+.1f}% DoD)."
+                )
+
+            if ord_lw >= 0:
+                add_point(
+                    positives, "Overall", rev_swing * 0.90,
+                    "Order Volume Expansion",
+                    f"{orders:,.0f} orders ({ord_lw:+.1f}% vs LW), supporting top-line momentum."
+                )
+            else:
+                add_point(
+                    negatives, "Overall", rev_swing * 0.90,
+                    "Order Volume Drop",
+                    f"{orders:,.0f} orders ({ord_lw:+.1f}% vs LW), dragging overall sales."
+                )
+
+            if aov_lw >= 1.0:
+                add_point(
+                    positives, "Overall", rev_swing * 0.70,
+                    "AOV Improvement",
+                    f"₹{aov:,.0f} ({aov_lw:+.1f}% vs LW), cushioning basket value."
+                )
+            elif aov_lw <= -1.0:
+                add_point(
+                    negatives, "Overall", rev_swing * 0.70,
+                    "AOV Contraction",
+                    f"₹{aov:,.0f} ({aov_lw:+.1f}% vs LW), reducing revenue per order."
+                )
+
+            if dis_lw <= -0.5:
+                add_point(
+                    positives, "Overall", rev_swing * 0.65,
+                    "Discount Efficiency",
+                    f"Discount at {dis:.1f}% ({dis_lw:+.1f} pp vs LW), improving net realization."
+                )
+            elif dis_lw >= 0.5:
+                add_point(
+                    negatives, "Overall", rev_swing * 0.65,
+                    "Higher Discount Burn",
+                    f"Discount at {dis:.1f}% ({dis_lw:+.1f} pp vs LW), pressuring margins."
+                )
+
+    # Helper for grouped KPI tables (Channel, Brand, City)
+    def collect_grouped_signals(df, cat_name, prefix):
+        if df is None or df.empty:
+            return
+        sub = df[df["Group"].astype(str).str.upper() != "TOTAL"]
+        for _, r in sub.iterrows():
+            name = str(r["Group"]).strip()
+            rev = float(r["Revenue"])
+            lw_pct = float(r["Rev LW%"])
+            l2w_pct = float(r["Rev L2W%"])
+            ord_lw = float(r["Ord LW%"])
+            dis_lw = float(r["Dis LW%"])
+            lw_base = rev / (1 + lw_pct / 100.0) if (1 + lw_pct / 100.0) != 0 else rev
+            swing = abs(rev - lw_base)
+            if rev <= 0 and lw_base <= 0:
+                continue
+            score = swing * (1.0 + min(abs(lw_pct), 150.0) / 100.0)
+            if lw_pct > 0:
+                add_point(
+                    positives, cat_name, score,
+                    f"{prefix}: {name}",
+                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW, {l2w_pct:+.1f}% vs L2W | Orders {ord_lw:+.1f}%)."
+                )
+            elif lw_pct < 0:
+                add_point(
+                    negatives, cat_name, score,
+                    f"{prefix}: {name}",
+                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW, {l2w_pct:+.1f}% vs L2W | Orders {ord_lw:+.1f}%, Dis {dis_lw:+.1f} pp)."
+                )
+
+    collect_grouped_signals(overall_source, "Channel", "Channel")
+    collect_grouped_signals(brand_table, "Brand", "Brand")
+    collect_grouped_signals(city_table, "City", "City")
+
+    # 3. Brand × Channel combinations
+    for brand, b_df in (brand_source_tables or []):
+        if b_df is None or b_df.empty:
+            continue
+        sub = b_df[b_df["Group"].astype(str).str.upper() != "TOTAL"]
+        for _, r in sub.iterrows():
+            src = str(r["Group"]).strip()
+            rev = float(r["Revenue"])
+            lw_pct = float(r["Rev LW%"])
+            ord_lw = float(r["Ord LW%"])
+            lw_base = rev / (1 + lw_pct / 100.0) if (1 + lw_pct / 100.0) != 0 else rev
+            swing = abs(rev - lw_base)
+            if max(rev, lw_base) < 3000:
+                continue
+            score = swing * (1.0 + min(abs(lw_pct), 150.0) / 100.0)
+            if lw_pct > 0:
+                add_point(
+                    positives, "BrandChannel", score,
+                    f"{brand} × {src}",
+                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW | Orders {ord_lw:+.1f}%)."
+                )
+            elif lw_pct < 0:
+                add_point(
+                    negatives, "BrandChannel", score,
+                    f"{brand} × {src}",
+                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW | Orders {ord_lw:+.1f}%)."
+                )
+
+    # 4. Hourly momentum (strongest and weakest slots)
+    if hourly_trend_table is not None and not hourly_trend_table.empty:
+        h_sub = hourly_trend_table[hourly_trend_table["Hour"].astype(str).str.upper() != "TOTAL"]
+        for _, r in h_sub.iterrows():
+            slot = str(r["Hour"]).strip()
+            t_val = float(r["Today"])
+            lw_val = float(r["LW"])
+            lw_pct = float(r["LW%"])
+            swing = abs(t_val - lw_val)
+            if max(t_val, lw_val) < 5000:
+                continue
+            score = swing * (1.0 + min(abs(lw_pct), 150.0) / 100.0)
+            if lw_pct > 0:
+                add_point(
+                    positives, "Hourly", score,
+                    f"Peak Slot ({slot})",
+                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({lw_pct:+.1f}% vs LW)."
+                )
+            elif lw_pct < 0:
+                add_point(
+                    negatives, "Hourly", score,
+                    f"Weak Slot ({slot})",
+                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({lw_pct:+.1f}% vs LW)."
+                )
+
+    # 5. Store-level top gainer & sharpest drag
+    if not today_cut.empty or not lastweek_cut.empty:
+        t_store = today_cut.groupby("branchName")["Net Sales"].sum()
+        lw_store_s = lastweek_cut.groupby("branchName")["Net Sales"].sum()
+        store_comp = pd.DataFrame({"Today": t_store, "LW": lw_store_s}).fillna(0.0)
+        store_comp["Diff"] = store_comp["Today"] - store_comp["LW"]
+        store_comp["LW%"] = store_comp.apply(
+            lambda x: _pct_change(x["Today"], x["LW"]), axis=1
+        )
+        gainers = store_comp[store_comp["Diff"] > 0].sort_values("Diff", ascending=False)
+        drags = store_comp[store_comp["Diff"] < 0].sort_values("Diff", ascending=True)
+        if not gainers.empty:
+            s_name = gainers.index[0]
+            g_row = gainers.iloc[0]
+            add_point(
+                positives, "Store", abs(g_row["Diff"]) * 1.2,
+                f"Top Store Gain ({s_name})",
+                f"₹{g_row['Today']:,.0f} (+₹{g_row['Diff']:,.0f} | {g_row['LW%']:+.1f}% vs LW)."
+            )
+        if not drags.empty:
+            s_name = drags.index[0]
+            d_row = drags.iloc[0]
+            add_point(
+                negatives, "Store", abs(d_row["Diff"]) * 1.2,
+                f"Top Store Drag ({s_name})",
+                f"₹{d_row['Today']:,.0f} (-₹{abs(d_row['Diff']):,.0f} | {d_row['LW%']:+.1f}% vs LW)."
+            )
+
+    # 6. Zero-sales stores & Target achievement
+    if zero_table is not None and not zero_table.empty:
+        z_sub = zero_table[zero_table["Store Name"].astype(str).str.upper() != "TOTAL"]
+        if not z_sub.empty:
+            tot_z_lw = float(z_sub["Last Week Sales"].sum())
+            sample_names = ", ".join(z_sub["Store Name"].head(3).tolist())
+            suffix = f" (+{len(z_sub) - 3} more)" if len(z_sub) > 3 else ""
+            add_point(
+                negatives, "ZeroStores", max(tot_z_lw, 25000.0),
+                f"Zero-Sales Stores ({len(z_sub)})",
+                f"₹0 today vs ₹{tot_z_lw:,.0f} LW sales ({sample_names}{suffix})."
+            )
+
+    if "target_summary" in globals() and isinstance(target_summary, pd.DataFrame) and not target_summary.empty:
+        tot_t = target_summary[target_summary["Metric"] == "Total"]
+        if not tot_t.empty:
+            t_val = float(tot_t.iloc[0]["Target"])
+            eod_val = float(tot_t.iloc[0]["EOD Projection"])
+            ach_val = float(tot_t.iloc[0]["Ach %"])
+            if t_val > 0 and ach_val >= 100.0:
+                add_point(
+                    positives, "Target", abs(eod_val - t_val),
+                    "Target Outperformance",
+                    f"EOD Projection ₹{eod_val:,.0f} at {ach_val:.1f}% of ₹{t_val:,.0f} target."
+                )
+            elif t_val > 0 and ach_val < 95.0:
+                add_point(
+                    negatives, "Target", abs(t_val - eod_val),
+                    "Target Shortfall Pace",
+                    f"EOD Projection ₹{eod_val:,.0f} tracking at {ach_val:.1f}% of ₹{t_val:,.0f} target."
+                )
+
+    def select_top_5(items, fallback_text):
+        ranked = sorted(items, key=lambda x: x["score"], reverse=True)
+        chosen = []
+        used_keys = set()
+        cat_counts = {}
+        cat_limits = {
+            "Overall": 2,
+            "Channel": 2,
+            "Brand": 2,
+            "BrandChannel": 1,
+            "City": 1,
+            "Hourly": 1,
+            "Store": 1,
+            "ZeroStores": 1,
+            "Target": 1
+        }
+        # First pass: enforce category diversity
+        for item in ranked:
+            key = (item["category"], item["label"])
+            cat = item["category"]
+            if key in used_keys:
+                continue
+            if cat_counts.get(cat, 0) >= cat_limits.get(cat, 1):
+                continue
+            chosen.append(item)
+            used_keys.add(key)
+            cat_counts[cat] = cat_counts.get(cat, 0) + 1
+            if len(chosen) == 5:
+                break
+        # Second pass: backfill up to 5 from remaining ranked items
+        if len(chosen) < 5:
+            for item in ranked:
+                key = (item["category"], item["label"])
+                if key in used_keys:
+                    continue
+                chosen.append(item)
+                used_keys.add(key)
+                if len(chosen) == 5:
+                    break
+        while len(chosen) < 5:
+            chosen.append({"label": "Note", "detail": fallback_text})
+        return chosen[:5]
+
+    top_pos = select_top_5(positives, "No additional positive growth variance recorded in this window.")
+    top_neg = select_top_5(negatives, "No additional negative growth variance recorded in this window.")
+    return top_pos, top_neg
+
+
+def _render_growth_highlights(positives, negatives):
+    def render_list(items, accent_color):
+        li_html = []
+        for idx, item in enumerate(items, 1):
+            label = html.escape(item["label"])
+            detail = html.escape(item["detail"])
+            li_html.append(
+                f'<li style="margin-bottom:6px;line-height:1.4;color:#222">'
+                f'<b style="color:{accent_color}">{idx}. {label}:</b> {detail}</li>'
+            )
+        return f'<ul style="margin:0;padding-left:16px;list-style-type:none">{"".join(li_html)}</ul>'
+
+    return f'''
+    <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:separate;border-spacing:10px 0;margin:0 -10px 18px -10px;font-family:Arial;font-size:12px">
+      <tr>
+        <td style="width:50%;vertical-align:top;background:#f4fbf6;border:1px solid #c3e6cb;border-radius:7px;padding:12px">
+          <div style="font-size:14px;font-weight:bold;color:#155724;margin-bottom:8px;border-bottom:1px solid #c3e6cb;padding-bottom:5px">
+            ✅ Top 5 Positive Points (Growth Drivers)
+          </div>
+          {render_list(positives, "#155724")}
+        </td>
+        <td style="width:50%;vertical-align:top;background:#fdf5f6;border:1px solid #f5c6cb;border-radius:7px;padding:12px">
+          <div style="font-size:14px;font-weight:bold;color:#721c24;margin-bottom:8px;border-bottom:1px solid #f5c6cb;padding-bottom:5px">
+            ⚠️ Top 5 Negative Points (Growth Drags)
+          </div>
+          {render_list(negatives, "#721c24")}
+        </td>
+      </tr>
+    </table>'''
+
+
 def send_email():
     # Send the redesigned Live Sales management email.
     email_user = os.environ.get("EMAIL_USER")
@@ -4159,7 +4694,17 @@ def send_email():
     brand_source_tables = _build_brand_source_tables(report_sources)
     hourly_trend_table = _build_hourly_trend_table()
 
-    zero_table = _build_zero_store_table(report_sources)
+    zero_table = _build_zero_store_table()
+    top_pos, top_neg = _build_growth_highlights(
+        overall_source=overall_source,
+        brand_table=brand_table,
+        brand_source_tables=brand_source_tables,
+        city_table=city_table,
+        hourly_trend_table=hourly_trend_table,
+        zero_table=zero_table
+    )
+    highlights_html = _render_growth_highlights(top_pos, top_neg)
+
     top = top_stores.copy() if isinstance(top_stores, pd.DataFrame) else pd.DataFrame()
     bottom = bottom_stores.copy() if isinstance(bottom_stores, pd.DataFrame) else pd.DataFrame()
 
@@ -4174,17 +4719,18 @@ def send_email():
     sections.extend([
         f'<h2>City × Overall</h2>{_render_grouped_kpi(city_table)}',
         f'<h2>Hourly Sales Trend</h2>{_render_hourly_trend(hourly_trend_table)}',
-        f'<h2>Top Stores</h2>{styled_html(top) if not top.empty else "<p>No data</p>"}',
-        f'<h2>Bottom Stores</h2>{styled_html(bottom) if not bottom.empty else "<p>No data</p>"}',
-        f'<h2>Zero Stores by Channel</h2>{_simple_table(zero_table)}'
+        f'<h2>Top Stores</h2>{_render_store_rank_table(top)}',
+        f'<h2>Bottom Stores</h2>{_render_store_rank_table(bottom)}',
+        f'<h2>Zero Stores</h2>{_render_zero_stores_table(zero_table)}'
     ])
 
     body = f'''<div style="font-family:Arial;background:#f4f6f9;padding:18px">
       <h1 style="color:#1f4e78">LIVE SALES DASHBOARD</h1>
       <p><b>Business Date:</b> {business_day.strftime('%d %b %Y')} &nbsp; | &nbsp;
       <b>Data Till:</b> {now.strftime('%d %b %Y %I:%M %p')}</p>
-      <div style="background:white;padding:14px;border-radius:7px;margin-bottom:18px">
-      <h3>Executive Insight</h3><b>{html.escape(str(insight_text))}</b></div>
+      <div style="background:white;padding:14px;border-radius:7px;margin-bottom:14px">
+      <h3 style="margin-top:0">Executive Insight</h3><b>{html.escape(str(insight_text))}</b></div>
+      {highlights_html}
       {''.join(sections)}</div>'''
 
     msg = MIMEMultipart("alternative")
@@ -4200,8 +4746,6 @@ def send_email():
         server.login(email_user, email_pass)
         server.sendmail(email_user, receivers, msg.as_string())
     print("📩 Redesigned Live Sales email sent")
-
-
 # ---------------- REVENUE LOSS EMAIL: AVAILABILITY-BASED ---------------- #
 AVAILABILITY_SHEET_ID = "1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo"
 
