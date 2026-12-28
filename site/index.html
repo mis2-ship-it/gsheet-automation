@@ -184,6 +184,20 @@ function shiftMonths(i, n) {
   const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
   return dayOf(Date.UTC(y, m, Math.min(d, last)));
 }
+// Same weekday, not same date: the same weekday in the same week of the month, n months earlier (n negative).
+// e.g. Mon 21 Dec 2026 -> Mon 22 Dec 2025 (n = -12) and Mon 16 Nov 2026 (n = -1).
+function sameWeekdayShift(i, n) {
+  const dt = toDate(i);
+  const y = dt.getUTCFullYear(), m = dt.getUTCMonth(), dom = dt.getUTCDate();
+  const monFirst = wd => (wd + 6) % 7;                       // Monday = 0 ... Sunday = 6
+  const row = Math.floor((dom - 1 + monFirst(new Date(Date.UTC(y, m, 1)).getUTCDay())) / 7);
+  const tm = m + n, ty = y + Math.floor(tm / 12), tmm = ((tm % 12) + 12) % 12;
+  const days = new Date(Date.UTC(ty, tmm + 1, 0)).getUTCDate();
+  let day = 1 - monFirst(new Date(Date.UTC(ty, tmm, 1)).getUTCDay()) + 7 * row + monFirst(dt.getUTCDay());
+  if (day < 1) day += 7;
+  if (day > days) day -= 7;
+  return dayOf(Date.UTC(ty, tmm, day));
+}
 function buildDayTables() {
   const N = 1400;
   DAY_WK = new Int32Array(N);
@@ -322,7 +336,7 @@ const metrics = a => ({
 /* ============ Overall table (same layout as the daily/weekly/monthly KPI sheet) ============ */
 function overallCols(kind, key) {
   if (kind === "daily" || kind === "weekly") {
-    const starts = [key, key - 7, key - 14, shiftMonths(key, -1), shiftMonths(key, -12)];
+    const starts = [key, key - 7, key - 14, sameWeekdayShift(key, -1), sameWeekdayShift(key, -12)];
     const len = kind === "daily" ? 0 : 6;
     return {
       heads: kind === "daily" ? ["Today", "Last Week", "Last 2 Week", "Last Month", "Last Year"]

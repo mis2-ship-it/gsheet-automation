@@ -98,7 +98,7 @@
   }
   function hourRow(h, c, p, inProg) {
     const w = (a, b) => (inProg ? "—" : wow(a, b));
-    return `<tr><td>${hourLabel(h)}</td><td>${hourTime(h)}${inProg ? " (in progress)" : ""}</td>` +
+    return `<tr class="hr-row" data-hour="${h}"><td>${hourLabel(h)}</td><td>${hourTime(h)}${inProg ? " (in progress)" : ""}</td>` +
       `<td>${inr(c.all.net / 100)}</td><td>${w(c.all.net, p.all.net)}</td><td>${num(c.all.orders)}</td>` +
       `<td>${inr(c.all.disc / 100)}</td><td>${dis(c.all)}</td>` +
       `<td>${inr(c.off.net / 100)}</td><td>${w(c.off.net, p.off.net)}</td>` +
@@ -114,7 +114,8 @@
     const tc = { all: agg(shown.map(h => cur[h]), "all"), off: agg(shown.map(h => cur[h]), "off"), on: agg(shown.map(h => cur[h]), "on") };
     const dc = { all: agg(done.map(h => cur[h]), "all"), off: agg(done.map(h => cur[h]), "off"), on: agg(done.map(h => cur[h]), "on") };
     const dp = { all: agg(done.map(h => prev[h]), "all"), off: agg(done.map(h => prev[h]), "off"), on: agg(done.map(h => prev[h]), "on") };
-    return `<div class="scroll"><table class="tbl"><thead><tr>${HOUR_HEADS.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` +
+    return `<p class="sub">Click an hour to see the stores that sold in it, and the stores with zero sales.</p>` +
+      `<div class="scroll"><table class="tbl"><thead><tr>${HOUR_HEADS.map(h => `<th>${esc(h)}</th>`).join("")}</tr></thead>` +
       `<tbody>${body}${totRow("Total", `${shown.length} hours`, tc, dp, dc, "<td>—</td>")}</tbody></table></div>`;
   }
   // The hourly trend: this day (bars) against the same hours last week (dashed line).
