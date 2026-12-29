@@ -1,5 +1,5 @@
 {
-  "syncedAt": "30-Dec-2026 02:09 AM IST",
+  "syncedAt": "30-Dec-2026 02:39 AM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
@@ -13,13 +13,13 @@
     "Region": "KA",
     "AM": "Kamrul",
     "Store_Name": "HSR Layout",
-    "Orders": 1,
-    "Sales_Curr": 1177.0,
+    "Orders": 5,
+    "Sales_Curr": 2278.06,
     "Sales_1Y_Ago": 1409.5,
     "Sales_2Y_Ago": 3084.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "30-Dec-2026 02:09 AM IST"
+    "Synced_At": "30-Dec-2026 02:39 AM IST"
   },
-  "rowsCount": 1323
+  "rowsCount": 1326
 }
