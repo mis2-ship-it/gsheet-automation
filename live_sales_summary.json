@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 06:39 PM IST",
+  "syncedAt": "29-Dec-2026 07:09 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "5-6PM",
+  "latestHourSlot": "6-7PM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 17,
-    "Hour_Slot": "5-6PM",
-    "Region": "Kerela",
-    "AM": "Anirudh",
-    "Store_Name": "Thiruvalla",
-    "Orders": 8,
-    "Sales_Curr": 3893.0,
-    "Sales_1Y_Ago": 1132.0,
-    "Sales_2Y_Ago": 727.0,
+    "BusinessHour": 18,
+    "Hour_Slot": "6-7PM",
+    "Region": "KA",
+    "AM": "Kamrul",
+    "Store_Name": "JP Nagar",
+    "Orders": 2,
+    "Sales_Curr": 7201.2,
+    "Sales_1Y_Ago": 1303.79,
+    "Sales_2Y_Ago": 2030.92,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 06:39 PM IST"
+    "Synced_At": "29-Dec-2026 07:09 PM IST"
   },
-  "rowsCount": 630
+  "rowsCount": 711
 }
