@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 05:39 PM IST",
+  "syncedAt": "29-Dec-2026 06:09 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "4-5PM",
+  "latestHourSlot": "5-6PM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 16,
-    "Hour_Slot": "4-5PM",
-    "Region": "KA",
-    "AM": "Dayal",
-    "Store_Name": "Manipal",
+    "BusinessHour": 17,
+    "Hour_Slot": "5-6PM",
+    "Region": "Kerela",
+    "AM": "Anirudh",
+    "Store_Name": "Thiruvalla",
     "Orders": 8,
-    "Sales_Curr": 3819.47,
-    "Sales_1Y_Ago": 1143.0,
-    "Sales_2Y_Ago": 1630.0,
+    "Sales_Curr": 3893.0,
+    "Sales_1Y_Ago": 1132.0,
+    "Sales_2Y_Ago": 727.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 05:39 PM IST"
+    "Synced_At": "29-Dec-2026 06:09 PM IST"
   },
-  "rowsCount": 548
+  "rowsCount": 630
 }
