@@ -1,5 +1,5 @@
 {
-  "syncedAt": "30-Dec-2026 04:09 AM IST",
+  "syncedAt": "30-Dec-2026 04:39 AM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
@@ -10,16 +10,16 @@
     "Month": "Dec-2026",
     "BusinessHour": 28,
     "Hour_Slot": "4-5AM",
-    "Region": "TN",
-    "AM": "Kamlesh",
-    "Store_Name": "Pallikaranai",
-    "Orders": 1,
-    "Sales_Curr": 831.0,
+    "Region": "MH",
+    "AM": "Jitendra",
+    "Store_Name": "Mira Road",
+    "Orders": 3,
+    "Sales_Curr": 954.0,
     "Sales_1Y_Ago": 0.0,
     "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "30-Dec-2026 04:09 AM IST"
+    "Synced_At": "30-Dec-2026 04:39 AM IST"
   },
-  "rowsCount": 1388
+  "rowsCount": 1406
 }
