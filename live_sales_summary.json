@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 12:39 AM IST",
+  "syncedAt": "30-Dec-2026 01:09 AM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "12-1AM",
+  "latestHourSlot": "1-2AM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 24,
-    "Hour_Slot": "12-1AM",
+    "BusinessHour": 25,
+    "Hour_Slot": "1-2AM",
     "Region": "MH",
     "AM": "Jitendra",
-    "Store_Name": "Virar",
-    "Orders": 6,
-    "Sales_Curr": 3439.4,
-    "Sales_1Y_Ago": 658.0,
-    "Sales_2Y_Ago": 2327.0,
+    "Store_Name": "Mira Road",
+    "Orders": 2,
+    "Sales_Curr": 1280.03,
+    "Sales_1Y_Ago": 396.6,
+    "Sales_2Y_Ago": 1129.82,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "30-Dec-2026 12:39 AM IST"
+    "Synced_At": "30-Dec-2026 01:09 AM IST"
   },
-  "rowsCount": 1198
+  "rowsCount": 1262
 }
