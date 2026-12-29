@@ -66,8 +66,14 @@ def get_business_day(now_dt):
 def get_yoy_dates(b_day):
     """Exact calendar date on 31-Dec and 01-Jan; same weekday (364/728d) otherwise."""
     if (b_day.month == 12 and b_day.day == 31) or (b_day.month == 1 and b_day.day == 1):
-        return b_day.replace(year=b_day.year - 1).strftime("%Y-%m-%d"), b_day.replace(year=b_day.year - 2).strftime("%Y-%m-%d")
-    return (b_day - timedelta(days=364)).strftime("%Y-%m-%d"), (b_day - timedelta(days=728)).strftime("%Y-%m-%d")
+        return (
+            b_day.replace(year=b_day.year - 1).strftime("%Y-%m-%d"),
+            b_day.replace(year=b_day.year - 2).strftime("%Y-%m-%d")
+        )
+    return (
+        (b_day - timedelta(days=364)).strftime("%Y-%m-%d"),
+        (b_day - timedelta(days=728)).strftime("%Y-%m-%d")
+    )
 
 business_day = get_business_day(now)
 today_str = business_day.strftime("%Y-%m-%d")
@@ -94,7 +100,12 @@ def fetch_branch_day(branch, day):
         if last_key:
             params["lastKey"] = last_key
         try:
-            r = requests.get("https://api.ristaapps.com/v1/sales/summary", headers=headers(), params=params, timeout=20)
+            r = requests.get(
+                "https://api.ristaapps.com/v1/sales/summary",
+                headers=headers(),
+                params=params,
+                timeout=20
+            )
             if r.status_code != 200:
                 return pd.DataFrame()
             js = r.json()
@@ -140,9 +151,26 @@ for c in branch_master.columns:
 
 storetype_map = dict(zip(branch_master["Store Name"], branch_master["Ownership"]))
 region_map = dict(zip(branch_master["Store Name"], branch_master["Region"]))
-am_map = dict(zip(branch_master["Store Name"], branch_master["AM Mail"]))
 
-sk_col = next((c for c in branch_master.columns if "".join(str(c).lower().split()) in {"store/kitchen", "storekitchen", "model"}), None)
+# Column L is AM Name; fallback to AM Mail prefix if blank
+am_name_col = branch_master["AM Name"] if "AM Name" in branch_master.columns else branch_master.iloc[:, 5]
+am_name_map = dict(zip(branch_master["Store Name"], am_name_col))
+am_mail_map = dict(zip(branch_master["Store Name"], branch_master["AM Mail"]))
+
+def resolve_am_name(store_name):
+    s = str(store_name).strip()
+    name = str(am_name_map.get(s, "")).strip()
+    if name and name.lower() not in {"nan", "none", ""}:
+        return name
+    mail = str(am_mail_map.get(s, "")).strip()
+    if mail and mail.lower() not in {"nan", "none", ""}:
+        return mail.split("@")[0]
+    return "UNASSIGNED"
+
+sk_col = next(
+    (c for c in branch_master.columns if "".join(str(c).lower().split()) in {"store/kitchen", "storekitchen", "model", "outletmodel"}),
+    None
+)
 store_kitchen_map = dict(zip(branch_master["Store Name"], branch_master[sk_col] if sk_col else "STORE"))
 
 src_vals = help_ws.get("D:F")
@@ -176,12 +204,12 @@ def prep_frame(df, tag):
     out["Store Type"] = out["branchName"].map(storetype_map).fillna("UNKNOWN")
     out["Region"] = out["branchName"].map(region_map).fillna("UNKNOWN")
     out["Store/Kitchen"] = out["branchName"].map(store_kitchen_map).fillna("STORE")
-    out["AM"] = out["branchName"].map(am_map).replace({"": "UNASSIGNED", "nan": "UNASSIGNED"}).fillna("UNASSIGNED")
+    out["AM"] = out["branchName"].apply(resolve_am_name)
 
     # COCO + Closed + Offline restricted to STORE model
     is_off = out["Source Group"].str.lower().isin({"offline", "in store", "instore"})
     is_store = out["Store/Kitchen"].str.upper() == "STORE"
-    out = out[(out["Store Type"] == "COCO") & (out["status"] == "Closed") & (~is_off | is_store)].copy()
+    out = out[(out["Store Type"].str.upper() == "COCO") & (out["status"] == "Closed") & (~is_off | is_store)].copy()
     out = out[(out["BusinessHour"] >= 8) & (out["BusinessHour"] <= cutoff_hour)].copy()
     out["Hour_Slot"] = out["BusinessHour"].apply(slot_label)
     out["Yr"] = tag
@@ -208,7 +236,12 @@ piv.insert(1, "Month", month_str)
 piv["Ref_1Y_Date"] = ref_1y_str
 piv["Ref_2Y_Date"] = ref_2y_str
 piv["Synced_At"] = synced_str
-piv = piv.rename(columns={"branchName": "Store_Name", "CURR": "Sales_Curr", "Y1": "Sales_1Y_Ago", "Y2": "Sales_2Y_Ago"})
+piv = piv.rename(columns={
+    "branchName": "Store_Name",
+    "CURR": "Sales_Curr",
+    "Y1": "Sales_1Y_Ago",
+    "Y2": "Sales_2Y_Ago"
+})
 
 cols = [
     "Date", "Month", "BusinessHour", "Hour_Slot", "Region", "AM", "Store_Name",
@@ -219,33 +252,38 @@ piv = piv[cols].round(2)
 
 # ---------------- FAST SHEET UPSERT ---------------- #
 
-def upsert_sheet(tab_name, df_rows, keep_history=True):
+def upsert_sheets(df_today_rows):
+    # 1) Full Archive (for lifetime Month/Date history)
     try:
-        ws = spreadsheet.worksheet(tab_name)
+        ws_arch = spreadsheet.worksheet("Hourly_History_Archive")
     except Exception:
-        ws = spreadsheet.add_worksheet(title=tab_name, rows="20000", cols="16")
+        ws_arch = spreadsheet.add_worksheet(title="Hourly_History_Archive", rows="50000", cols="16")
 
-    if keep_history:
-        existing = ws.get_all_values()
-        if len(existing) > 1:
-            old_df = pd.DataFrame(existing[1:], columns=existing[0])
-            old_df = old_df[old_df["Date"] != today_str]
-            final_ws_df = pd.concat([old_df, df_rows.astype(str)], ignore_index=True)
-        else:
-            final_ws_df = df_rows.astype(str)
+    existing = ws_arch.get_all_values()
+    if len(existing) > 1:
+        old_df = pd.DataFrame(existing[1:], columns=existing[0])
+        old_df = old_df[old_df["Date"] != today_str]
+        full_archive_df = pd.concat([old_df, df_today_rows.astype(str)], ignore_index=True)
     else:
-        final_ws_df = df_rows.astype(str)
+        full_archive_df = df_today_rows.astype(str)
 
-    ws.clear()
-    ws.update([final_ws_df.columns.tolist()] + final_ws_df.values.tolist())
+    ws_arch.clear()
+    ws_arch.update([full_archive_df.columns.tolist()] + full_archive_df.values.tolist())
 
-# 1) Full archive (for lifetime Month/Date history)
-upsert_sheet("Hourly_History_Archive", piv, keep_history=True)
+    # 2) Fast Dashboard Tab (Latest 14 days only for <1s web app loading)
+    try:
+        ws_fast = spreadsheet.worksheet("Hourly_Dashboard_Fast")
+    except Exception:
+        ws_fast = spreadsheet.add_worksheet(title="Hourly_Dashboard_Fast", rows="10000", cols="16")
 
-# 2) Fast tab (ONLY latest 14 days so Apps Script reads in <1s)
-recent_dates = sorted(piv["Date"].unique())[-14:]
-fast_df = piv[piv["Date"].isin(recent_dates)].copy()
-upsert_sheet("Hourly_Dashboard_Fast", fast_df, keep_history=False)
+    recent_dates = sorted(full_archive_df["Date"].unique())[-14:]
+    fast_df = full_archive_df[full_archive_df["Date"].isin(recent_dates)].copy()
+    ws_fast.clear()
+    ws_fast.update([fast_df.columns.tolist()] + fast_df.values.tolist())
+    print(f"✅ Synced Archive ({len(full_archive_df)} rows) & Fast Tab ({len(fast_df)} rows)")
+    return fast_df
+
+fast_df = upsert_sheets(piv)
 
 # ---------------- ANNOUNCEMENT MAIL (ONLY TO mis2@frozenbottle.in) ---------------- #
 
@@ -272,12 +310,12 @@ def send_announcement_mail_to_owner():
     top_am = am_grp.iloc[0]
 
     body = f"""
-    <div style="font-family:Arial;padding:14px;background:#0f172a;color:#f8fafc;border-radius:8px">
-      <h2 style="margin:0 0 8px;color:#34d399">🏆 Hourly Live Announcement ({html.escape(slot_txt)})</h2>
+    <div style="font-family:Arial;padding:16px;background:#0f172a;color:#f8fafc;border-radius:10px">
+      <h2 style="margin:0 0 8px;color:#34d399">🏆 Hourly Live Winner Announcement ({html.escape(slot_txt)})</h2>
       <p style="margin:0 0 12px;color:#cbd5e1"><b>Date:</b> {today_str} | <b>Synced:</b> {synced_str} | <b>Ref:</b> {ref_1y_str} &amp; {ref_2y_str}</p>
-      <p><b>#1 Store:</b> {html.escape(top_store['Store_Name'])} — ₹{top_store['Sales_Curr']:,.0f} (vs 1Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_2Y_Ago']):+.1f}%)</p>
-      <p><b>#1 Region:</b> {html.escape(top_reg['Region'])} — ₹{top_reg['Sales_Curr']:,.0f}</p>
-      <p><b>#1 AM:</b> {html.escape(str(top_am['AM']).split('@')[0])} — ₹{top_am['Sales_Curr']:,.0f}</p>
+      <p style="font-size:15px"><b>🏪 #1 Store:</b> {html.escape(str(top_store['Store_Name']))} — <b>₹{top_store['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_2Y_Ago']):+.1f}%)</p>
+      <p style="font-size:15px"><b>🌍 #1 Region:</b> {html.escape(str(top_reg['Region']))} — <b>₹{top_reg['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_reg['Sales_Curr'], top_reg['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_reg['Sales_Curr'], top_reg['Sales_2Y_Ago']):+.1f}%)</p>
+      <p style="font-size:15px"><b>👤 #1 AM:</b> {html.escape(str(top_am['AM']))} — <b>₹{top_am['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_am['Sales_Curr'], top_am['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_am['Sales_Curr'], top_am['Sales_2Y_Ago']):+.1f}%)</p>
     </div>
     """
 
@@ -314,4 +352,4 @@ payload = {
 with open(os.path.join(os.getcwd(), "live_sales_summary.json"), "w", encoding="utf-8") as f:
     json.dump(payload, f, indent=2)
 
-print("✅ Sales_live_Dashboard.py finished")
+print("✅ Sales_live_Dashboard.py finished successfully")
