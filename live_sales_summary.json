@@ -1,5 +1,5 @@
 {
-  "syncedAt": "29-Dec-2026 03:21 PM IST",
+  "syncedAt": "29-Dec-2026 03:39 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
@@ -10,16 +10,16 @@
     "Month": "Dec-2026",
     "BusinessHour": 14,
     "Hour_Slot": "2-3PM",
-    "Region": "MH",
-    "AM": "Aditya",
-    "Store_Name": "Sinhagad",
-    "Orders": 14,
-    "Sales_Curr": 3485.47,
-    "Sales_1Y_Ago": 736.5,
-    "Sales_2Y_Ago": 1534.0,
+    "Region": "Kerela",
+    "AM": "Anirudh",
+    "Store_Name": "Kakkanad",
+    "Orders": 13,
+    "Sales_Curr": 3078.63,
+    "Sales_1Y_Ago": 1814.5,
+    "Sales_2Y_Ago": 2000.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 03:21 PM IST"
+    "Synced_At": "29-Dec-2026 03:39 PM IST"
   },
   "rowsCount": 384
 }
