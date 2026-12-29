@@ -716,6 +716,169 @@ def add_session(df):
 
 
 final_df = add_session(final_df)
+
+
+# =========================================================
+# 🔮 LAST 3 WEEKS HOURLY EOD PROJECTION ENGINE
+# =========================================================
+
+def _hour_axis_label(bh):
+    h = int(bh) % 24
+    if h == 0:
+        return "12AM"
+    elif h < 12:
+        return f"{h}AM"
+    elif h == 12:
+        return "12PM"
+    return f"{h - 12}PM"
+
+
+def _fmt_short_inr(val):
+    val = float(val or 0.0)
+    if abs(val) >= 100000:
+        return f"₹{val / 100000:.2f}L"
+    elif abs(val) >= 1000:
+        return f"₹{val / 1000:.1f}K"
+    return f"₹{val:,.0f}"
+
+
+def build_eod_hourly_model():
+    """Project full-day Today EOD sales using the Last 3 Weeks hourly sales curve."""
+    base_coco = _eligible_channel_frame(final_df[
+        (final_df["Store Type"] == "COCO") &
+        (final_df["status"] == "Closed")
+    ]).copy()
+
+    if not base_coco.empty:
+        base_coco["BusinessHour"] = base_coco["Hour"].apply(map_business_hour)
+        base_coco = base_coco[base_coco["BusinessHour"] >= 8].copy()
+
+    lw_full_df = base_coco[base_coco["Data_Type"] == "Last Week"].copy()
+    l2w_full_df = base_coco[base_coco["Data_Type"] == "Last 2 Week"].copy()
+    l3w_full_df = base_coco[base_coco["Data_Type"] == "Last 3 Week"].copy()
+    td_till_df = today_cut.copy()
+
+    all_frames = [td_till_df, lw_full_df, l2w_full_df, l3w_full_df]
+    has_8am = any(
+        (not f.empty and "BusinessHour" in f.columns and (f["BusinessHour"] == 8).any())
+        for f in all_frames
+    )
+    start_bh = 8 if has_8am else 9
+
+    max_3w_bh = max(
+        [int(f["BusinessHour"].max()) for f in [lw_full_df, l2w_full_df, l3w_full_df] if not f.empty] + [23]
+    )
+    end_bh = min(max(int(cutoff_hour), max_3w_bh, 23), 28)
+    hours_full = list(range(start_bh, end_bh + 1))
+
+    def hourly_series(frame, channel_mode="Total"):
+        if frame is None or frame.empty:
+            return pd.Series(0.0, index=hours_full)
+        sub = frame
+        if channel_mode in {"Offline", "Online"}:
+            off_mask = sub["Source Group"].map(_source_label) == "Offline"
+            if "Store/Kitchen" in sub.columns:
+                off_mask = off_mask & _is_store_model(sub["Store/Kitchen"])
+            sub = sub[off_mask] if channel_mode == "Offline" else sub[~off_mask]
+        if sub.empty:
+            return pd.Series(0.0, index=hours_full)
+        grp = sub.groupby("BusinessHour")["Net Sales"].sum()
+        return grp.reindex(hours_full, fill_value=0.0).astype(float)
+
+    def project_channel(channel_mode="Total"):
+        lw_s = hourly_series(lw_full_df, channel_mode)
+        l2w_s = hourly_series(l2w_full_df, channel_mode)
+        l3w_s = hourly_series(l3w_full_df, channel_mode)
+
+        active_weeks = sum(1 for s in [lw_s, l2w_s, l3w_s] if float(s.sum()) > 0)
+        denom = max(active_weeks, 1)
+        avg_3w_s = (lw_s + l2w_s + l3w_s) / float(denom)
+
+        td_s = hourly_series(td_till_df, channel_mode)
+        till_mask = [h <= cutoff_hour for h in hours_full]
+        rem_mask = [h > cutoff_hour for h in hours_full]
+
+        till_today = float(td_s[till_mask].sum())
+        till_3w = float(avg_3w_s[till_mask].sum())
+        full_3w = float(avg_3w_s.sum())
+
+        pace_ratio = (till_today / till_3w) if till_3w > 0 else 1.0
+        cum_share_pct = (till_3w / full_3w * 100.0) if full_3w > 0 else 0.0
+
+        eod_curve = pd.Series(index=hours_full, dtype=float)
+        for h in hours_full:
+            if h <= cutoff_hour:
+                eod_curve.loc[h] = float(td_s.loc[h])
+            else:
+                eod_curve.loc[h] = float(avg_3w_s.loc[h]) * pace_ratio
+
+        eod_val = float(eod_curve.sum())
+        return {
+            "lw": lw_s,
+            "l2w": l2w_s,
+            "l3w": l3w_s,
+            "avg_3w": avg_3w_s,
+            "today_till": td_s,
+            "eod_curve": eod_curve,
+            "till_today": till_today,
+            "till_3w": till_3w,
+            "full_3w": full_3w,
+            "pace_ratio": pace_ratio,
+            "pace_pct": (pace_ratio - 1.0) * 100.0,
+            "cum_share_pct": cum_share_pct,
+            "eod": eod_val,
+        }
+
+    tot_proj = project_channel("Total")
+    off_proj = project_channel("Offline")
+    on_proj = project_channel("Online")
+
+    # Reconcile Offline + Online EOD to match Total EOD exactly
+    raw_split_sum = off_proj["eod"] + on_proj["eod"]
+    if raw_split_sum > 0:
+        scale_factor = tot_proj["eod"] / raw_split_sum
+        offline_eod_val = off_proj["eod"] * scale_factor
+        online_eod_val = on_proj["eod"] * scale_factor
+    else:
+        tot_t = max(tot_proj["till_today"], 1.0)
+        offline_eod_val = tot_proj["eod"] * (off_proj["till_today"] / tot_t)
+        online_eod_val = tot_proj["eod"] * (on_proj["till_today"] / tot_t)
+
+    rows = []
+    for h in hours_full:
+        is_completed = h <= cutoff_hour
+        is_proj_bridge = h >= cutoff_hour
+        rows.append({
+            "BusinessHour": h,
+            "Hour": h if h < 24 else h - 24,
+            "Hour Label": _hour_axis_label(h),
+            "Last Week": round(float(tot_proj["lw"].loc[h]), 2),
+            "Last 2 Week": round(float(tot_proj["l2w"].loc[h]), 2),
+            "Last 3 Week": round(float(tot_proj["l3w"].loc[h]), 2),
+            "Last 3W Avg": round(float(tot_proj["avg_3w"].loc[h]), 2),
+            "Today Actual": round(float(tot_proj["today_till"].loc[h]), 2) if is_completed else None,
+            "Today EOD Projected": round(float(tot_proj["eod_curve"].loc[h]), 2) if is_proj_bridge else None,
+            "Today EOD Curve": round(float(tot_proj["eod_curve"].loc[h]), 2),
+        })
+
+    eod_hourly_df = pd.DataFrame(rows)
+    return {
+        "df": eod_hourly_df,
+        "hours_full": hours_full,
+        "total": tot_proj,
+        "offline": {**off_proj, "eod_reconciled": offline_eod_val},
+        "online": {**on_proj, "eod_reconciled": online_eod_val},
+    }
+
+
+eod_model = build_eod_hourly_model()
+eod_hourly_df = eod_model["df"]
+print(
+    f"🔮 EOD Model (Last 3 Weeks Hourly): Till Now={_fmt_short_inr(eod_model['total']['till_today'])} | "
+    f"3W Till={_fmt_short_inr(eod_model['total']['till_3w'])} ({eod_model['total']['cum_share_pct']:.1f}% of 3W day) | "
+    f"Pace={eod_model['total']['pace_pct']:+.1f}% | Projected EOD={_fmt_short_inr(eod_model['total']['eod'])}"
+)
+
 # =========================================================
 # 🔥 KPI FUNCTION
 # =========================================================
@@ -848,21 +1011,10 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None,
     df.loc[disc_mask, "LY Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Year"]
 
     # =========================================================
-    # 🔮 EOD PROJECTION
+    # 🔮 EOD PROJECTION (LAST 3 WEEKS HOURLY CURVE)
     # =========================================================
     
-    # Today's growth vs Last Week at the same reporting time
-    growth = ((nt - nl) / abs(nl) * 100.0) if nl else 0.0
-    
-    # Last Week full-day eligible COCO revenue
-    lw_full = _eligible_channel_frame(final_df[
-        (final_df["Date"] == lw_df["Date"].max()) &
-        (final_df["Store Type"] == "COCO") &
-        (final_df["status"] == "Closed")
-    ])["Net Sales"].sum()
-    
-    # Project full-day revenue using today's growth
-    eod = lw_full * (1 + growth / 100)
+    eod = float(eod_model["total"]["eod"])
     
     df["EOD Projection"] = 0.0
     
@@ -1110,20 +1262,14 @@ today_total = today_cut["Net Sales"].sum()
 lw_total = lastweek_cut["Net Sales"].sum()
 
 growth = ((today_total - lw_total) / max(lw_total, 1)) * 100
-
-lw_full_day = _eligible_channel_frame(final_df[
-    (final_df["Data_Type"] == "Last Week") &
-    (final_df["Store Type"] == "COCO") &
-    (final_df["status"] == "Closed")
-])["Net Sales"].sum()
-
-eod_projection = lw_full_day * (1 + (growth / 100))
+eod_projection = float(eod_model["total"]["eod"])
 
 summary = pd.DataFrame({
     "Metric": ["Total Sales"],
     "Today": [today_total],
     "Last Week (Till Now)": [lw_total],
-    "Growth %": [growth],
+    "Last 3W Avg (Till Now)": [eod_model["total"]["till_3w"]],
+    "Pace vs 3W %": [eod_model["total"]["pace_pct"]],
     "EOD Projection": [eod_projection]
 }).round(2)
 
@@ -1256,96 +1402,37 @@ if not today_target_row.empty:
         online_target = 0.0
 
 
-today_sales_total = today_cut["Net Sales"].sum()
+today_sales_total = float(eod_model["total"]["till_today"])
+instore_sales = float(eod_model["offline"]["till_today"])
+online_sales = float(eod_model["online"]["till_today"])
 
-# Offline eligibility is restricted to Store model outlets.
-instore_sales = today_cut[
-    (today_cut["Source Group"] == "In Store") &
-    (today_cut["Store/Kitchen"].astype(str).str.strip().str.upper() == "STORE")
-]["Net Sales"].sum()
-
-online_sales = (
-    today_sales_total - instore_sales
-)
-
-offline_mix = (
-    instore_sales /
-    max(today_sales_total, 1)
-)
-
-online_mix = (
-    online_sales /
-    max(today_sales_total, 1)
-)
-
-offline_eod = eod * offline_mix
-online_eod = eod * online_mix
-
+offline_eod = float(eod_model["offline"]["eod_reconciled"])
+online_eod = float(eod_model["online"]["eod_reconciled"])
 
 target_summary = pd.DataFrame([
     {
         "Metric": "Total",
-        "Target": round(total_target,2),
-        "EOD Projection": round(eod,2),
-        "Ach %": round(
-            (eod /
-             max(total_target,1))*100,
-            2
-        )
+        "Target": round(total_target, 2),
+        "Till Now": round(today_sales_total, 2),
+        "3W Avg Full": round(float(eod_model["total"]["full_3w"]), 2),
+        "EOD Projection": round(eod, 2),
+        "Ach %": round((eod / max(total_target, 1)) * 100, 2)
     },
     {
         "Metric": "Offline",
-        "Target": round(offline_target,2),
-        "EOD Projection": round(offline_eod,2),
-        "Ach %": round(
-            (offline_eod /
-             max(offline_target,1))*100,
-            2
-        )
+        "Target": round(offline_target, 2),
+        "Till Now": round(instore_sales, 2),
+        "3W Avg Full": round(float(eod_model["offline"]["full_3w"]), 2),
+        "EOD Projection": round(offline_eod, 2),
+        "Ach %": round((offline_eod / max(offline_target, 1)) * 100, 2)
     },
     {
         "Metric": "Online",
-        "Target": round(online_target,2),
-        "EOD Projection": round(online_eod,2),
-        "Ach %": round(
-            (online_eod /
-             max(online_target,1))*100,
-            2
-        )
-    }
-])
-
-print("✅ Target Summary Created")
-target_summary = pd.DataFrame([
-    {
-        "Metric": "Total",
-        "Target": round(total_target,2),
-        "EOD Projection": round(eod,2),
-        "Ach %": round(
-            (eod /
-             max(total_target,1))*100,
-            2
-        )
-    },
-    {
-        "Metric": "Offline",
-        "Target": round(offline_target,2),
-        "EOD Projection": round(offline_eod,2),
-        "Ach %": round(
-            (offline_eod /
-             max(offline_target,1))*100,
-            2
-        )
-    },
-    {
-        "Metric": "Online",
-        "Target": round(online_target,2),
-        "EOD Projection": round(online_eod,2),
-        "Ach %": round(
-            (online_eod /
-             max(online_target,1))*100,
-            2
-        )
+        "Target": round(online_target, 2),
+        "Till Now": round(online_sales, 2),
+        "3W Avg Full": round(float(eod_model["online"]["full_3w"]), 2),
+        "EOD Projection": round(online_eod, 2),
+        "Ach %": round((online_eod / max(online_target, 1)) * 100, 2)
     }
 ])
 
@@ -1985,96 +2072,107 @@ print("✅ Chart Data Prepared")
 # 📈 HOURLY SALES TREND CHART
 # =========================================================
 
-def create_hourly_chart():
-
-    chart_df = hourly_analysis.copy()
-
+def create_eod_hourly_chart():
+    """Plot Last 3 Weeks hourly sales (LW, L2W, L3W, 3W Avg) and Today's Actual + EOD Projected curve."""
+    chart_df = eod_hourly_df.copy()
     if chart_df.empty:
         return None
 
-    fig, ax = plt.subplots(figsize=(10, 4))
+    import numpy as np
+    from matplotlib.ticker import FuncFormatter
 
-    # TODAY LINE
-    ax.plot(
-        chart_df["Hour"],
-        chart_df["Today"],
-        marker="o",
-        linewidth=2,
-        label="Today"
-    )
+    hours_full = chart_df["BusinessHour"].tolist()
+    x_idx = np.arange(len(hours_full))
+    x_labels = chart_df["Hour Label"].tolist()
 
-    # LAST WEEK LINE
-    ax.plot(
-        chart_df["Hour"],
-        chart_df["Last Week"],
-        marker="o",
-        linewidth=2,
-        label="Last Week"
-    )
+    lw_vals = chart_df["Last Week"].astype(float).values
+    l2w_vals = chart_df["Last 2 Week"].astype(float).values
+    l3w_vals = chart_df["Last 3 Week"].astype(float).values
+    avg_3w_vals = chart_df["Last 3W Avg"].astype(float).values
+    act_vals = pd.to_numeric(chart_df["Today Actual"], errors="coerce").values
+    proj_vals = pd.to_numeric(chart_df["Today EOD Projected"], errors="coerce").values
+    full_eod_vals = chart_df["Today EOD Curve"].astype(float).values
 
+    fig, ax = plt.subplots(figsize=(11, 4.4))
+
+    ax.plot(x_idx, lw_vals, linestyle="--", linewidth=1.1, color="#7f8c8d", alpha=0.55, label="Last Week")
+    ax.plot(x_idx, l2w_vals, linestyle=":", linewidth=1.1, color="#8e44ad", alpha=0.50, label="Last 2 Week")
+    ax.plot(x_idx, l3w_vals, linestyle="-.", linewidth=1.1, color="#2980b9", alpha=0.50, label="Last 3 Week")
+    ax.plot(x_idx, avg_3w_vals, marker="o", markersize=4.5, linewidth=2.2, color="#1f4e78", label="Last 3 Weeks Avg")
+
+    act_mask = ~np.isnan(act_vals)
+    if act_mask.any():
+        ax.plot(
+            x_idx[act_mask], act_vals[act_mask],
+            marker="o", markersize=5.5, linewidth=2.8, color="#1e8449", label="Today (Actual)"
+        )
+
+    proj_mask = ~np.isnan(proj_vals)
+    if proj_mask.any():
+        ax.plot(
+            x_idx[proj_mask], proj_vals[proj_mask],
+            marker="D", markersize=5, linestyle="--", linewidth=2.5, color="#d35400", label="Today EOD (Projected)"
+        )
+
+    ax.fill_between(x_idx, full_eod_vals, color="#27ae60", alpha=0.08)
+
+    ymax = max(
+        float(np.nanmax(full_eod_vals)) if len(full_eod_vals) else 0.0,
+        float(np.nanmax(lw_vals)) if len(lw_vals) else 0.0,
+        float(np.nanmax(l2w_vals)) if len(l2w_vals) else 0.0,
+        float(np.nanmax(l3w_vals)) if len(l3w_vals) else 0.0,
+        1000.0
+    ) * 1.25
+    ax.set_ylim(0, ymax)
+
+    if cutoff_hour in hours_full:
+        cutoff_pos = hours_full.index(cutoff_hour)
+        cum_share = eod_model["total"]["cum_share_pct"]
+        ax.axvline(cutoff_pos, color="#c0392b", linestyle="--", linewidth=1.3, alpha=0.8)
+        ax.text(
+            cutoff_pos, ymax * 0.94,
+            f"  Till {_hour_axis_label(cutoff_hour)} ({cum_share:.0f}% of 3W day)",
+            color="#c0392b", fontsize=8.5, fontweight="bold", va="top"
+        )
+
+    for i, val in enumerate(act_vals):
+        if not np.isnan(val) and val > 0:
+            ax.text(
+                i, val + ymax * 0.018, _fmt_short_inr(val),
+                fontsize=7.5, ha="center", va="bottom", color="#145a32", fontweight="bold"
+            )
+
+    for i, val in enumerate(proj_vals):
+        if not np.isnan(val) and hours_full[i] > cutoff_hour and val > 0:
+            ax.text(
+                i, val + ymax * 0.018, _fmt_short_inr(val),
+                fontsize=7.5, ha="center", va="bottom", color="#a04000", fontweight="bold"
+            )
+
+    ax.set_xticks(x_idx)
+    ax.set_xticklabels(x_labels, fontsize=8.5)
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda y, _: _fmt_short_inr(y)))
+    ax.set_ylabel("Net Sales (₹)", fontsize=9)
+
+    eod_tot = eod_model["total"]["eod"]
+    pace_pct = eod_model["total"]["pace_pct"]
     ax.set_title(
-        "Hourly Sales Trend (Today vs Last Week)"
+        f"EOD Projection: Today vs Last 3 Weeks Hourly Sales  |  Projected EOD: {_fmt_short_inr(eod_tot)} ({pace_pct:+.1f}% vs 3W Avg)",
+        fontsize=10.5, fontweight="bold", color="#1f4e78", pad=10
     )
-
-    ax.set_xlabel("Hour")
-    ax.set_ylabel("Net Sales")
-
-    ax.legend()
-
-    ax.grid(True)
-
-    # =====================================================
-    # TODAY DATA LABELS (Lakhs)
-    # =====================================================
-
-    for x, y in zip(
-        chart_df["Hour"],
-        chart_df["Today"]
-    ):
-
-        ax.text(
-            x,
-            y,
-            f"{y/100000:.1f}L",
-            fontsize=8,
-            ha="center",
-            va="bottom",
-            fontweight="bold"
-        )
-
-    # =====================================================
-    # LAST WEEK DATA LABELS (Lakhs)
-    # =====================================================
-
-    for x, y in zip(
-        chart_df["Hour"],
-        chart_df["Last Week"]
-    ):
-
-        ax.text(
-            x,
-            y,
-            f"{y/100000:.1f}L",
-            fontsize=8,
-            ha="center",
-            va="top"
-        )
+    ax.grid(True, linestyle="--", alpha=0.35)
+    ax.legend(loc="upper left", ncol=3, fontsize=8, frameon=True, facecolor="white", framealpha=0.92)
 
     img_buffer = BytesIO()
-
     plt.tight_layout()
-
-    plt.savefig(
-        img_buffer,
-        format="png",
-        bbox_inches="tight"
-    )
-
+    plt.savefig(img_buffer, format="png", dpi=150, bbox_inches="tight")
     img_buffer.seek(0)
-
     plt.close()
-
     return img_buffer
+
+
+def create_hourly_chart():
+    return create_eod_hourly_chart()
 
 print("✅ Hourly Chart Ready")
 
@@ -4023,7 +4121,7 @@ def _render_grouped_kpi(df):
         header += f'<th>{html.escape(label)}</th>'
     header += '</tr></thead>'
     body = '<tbody>'
-    for _, row in df[columns].iterrows():
+    for _, row in df.iterrows():
         total = str(row["Group"]).upper() == "TOTAL"
         body += '<tr style="font-weight:bold;background:#eaf0f6">' if total else '<tr>'
         body += f'<td>{html.escape(str(row["Group"]))}</td>'
@@ -4708,7 +4806,18 @@ def send_email():
     top = top_stores.copy() if isinstance(top_stores, pd.DataFrame) else pd.DataFrame()
     bottom = bottom_stores.copy() if isinstance(bottom_stores, pd.DataFrame) else pd.DataFrame()
 
-    eod_html = styled_html(target_summary) if "target_summary" in globals() else "<p>Target data unavailable</p>"
+    eod_chart_buf = create_eod_hourly_chart()
+    eod_chart_tag = (
+        '<div style="margin-top:10px">'
+        '<img src="cid:eod_hourly_chart" alt="EOD Projection vs Last 3 Weeks Hourly Sales" '
+        'style="width:100%;max-width:920px;border-radius:7px;border:1px solid #d9e1f2;background:white">'
+        '</div>'
+        if eod_chart_buf is not None else ""
+    )
+    eod_html = (
+        f'{styled_html(target_summary)}{eod_chart_tag}'
+        if "target_summary" in globals() else "<p>Target data unavailable</p>"
+    )
     sections = [
         f'<h2>Overall Revenue</h2>{_render_grouped_kpi(overall_source)}',
         f'<h2>EOD Projection</h2>{eod_html}',
@@ -4733,13 +4842,18 @@ def send_email():
       {highlights_html}
       {''.join(sections)}</div>'''
 
-    msg = MIMEMultipart("alternative")
+    msg = MIMEMultipart("related")
     msg["From"] = email_user
     msg["To"] = to_email
     if cc_email:
         msg["Cc"] = cc_email
     msg["Subject"] = f"📊 Live Sales Dashboard - {business_day.strftime('%d %b %Y')}"
     msg.attach(MIMEText(body, "html", "utf-8"))
+    if eod_chart_buf is not None:
+        eod_img = MIMEImage(eod_chart_buf.read())
+        eod_img.add_header("Content-ID", "<eod_hourly_chart>")
+        eod_img.add_header("Content-Disposition", "inline", filename="eod_hourly_chart.png")
+        msg.attach(eod_img)
     receivers = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
         server.starttls()
@@ -5786,8 +5900,12 @@ try:
             "lwTxn": lw_txn_val,
             "l2wNet": l2w_net_val,
             "momNet": mom_net_val,
-            "lyNet": ly_net_val
+            "lyNet": ly_net_val,
+            "eodProjection": float(eod_model["total"]["eod"]) if 'eod_model' in locals() else 0.0,
+            "avg3wFull": float(eod_model["total"]["full_3w"]) if 'eod_model' in locals() else 0.0,
+            "paceVs3wPct": float(eod_model["total"]["pace_pct"]) if 'eod_model' in locals() else 0.0
         },
+        "eodHourlyCurve": eod_hourly_df.fillna("").to_dict(orient="records") if 'eod_hourly_df' in locals() and not eod_hourly_df.empty else [],
         "brandSummary": brand_summary.to_dict(orient="records") if 'brand_summary' in locals() and not brand_summary.empty else [],
         "sourceSummary": source_summary.to_dict(orient="records") if 'source_summary' in locals() and not source_summary.empty else [],
         "topStores": top_stores.to_dict(orient="records") if 'top_stores' in locals() and not top_stores.empty else [],
