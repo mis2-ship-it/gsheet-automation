@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 10:39 PM IST",
+  "syncedAt": "29-Dec-2026 11:09 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "9-10PM",
+  "latestHourSlot": "10-11PM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 21,
-    "Hour_Slot": "9-10PM",
-    "Region": "KA",
-    "AM": "Reazul",
-    "Store_Name": "Kanakapura",
+    "BusinessHour": 22,
+    "Hour_Slot": "10-11PM",
+    "Region": "MH",
+    "AM": "Aditya",
+    "Store_Name": "Baner Road - Pune",
     "Orders": 18,
-    "Sales_Curr": 4751.36,
-    "Sales_1Y_Ago": 2460.0,
-    "Sales_2Y_Ago": 1165.01,
+    "Sales_Curr": 5524.04,
+    "Sales_1Y_Ago": 2569.0,
+    "Sales_2Y_Ago": 9173.29,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 10:39 PM IST"
+    "Synced_At": "29-Dec-2026 11:09 PM IST"
   },
-  "rowsCount": 957
+  "rowsCount": 1039
 }
