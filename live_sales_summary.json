@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 03:39 AM IST",
+  "syncedAt": "30-Dec-2026 04:09 AM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "3-4AM",
+  "latestHourSlot": "4-5AM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 27,
-    "Hour_Slot": "3-4AM",
-    "Region": "MH",
-    "AM": "Jitendra",
-    "Store_Name": "Manpada - CF CK",
-    "Orders": 3,
-    "Sales_Curr": 1711.41,
+    "BusinessHour": 28,
+    "Hour_Slot": "4-5AM",
+    "Region": "TN",
+    "AM": "Kamlesh",
+    "Store_Name": "Pallikaranai",
+    "Orders": 1,
+    "Sales_Curr": 831.0,
     "Sales_1Y_Ago": 0.0,
-    "Sales_2Y_Ago": 2043.7,
+    "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "30-Dec-2026 03:39 AM IST"
+    "Synced_At": "30-Dec-2026 04:09 AM IST"
   },
-  "rowsCount": 1372
+  "rowsCount": 1388
 }
