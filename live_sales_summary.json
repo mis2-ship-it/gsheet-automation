@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 02:03 PM IST",
+  "syncedAt": "29-Dec-2026 03:21 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "1-2PM",
+  "latestHourSlot": "2-3PM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 13,
-    "Hour_Slot": "1-2PM",
-    "Region": "Kerela",
-    "AM": "areamanager.kerala@frozenbottle.in",
-    "Store_Name": "Kakkanad",
-    "Orders": 6,
-    "Sales_Curr": 2336.0,
-    "Sales_1Y_Ago": 1189.5,
-    "Sales_2Y_Ago": 730.05,
+    "BusinessHour": 14,
+    "Hour_Slot": "2-3PM",
+    "Region": "MH",
+    "AM": "Aditya",
+    "Store_Name": "Sinhagad",
+    "Orders": 14,
+    "Sales_Curr": 3485.47,
+    "Sales_1Y_Ago": 736.5,
+    "Sales_2Y_Ago": 1534.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 02:03 PM IST"
+    "Synced_At": "29-Dec-2026 03:21 PM IST"
   },
-  "rowsCount": 301
+  "rowsCount": 384
 }
