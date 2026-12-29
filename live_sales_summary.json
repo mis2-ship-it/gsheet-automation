@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 07:39 PM IST",
+  "syncedAt": "29-Dec-2026 08:09 PM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "6-7PM",
+  "latestHourSlot": "7-8PM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 18,
-    "Hour_Slot": "6-7PM",
+    "BusinessHour": 19,
+    "Hour_Slot": "7-8PM",
     "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "JP Nagar",
-    "Orders": 2,
-    "Sales_Curr": 7201.2,
-    "Sales_1Y_Ago": 1303.79,
-    "Sales_2Y_Ago": 2030.92,
+    "AM": "Reazul",
+    "Store_Name": "Kanakapura",
+    "Orders": 13,
+    "Sales_Curr": 3754.18,
+    "Sales_1Y_Ago": 1919.06,
+    "Sales_2Y_Ago": 802.0,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 07:39 PM IST"
+    "Synced_At": "29-Dec-2026 08:09 PM IST"
   },
-  "rowsCount": 711
+  "rowsCount": 793
 }
