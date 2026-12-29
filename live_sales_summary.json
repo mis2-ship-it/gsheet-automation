@@ -1,25 +1,25 @@
 {
-  "syncedAt": "29-Dec-2026 11:39 PM IST",
+  "syncedAt": "30-Dec-2026 12:09 AM IST",
   "businessDate": "2026-12-29",
   "month": "Dec-2026",
   "ref1Y": "2025-12-30",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "10-11PM",
+  "latestHourSlot": "12-1AM",
   "topStore": {
     "Date": "2026-12-29",
     "Month": "Dec-2026",
-    "BusinessHour": 22,
-    "Hour_Slot": "10-11PM",
+    "BusinessHour": 24,
+    "Hour_Slot": "12-1AM",
     "Region": "MH",
-    "AM": "Aditya",
-    "Store_Name": "Baner Road - Pune",
-    "Orders": 18,
-    "Sales_Curr": 5524.04,
-    "Sales_1Y_Ago": 2569.0,
-    "Sales_2Y_Ago": 9173.29,
+    "AM": "Jitendra",
+    "Store_Name": "Sher- E-Punjab",
+    "Orders": 2,
+    "Sales_Curr": 977.0,
+    "Sales_1Y_Ago": 402.0,
+    "Sales_2Y_Ago": 1379.51,
     "Ref_1Y_Date": "2025-12-30",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "29-Dec-2026 11:39 PM IST"
+    "Synced_At": "30-Dec-2026 12:09 AM IST"
   },
-  "rowsCount": 1039
+  "rowsCount": 1196
 }
