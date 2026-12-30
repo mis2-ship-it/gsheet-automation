@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 11:39 AM IST",
+  "syncedAt": "30-Dec-2026 12:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "10-11AM",
+  "latestHourSlot": "11-12PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 10,
-    "Hour_Slot": "10-11AM",
-    "Region": "TN",
-    "AM": "Krishna Kumar",
-    "Store_Name": "Zamin Pallavaram",
-    "Orders": 3,
-    "Sales_Curr": 1064.01,
-    "Sales_1Y_Ago": 0.0,
+    "BusinessHour": 11,
+    "Hour_Slot": "11-12PM",
+    "Region": "Kerela",
+    "AM": "Anirudh",
+    "Store_Name": "Thiruvalla",
+    "Orders": 2,
+    "Sales_Curr": 1462.01,
+    "Sales_1Y_Ago": 329.0,
     "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 11:39 AM IST"
+    "Synced_At": "30-Dec-2026 12:09 PM IST"
   },
-  "rowsCount": 1497
+  "rowsCount": 1571
 }
