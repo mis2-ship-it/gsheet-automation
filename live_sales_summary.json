@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 07:49 PM IST",
+  "syncedAt": "30-Dec-2026 08:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "6-7PM",
+  "latestHourSlot": "7-8PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 18,
-    "Hour_Slot": "6-7PM",
-    "Region": "TN",
-    "AM": "Akash",
-    "Store_Name": "Annanagar",
-    "Orders": 12,
-    "Sales_Curr": 4116.01,
-    "Sales_1Y_Ago": 477.0,
-    "Sales_2Y_Ago": 2085.0,
+    "BusinessHour": 19,
+    "Hour_Slot": "7-8PM",
+    "Region": "KA",
+    "AM": "Reazul",
+    "Store_Name": "Kolar- Highway Star",
+    "Orders": 3,
+    "Sales_Curr": 3790.4,
+    "Sales_1Y_Ago": 494.0,
+    "Sales_2Y_Ago": 3443.56,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 07:49 PM IST"
+    "Synced_At": "30-Dec-2026 08:09 PM IST"
   },
-  "rowsCount": 2138
+  "rowsCount": 2220
 }
