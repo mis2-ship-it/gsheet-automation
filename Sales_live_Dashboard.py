@@ -280,6 +280,7 @@ def build_dim_hourly_rows(raw_df, date_label):
         Gross=("grossAmount", "sum"),
         Discount=("discountAmount", "sum")
     )
+    agg.insert(1, "Month", pd.to_datetime(agg["Date"], errors="coerce").dt.strftime("%Y-%m"))
     agg = agg.rename(columns={
         "Store Type": "Store_Type",
         "Source Group": "Source",
@@ -294,7 +295,7 @@ dim_combined = pd.concat([dim_today, dim_y1, dim_y2], ignore_index=True)
 
 # ---------------- FAST SHEET UPSERT ---------------- #
 
-def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=50000):
+def upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
     try:
         ws = spreadsheet.worksheet(tab_name)
     except Exception:
