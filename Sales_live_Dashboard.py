@@ -291,11 +291,29 @@ def build_dim_hourly_rows(raw_df, date_label):
 dim_today = build_dim_hourly_rows(today_raw, today_str)
 dim_y1 = build_dim_hourly_rows(y1_raw, ref_1y_str)
 dim_y2 = build_dim_hourly_rows(y2_raw, ref_2y_str)
-dim_combined = pd.concat([dim_today, dim_y1, dim_y2], ignore_index=True)
+
+# Optional extra comparison dates + one-time backfill via BACKFILL_DATES="YYYY-MM-DD,YYYY-MM-DD"
+extra_dates = [
+    (business_day - timedelta(days=1)).strftime("%Y-%m-%d"),
+    (business_day - timedelta(days=7)).strftime("%Y-%m-%d"),
+]
+env_backfill = os.environ.get("BACKFILL_DATES", "")
+if env_backfill.strip():
+    extra_dates.extend([d.strip() for d in env_backfill.split(",") if d.strip()])
+
+dim_frames = [dim_today, dim_y1, dim_y2]
+for d_str in sorted(set(extra_dates)):
+    if d_str not in {today_str, ref_1y_str, ref_2y_str}:
+        d_raw = fetch_day_parallel(d_str)
+        d_dim = build_dim_hourly_rows(d_raw, d_str)
+        if not d_dim.empty:
+            dim_frames.append(d_dim)
+
+dim_combined = pd.concat(dim_frames, ignore_index=True)
 
 # ---------------- FAST SHEET UPSERT ---------------- #
 
-def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=50000):
+def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=100000):
     try:
         ws = spreadsheet.worksheet(tab_name)
     except Exception:
@@ -308,8 +326,11 @@ def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=50000):
     existing = ws.get_all_values()
     if len(existing) > 1:
         old_df = pd.DataFrame(existing[1:], columns=existing[0])
-        old_df = old_df[~old_df["Date"].astype(str).isin(dates_to_replace)]
-        merged_df = pd.concat([old_df, new_df.astype(str)], ignore_index=True)
+        if "Date" in old_df.columns and list(old_df.columns) == list(new_df.columns):
+            old_df = old_df[~old_df["Date"].astype(str).isin(dates_to_replace)]
+            merged_df = pd.concat([old_df, new_df.astype(str)], ignore_index=True)
+        else:
+            merged_df = new_df.astype(str)
     else:
         merged_df = new_df.astype(str)
 
