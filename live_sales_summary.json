@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 11:39 PM IST",
+  "syncedAt": "31-Dec-2026 12:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "10-11PM",
+  "latestHourSlot": "12-1AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 22,
-    "Hour_Slot": "10-11PM",
-    "Region": "MH",
-    "AM": "Jitendra",
-    "Store_Name": "Mulund",
-    "Orders": 20,
-    "Sales_Curr": 5521.54,
-    "Sales_1Y_Ago": 11642.0,
-    "Sales_2Y_Ago": 4414.88,
+    "BusinessHour": 24,
+    "Hour_Slot": "12-1AM",
+    "Region": "KA",
+    "AM": "Kamrul",
+    "Store_Name": "HSR Layout",
+    "Orders": 6,
+    "Sales_Curr": 1554.64,
+    "Sales_1Y_Ago": 2057.75,
+    "Sales_2Y_Ago": 397.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 11:39 PM IST"
+    "Synced_At": "31-Dec-2026 12:09 AM IST"
   },
-  "rowsCount": 2466
+  "rowsCount": 2623
 }
