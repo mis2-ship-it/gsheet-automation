@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 10:39 AM IST",
+  "syncedAt": "30-Dec-2026 11:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "9-10AM",
+  "latestHourSlot": "10-11AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 9,
-    "Hour_Slot": "9-10AM",
+    "BusinessHour": 10,
+    "Hour_Slot": "10-11AM",
     "Region": "TN",
-    "AM": "Akash",
-    "Store_Name": "Annanagar",
-    "Orders": 1,
-    "Sales_Curr": 971.1,
+    "AM": "Krishna Kumar",
+    "Store_Name": "Zamin Pallavaram",
+    "Orders": 3,
+    "Sales_Curr": 1064.01,
     "Sales_1Y_Ago": 0.0,
     "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 10:39 AM IST"
+    "Synced_At": "30-Dec-2026 11:09 AM IST"
   },
-  "rowsCount": 1438
+  "rowsCount": 1497
 }
