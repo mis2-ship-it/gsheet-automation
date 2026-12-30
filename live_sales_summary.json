@@ -1,5 +1,5 @@
 {
-  "syncedAt": "31-Dec-2026 04:09 AM IST",
+  "syncedAt": "31-Dec-2026 04:39 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
@@ -13,13 +13,13 @@
     "Region": "KA",
     "AM": "Kamrul",
     "Store_Name": "BTM Layout",
-    "Orders": 2,
-    "Sales_Curr": 568.0,
+    "Orders": 4,
+    "Sales_Curr": 1238.0,
     "Sales_1Y_Ago": 6719.0,
     "Sales_2Y_Ago": 572.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 04:09 AM IST"
+    "Synced_At": "31-Dec-2026 04:39 AM IST"
   },
-  "rowsCount": 2820
+  "rowsCount": 2842
 }
