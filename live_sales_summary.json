@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 12:39 AM IST",
+  "syncedAt": "31-Dec-2026 01:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "12-1AM",
+  "latestHourSlot": "1-2AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 24,
-    "Hour_Slot": "12-1AM",
-    "Region": "KA",
-    "AM": "Dayal",
-    "Store_Name": "Tata Sherwood",
-    "Orders": 11,
-    "Sales_Curr": 2948.28,
-    "Sales_1Y_Ago": 119.32,
-    "Sales_2Y_Ago": 0.0,
+    "BusinessHour": 25,
+    "Hour_Slot": "1-2AM",
+    "Region": "TN",
+    "AM": "Krishna Kumar",
+    "Store_Name": "Zamin Pallavaram",
+    "Orders": 1,
+    "Sales_Curr": 1204.0,
+    "Sales_1Y_Ago": 0.0,
+    "Sales_2Y_Ago": 249.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 12:39 AM IST"
+    "Synced_At": "31-Dec-2026 01:09 AM IST"
   },
-  "rowsCount": 2625
+  "rowsCount": 2690
 }
