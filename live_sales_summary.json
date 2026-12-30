@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 03:39 AM IST",
+  "syncedAt": "31-Dec-2026 04:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "3-4AM",
+  "latestHourSlot": "4-5AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 27,
-    "Hour_Slot": "3-4AM",
+    "BusinessHour": 28,
+    "Hour_Slot": "4-5AM",
     "Region": "KA",
-    "AM": "Dayal",
-    "Store_Name": "Tata Sherwood",
-    "Orders": 8,
-    "Sales_Curr": 1960.3,
-    "Sales_1Y_Ago": 0.0,
-    "Sales_2Y_Ago": 0.0,
+    "AM": "Kamrul",
+    "Store_Name": "BTM Layout",
+    "Orders": 2,
+    "Sales_Curr": 568.0,
+    "Sales_1Y_Ago": 6719.0,
+    "Sales_2Y_Ago": 572.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 03:39 AM IST"
+    "Synced_At": "31-Dec-2026 04:09 AM IST"
   },
-  "rowsCount": 2804
+  "rowsCount": 2820
 }
