@@ -280,12 +280,12 @@ def build_dim_hourly_rows(raw_df, date_label):
         Gross=("grossAmount", "sum"),
         Discount=("discountAmount", "sum")
     )
-    agg.insert(1, "Month", pd.to_datetime(agg["Date"], errors="coerce").dt.strftime("%Y-%m"))
     agg = agg.rename(columns={
         "Store Type": "Store_Type",
         "Source Group": "Source",
         "branchName": "Store_Name"
     })
+    agg.insert(1, "Month", pd.to_datetime(agg["Date"], errors="coerce").dt.strftime("%Y-%m"))
     return agg.round(2)
 
 dim_today = build_dim_hourly_rows(today_raw, today_str)
@@ -295,7 +295,7 @@ dim_combined = pd.concat([dim_today, dim_y1, dim_y2], ignore_index=True)
 
 # ---------------- FAST SHEET UPSERT ---------------- #
 
-def upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
+def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=50000):
     try:
         ws = spreadsheet.worksheet(tab_name)
     except Exception:
@@ -324,7 +324,7 @@ def upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_row
 
 full_arch = upsert_by_dates("Hourly_History_Archive", piv, max_days=None, max_rows=50000)
 fast_df = upsert_by_dates("Hourly_Dashboard_Fast", piv, max_days=14, max_rows=10000)
-upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=30, max_rows=50000)
+dim_arch = upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
 
 # ---------------- ANNOUNCEMENT MAIL (ONLY TO mis2@frozenbottle.in) ---------------- #
 
