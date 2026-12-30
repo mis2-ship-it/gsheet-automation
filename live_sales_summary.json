@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 02:39 AM IST",
+  "syncedAt": "31-Dec-2026 03:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "2-3AM",
+  "latestHourSlot": "3-4AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 26,
-    "Hour_Slot": "2-3AM",
-    "Region": "Kerela",
-    "AM": "Anirudh",
-    "Store_Name": "Kakkanad",
-    "Orders": 5,
-    "Sales_Curr": 2189.6,
-    "Sales_1Y_Ago": 2123.0,
-    "Sales_2Y_Ago": 0.0,
+    "BusinessHour": 27,
+    "Hour_Slot": "3-4AM",
+    "Region": "MH",
+    "AM": "Anju Bharati",
+    "Store_Name": "Malad - CF - CK",
+    "Orders": 3,
+    "Sales_Curr": 917.41,
+    "Sales_1Y_Ago": 1842.0,
+    "Sales_2Y_Ago": 374.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 02:39 AM IST"
+    "Synced_At": "31-Dec-2026 03:09 AM IST"
   },
-  "rowsCount": 2759
+  "rowsCount": 2791
 }
