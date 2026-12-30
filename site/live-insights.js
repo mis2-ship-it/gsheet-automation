@@ -101,7 +101,7 @@
     parts.sort((x, y) => x.gap - y.gap);
     return parts.length ? parts.map(p => p.text).join("; ") : "—";
   }
-  window.FB_LIVE_RCA = { rcaText, storeSourceNet, liKpi, channelBlock, storeBlock, hourSelect, placeAfterAm, hourSel: c => hourSel(c),
+  window.FB_LIVE_RCA = { rcaText, storeSourceNet, liKpi, channelBlock, storeBlock, cityBlock, hourSelect, placeAfterAm, hourSel: c => hourSel(c),
     setHour: h => { LIVE_HOUR = h; }, getHour: () => LIVE_HOUR };
   // The KPI cards on top of the Live tab: net, orders, average order and discount, against last week's same hours.
   function liKpi(t, l, mt, ml) {
@@ -180,6 +180,35 @@
       `<p class="sub">Each store's net against last week's same hours, with its area manager. Zero sales is shown in red.</p>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Area manager</th><th>Today net</th><th>Last week net</th>` +
       `<th>Growth</th><th>Today</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+  }
+  // City performance (Live tab): the stores of each city, today's net against last week's, for the chosen hours. A store's city
+  // comes from FB_CITY (the city file); a store not in it is grouped as Unmapped.
+  function cityBlock(day, cut, hs) {
+    const cur = new Map(), prev = new Map();
+    for (const r of chosenRows(day, cut, hs)) cur.set(r[1], (cur.get(r[1]) || 0) + r[8]);
+    for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[1], (prev.get(r[1]) || 0) + r[8]);
+    const cityOfStore = name => (window.FB_CITY && FB_CITY.cityOf ? FB_CITY.cityOf(name) : "Unmapped");
+    const byCity = new Map();
+    for (const st of M.stores || []) {
+      const now = cur.get(st.i) || 0, base = prev.get(st.i) || 0;
+      if (!now && !base) continue;
+      const city = cityOfStore(st.name);
+      const c = byCity.get(city) || { name: city, now: 0, base: 0, selling: 0, stores: 0 };
+      c.now += now; c.base += base; c.stores += 1;
+      if (now > 0) c.selling += 1;
+      byCity.set(city, c);
+    }
+    const rows = [...byCity.values()].sort((a, b) => b.now - a.now);
+    const loaded = !!(window.FB_CITY && FB_CITY.state && FB_CITY.state() && FB_CITY.state().map);
+    const what = hs === null ? "all hours so far" : clk(9 + hs);
+    const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${x.selling} of ${x.stores}</td><td>${liRs(x.now)}</td>` +
+      `<td>${liRs(x.base)}</td><td>${liSigned(x.now - x.base)}</td><td>${liG(liGrowth(x.now, x.base))}</td></tr>`).join("");
+    const note = loaded ? "" : `<p class="sub">The city file has not loaded yet, so the stores show as Unmapped.</p>`;
+    return `<section class="block"><h2>City performance, ${what}</h2>` +
+      `<p class="sub">Stores with sales in each city, against last week's same hours. Biggest first.</p>${note}` +
+      `<div class="scroll"><table class="tbl"><thead><tr><th>City</th><th>Stores selling</th><th>Today net</th>` +
+      `<th>Last week net</th><th>Change</th><th>Growth</th></tr></thead><tbody>` +
+      `${body || '<tr><td colspan="6">No sales in these hours.</td></tr>'}</tbody></table></div></section>`;
   }
   // The store performance goes directly after the By area manager section of the Live tab.
   function placeAfterAm(html, block) {
@@ -269,6 +298,6 @@
     const clock = liveClock();
     if (!clock.active || clock.cut === 0) return base;
     const hs = hourSel(clock.cut);
-    return liView(M.live_day, clock.cut) + placeAfterAm(base, storeBlock(M.live_day, clock.cut, hs));
+    return liView(M.live_day, clock.cut) + placeAfterAm(base, storeBlock(M.live_day, clock.cut, hs) + cityBlock(M.live_day, clock.cut, hs));
   };
 })();
