@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 02:39 PM IST",
+  "syncedAt": "30-Dec-2026 03:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "1-2PM",
+  "latestHourSlot": "2-3PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 13,
-    "Hour_Slot": "1-2PM",
-    "Region": "Kerela",
-    "AM": "Anirudh",
-    "Store_Name": "Ravipuram",
-    "Orders": 7,
-    "Sales_Curr": 2595.02,
-    "Sales_1Y_Ago": 2070.82,
-    "Sales_2Y_Ago": 951.0,
+    "BusinessHour": 14,
+    "Hour_Slot": "2-3PM",
+    "Region": "TN",
+    "AM": "Akash",
+    "Store_Name": "Race Course Road",
+    "Orders": 10,
+    "Sales_Curr": 4687.02,
+    "Sales_1Y_Ago": 2428.01,
+    "Sales_2Y_Ago": 3160.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 02:39 PM IST"
+    "Synced_At": "30-Dec-2026 03:09 PM IST"
   },
-  "rowsCount": 1731
+  "rowsCount": 1813
 }
