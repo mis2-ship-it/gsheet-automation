@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 01:39 PM IST",
+  "syncedAt": "30-Dec-2026 02:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "12-1PM",
+  "latestHourSlot": "1-2PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 12,
-    "Hour_Slot": "12-1PM",
+    "BusinessHour": 13,
+    "Hour_Slot": "1-2PM",
     "Region": "Kerela",
     "AM": "Anirudh",
-    "Store_Name": "Thiruvalla",
+    "Store_Name": "Ravipuram",
     "Orders": 7,
-    "Sales_Curr": 3056.64,
-    "Sales_1Y_Ago": 1039.0,
-    "Sales_2Y_Ago": 1923.0,
+    "Sales_Curr": 2595.02,
+    "Sales_1Y_Ago": 2070.82,
+    "Sales_2Y_Ago": 951.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 01:39 PM IST"
+    "Synced_At": "30-Dec-2026 02:09 PM IST"
   },
-  "rowsCount": 1650
+  "rowsCount": 1731
 }
