@@ -1,5 +1,5 @@
 {
-  "syncedAt": "31-Dec-2026 01:09 AM IST",
+  "syncedAt": "31-Dec-2026 01:39 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
@@ -11,15 +11,15 @@
     "BusinessHour": 25,
     "Hour_Slot": "1-2AM",
     "Region": "TN",
-    "AM": "Krishna Kumar",
-    "Store_Name": "Zamin Pallavaram",
-    "Orders": 1,
-    "Sales_Curr": 1204.0,
-    "Sales_1Y_Ago": 0.0,
-    "Sales_2Y_Ago": 249.0,
+    "AM": "Kamlesh",
+    "Store_Name": "Velachery",
+    "Orders": 5,
+    "Sales_Curr": 2552.5,
+    "Sales_1Y_Ago": 1086.01,
+    "Sales_2Y_Ago": 1633.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 01:09 AM IST"
+    "Synced_At": "31-Dec-2026 01:39 AM IST"
   },
-  "rowsCount": 2690
+  "rowsCount": 2694
 }
