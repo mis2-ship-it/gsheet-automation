@@ -145,46 +145,56 @@
   const chosenRows = (day, cut, hs) => (typeof HOURLY !== "undefined" && HOURLY ? HOURLY : []).filter(r =>
     r[0] === day && (hs === null ? r[7] < cut : r[7] === hs) && rcaPass(r));
   const chanName = k => (k === 0 ? "In store" : nameOf(5, k) || "Source " + k);
+  // Average order: net per order (paise in, rupees shown), with its change against last week, in brackets.
+  const aovText = (net, no, base, bo) => {
+    if (!no) return "—";
+    const a = net / no, b = bo ? base / bo : null;
+    return `${liRs(a)} ${b === null ? "" : liG(liGrowth(a, b))}`;
+  };
+  // Orders per store for the chosen hours (the orders column of the hourly rows).
+  const ordersBy = (day, cut, hs) => { const m = new Map(); for (const r of chosenRows(day, cut, hs)) m.set(r[1], (m.get(r[1]) || 0) + r[11]); return m; };
   // Channels: today's net against last week's, for the chosen hours. A dropped channel shows its change; a channel with no
   // sales today shows "No sales today".
   function channelBlock(day, cut, hs) {
-    const cur = new Map(), prev = new Map();
-    for (const r of chosenRows(day, cut, hs)) cur.set(r[5], (cur.get(r[5]) || 0) + r[8]);
-    for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[5], (prev.get(r[5]) || 0) + r[8]);
+    const cur = new Map(), prev = new Map(), curO = new Map(), prevO = new Map();
+    for (const r of chosenRows(day, cut, hs)) { cur.set(r[5], (cur.get(r[5]) || 0) + r[8]); curO.set(r[5], (curO.get(r[5]) || 0) + r[11]); }
+    for (const r of chosenRows(day - 7, cut, hs)) { prev.set(r[5], (prev.get(r[5]) || 0) + r[8]); prevO.set(r[5], (prevO.get(r[5]) || 0) + r[11]); }
     const rows = [...new Set([...cur.keys(), ...prev.keys()])].map(k => {
       const now = cur.get(k) || 0, base = prev.get(k) || 0, change = now - base;
       const status = now === 0 && base > 0 ? "No sales today" : change < 0 ? "Dropped" : change > 0 ? "Up" : "Flat";
       const colour = status === "Dropped" || status === "No sales today" ? "var(--down)" : "var(--up)";
-      return { name: chanName(k), now, base, change, status, colour };
+      return { name: chanName(k), now, base, change, status, colour, no: curO.get(k) || 0, bo: prevO.get(k) || 0 };
     }).sort((a, b) => a.change - b.change);
     const what = hs === null ? "all hours so far" : clk(9 + hs);
     const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${liRs(x.now)}</td><td>${liRs(x.base)}</td>` +
-      `<td>${liSigned(x.change)}</td><td>${liG(liGrowth(x.now, x.base))}</td><td style="color:${x.colour}">${x.status}</td></tr>`).join("");
+      `<td>${liSigned(x.change)}</td><td>${liG(liGrowth(x.now, x.base))}</td><td>${aovText(x.now, x.no, x.base, x.bo)}</td><td style="color:${x.colour}">${x.status}</td></tr>`).join("");
     return `<section class="block"><h2>Channels: which one dropped, ${what}</h2>` +
       `<p class="sub">Each channel's net today against last week's same hours. Worst first.</p>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>Channel</th><th>Today net</th><th>Last week net</th><th>Change</th>` +
-      `<th>Growth</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="6">No sales in these hours.</td></tr>'}</tbody></table></div></section>`;
+      `<th>Growth</th><th>AOV</th><th>Status</th></tr></thead><tbody>${body || '<tr><td colspan="6">No sales in these hours.</td></tr>'}</tbody></table></div></section>`;
   }
   // Stores: today's net against last week's, for the chosen hours, with each store's area manager. Biggest first.
   function storeBlock(day, cut, hs) {
     const cur = new Map(), prev = new Map();
+    const curO = ordersBy(day, cut, hs), prevO = ordersBy(day - 7, cut, hs);
     for (const r of chosenRows(day, cut, hs)) cur.set(r[1], (cur.get(r[1]) || 0) + r[8]);
     for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[1], (prev.get(r[1]) || 0) + r[8]);
     const amOf = st => (typeof st.a === "number" ? (M.ams || [])[st.a] : st.a) || "No area manager";
-    const rows = (M.stores || []).map(st => ({ name: st.name, am: amOf(st), now: cur.get(st.i) || 0, base: prev.get(st.i) || 0 }))
+    const rows = (M.stores || []).map(st => ({ name: st.name, am: amOf(st), now: cur.get(st.i) || 0, base: prev.get(st.i) || 0, no: curO.get(st.i) || 0, bo: prevO.get(st.i) || 0 }))
       .filter(x => x.now || x.base).sort((a, b) => b.now - a.now);
     const what = hs === null ? "all hours so far" : clk(9 + hs);
     const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${escA(x.am)}</td><td>${liRs(x.now)}</td><td>${liRs(x.base)}</td>` +
-      `<td>${liG(liGrowth(x.now, x.base))}</td><td>${x.now === 0 ? '<span style="color:var(--down)">Zero sales</span>' : "Sold"}</td></tr>`).join("");
+      `<td>${liG(liGrowth(x.now, x.base))}</td><td>${aovText(x.now, x.no, x.base, x.bo)}</td><td>${x.now === 0 ? '<span style="color:var(--down)">Zero sales</span>' : "Sold"}</td></tr>`).join("");
     return `<section class="block"><h2>Store performance, ${what}</h2>` +
       `<p class="sub">Each store's net against last week's same hours, with its area manager. Zero sales is shown in red.</p>` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Area manager</th><th>Today net</th><th>Last week net</th>` +
-      `<th>Growth</th><th>Today</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
+      `<th>Growth</th><th>AOV</th><th>Today</th></tr></thead><tbody>${body}</tbody></table></div></section>`;
   }
   // City performance (Live tab): the stores of each city, today's net against last week's, for the chosen hours. A store's city
   // comes from FB_CITY (the city file); a store not in it is grouped as Unmapped.
   function cityBlock(day, cut, hs) {
     const cur = new Map(), prev = new Map();
+    const curO = ordersBy(day, cut, hs), prevO = ordersBy(day - 7, cut, hs);
     for (const r of chosenRows(day, cut, hs)) cur.set(r[1], (cur.get(r[1]) || 0) + r[8]);
     for (const r of chosenRows(day - 7, cut, hs)) prev.set(r[1], (prev.get(r[1]) || 0) + r[8]);
     const cityOfStore = name => (window.FB_CITY && FB_CITY.cityOf ? FB_CITY.cityOf(name) : "Unmapped");
@@ -193,8 +203,8 @@
       const now = cur.get(st.i) || 0, base = prev.get(st.i) || 0;
       if (!now && !base) continue;
       const city = cityOfStore(st.name);
-      const c = byCity.get(city) || { name: city, now: 0, base: 0, selling: 0, stores: 0 };
-      c.now += now; c.base += base; c.stores += 1;
+      const c = byCity.get(city) || { name: city, now: 0, base: 0, selling: 0, stores: 0, no: 0, bo: 0 };
+      c.now += now; c.base += base; c.stores += 1; c.no += curO.get(st.i) || 0; c.bo += prevO.get(st.i) || 0;
       if (now > 0) c.selling += 1;
       byCity.set(city, c);
     }
@@ -202,12 +212,12 @@
     const loaded = !!(window.FB_CITY && FB_CITY.state && FB_CITY.state() && FB_CITY.state().map);
     const what = hs === null ? "all hours so far" : clk(9 + hs);
     const body = rows.map(x => `<tr><td>${escA(x.name)}</td><td>${x.selling} of ${x.stores}</td><td>${liRs(x.now)}</td>` +
-      `<td>${liRs(x.base)}</td><td>${liSigned(x.now - x.base)}</td><td>${liG(liGrowth(x.now, x.base))}</td></tr>`).join("");
+      `<td>${liRs(x.base)}</td><td>${liSigned(x.now - x.base)}</td><td>${liG(liGrowth(x.now, x.base))}</td><td>${aovText(x.now, x.no, x.base, x.bo)}</td></tr>`).join("");
     const note = loaded ? "" : `<p class="sub">The city file has not loaded yet, so the stores show as Unmapped.</p>`;
     return `<section class="block"><h2>City performance, ${what}</h2>` +
       `<p class="sub">Stores with sales in each city, against last week's same hours. Biggest first.</p>${note}` +
       `<div class="scroll"><table class="tbl"><thead><tr><th>City</th><th>Stores selling</th><th>Today net</th>` +
-      `<th>Last week net</th><th>Change</th><th>Growth</th></tr></thead><tbody>` +
+      `<th>Last week net</th><th>Change</th><th>Growth</th><th>AOV</th></tr></thead><tbody>` +
       `${body || '<tr><td colspan="6">No sales in these hours.</td></tr>'}</tbody></table></div></section>`;
   }
   // The store performance goes directly after the By area manager section of the Live tab.
@@ -242,6 +252,7 @@
       .sort((x, y) => y.lw - x.lw) : [];
     const less = liRows(1, sa, sb).filter(r => r.net > 0 && r.lw > 0 && r.growth < 0).sort(byGrowthAsc);
     const rcaToday = storeSourceNet(day, cut), rcaLast = storeSourceNet(day - 7, cut);
+    const ordNow = ordersBy(day, cut, null), ordLast = ordersBy(day - 7, cut, null);
     const gb = dims.map(d => {
       const ranked = d.rows.filter(r => r.growth !== null && r.net > 0 && r.lw > 0).sort((a, b) => b.growth - a.growth);
       return { label: d.label, good: ranked.filter(r => r.growth > 0).slice(0, 2), bad: ranked.filter(r => r.growth < 0).slice(-2).reverse() };
@@ -277,9 +288,9 @@
         : `<p class="muted">${live ? "Every live store has sales in these hours." : "Store history is still loading."}</p>`);
     const lessPart = sec(`Stores doing less: ${less.length}`,
       "Stores with sales in both periods whose net is below last week's same hours. Worst first. The last column shows which channel fell, or had no sales.",
-      less.length ? tbl(["Store", "Area manager", "Today net", "Last week net", "Growth", "Gap", "Where it dropped (RCA)"],
+      less.length ? tbl(["Store", "Area manager", "Today net", "Last week net", "AOV", "Growth", "Gap", "Where it dropped (RCA)"],
         less.slice(0, 8).map(r => `<tr><td>${escA(r.name)}</td><td>${escA(storeAm(r.key))}</td><td>${liRs(r.net)}</td>` +
-          `<td>${liRs(r.lw)}</td><td>${liG(r.growth)}</td><td>${liSigned(r.gap)}</td>` +
+          `<td>${liRs(r.lw)}</td><td>${aovText(r.net, ordNow.get(r.key), r.lw, ordLast.get(r.key))}</td><td>${liG(r.growth)}</td><td>${liSigned(r.gap)}</td>` +
           `<td>${rcaText(r.key, rcaToday, rcaLast)}</td></tr>`).join(""))
         : `<p class="muted">No store is below last week in these hours.</p>`);
     const lowRows = dims.filter(d => d.label === "Source" || d.label === "Session")

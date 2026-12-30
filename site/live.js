@@ -29,6 +29,13 @@ function hourlyPass(r) {
   return true;
 }
 const blankA = () => ({ net: 0, gross: 0, disc: 0, orders: 0, netIn: 0 });
+// Average order: net per order, in rupees (net is in paise). With the change against the comparison, in brackets.
+const aovOfA = a => (a && a.orders ? a.net / a.orders : null);
+const aovCell = (cur, base) => {
+  const a = aovOfA(cur), b = aovOfA(base);
+  if (a === null) return "—";
+  return `${num(a / 100)} ${b === null ? "" : dlt(rel(a, b), "%", true)}`;
+};
 function addRow(a, r) {
   a.net += r[8]; a.gross += r[9]; a.disc += r[10]; a.orders += r[11];
   if (r[5] === 0) a.netIn += r[8];
@@ -187,11 +194,11 @@ function salesLiveView() {
       <td>${g === null ? "—" : dlt(g, "%", true)}</td>
       <td>${num(l2[h].net / 100)}</td>
       <td>${done && l2[h].net ? dlt(rel(today[h].net, l2[h].net), "%", true) : "—"}</td>
-      <td>${h >= cut ? num(fNet[h] / 100) + (now ? ' <span class="muted">rest of hour</span>' : "") : "—"}</td></tr>`);
+      <td>${h >= cut ? num(fNet[h] / 100) + (now ? ' <span class="muted">rest of hour</span>' : "") : "—"}</td><td>${done ? aovCell(today[h], lw[h]) : "—"}</td></tr>`);
   }
-  rows.push(`<tr class="tot"><td>Total</td><td>${num((tC.net + inProg.net) / 100)}</td><td>${num(lDay.net / 100)}</td><td></td><td>${num(l2Day.net / 100)}</td><td></td><td>${num(fNetSum / 100)}</td></tr>`);
+  rows.push(`<tr class="tot"><td>Total</td><td>${num((tC.net + inProg.net) / 100)}</td><td>${num(lDay.net / 100)}</td><td></td><td>${num(l2Day.net / 100)}</td><td></td><td>${num(fNetSum / 100)}</td><td>${aovCell({ net: tC.net + inProg.net, orders: tC.orders + inProg.orders }, lDay)}</td></tr>`);
   const table = `<div class="scroll"><table class="tbl">
-    <thead><tr><th>Hour</th><th>Today</th><th>Last week</th><th>Growth</th><th>L2W</th><th>L2W %</th><th>Forecast</th></tr></thead>
+    <thead><tr><th>Hour</th><th>Today</th><th>Last week</th><th>Growth</th><th>L2W</th><th>L2W %</th><th>Forecast</th><th>AOV</th></tr></thead>
     <tbody>${rows.join("")}</tbody></table></div>`;
 
   // Chart: today (solid), in-progress hour (lighter), forecast (pale), last week (dashed line)
@@ -236,12 +243,12 @@ function salesLiveView() {
       return `<tr class="${cls || ""}"><td>${name}</td><td>${num(cm.net)}</td><td>${num(pm.net)}</td>
         <td>${dlt(rel(cm.net, pm.net), "%", true)}</td>
         <td>${num(qm.net)}</td><td>${qm.net ? dlt(rel(cm.net, qm.net), "%", true) : "—"}</td><td>${cm.discPct.toFixed(1)}%</td><td>${pm.discPct.toFixed(1)}%</td>
-        <td>${dlt(pts(cm.discPct, pm.discPct), " pts", false)}</td></tr>`;
+        <td>${dlt(pts(cm.discPct, pm.discPct), " pts", false)}</td><td>${aovCell(c, p)}</td></tr>`;
     };
     const body = line("Total", tC, lC, l2C, "tot") + keysD.map(k => line(nameOf(pos, k), cur.get(k) || blankA(), prev.get(k) || blankA(), l2.get(k) || blankA())).join("");
     return `<section class="block"><h2>By ${title}</h2>
       <p class="sub">Revenue in ₹, 9 AM to ${hourName(cut)}. Brackets show change against last week, same hours.</p>
-      <div class="scroll"><table class="tbl"><thead><tr><th></th><th>Today Rev</th><th>LW Rev</th><th>Growth %</th><th>L2W Rev</th><th>L2W %</th><th>Today Dis %</th><th>LW Dis %</th><th>Dis Change %</th></tr></thead>
+      <div class="scroll"><table class="tbl"><thead><tr><th></th><th>Today Rev</th><th>LW Rev</th><th>Growth %</th><th>L2W Rev</th><th>L2W %</th><th>Today Dis %</th><th>LW Dis %</th><th>Dis Change %</th><th>AOV</th></tr></thead>
       <tbody>${body}</tbody></table></div></section>`;
   };
 
