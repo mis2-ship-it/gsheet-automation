@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 12:39 PM IST",
+  "syncedAt": "30-Dec-2026 01:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "11-12PM",
+  "latestHourSlot": "12-1PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 11,
-    "Hour_Slot": "11-12PM",
+    "BusinessHour": 12,
+    "Hour_Slot": "12-1PM",
     "Region": "Kerela",
     "AM": "Anirudh",
     "Store_Name": "Thiruvalla",
-    "Orders": 2,
-    "Sales_Curr": 1462.01,
-    "Sales_1Y_Ago": 329.0,
-    "Sales_2Y_Ago": 0.0,
+    "Orders": 7,
+    "Sales_Curr": 3056.64,
+    "Sales_1Y_Ago": 1039.0,
+    "Sales_2Y_Ago": 1923.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 12:39 PM IST"
+    "Synced_At": "30-Dec-2026 01:09 PM IST"
   },
-  "rowsCount": 1571
+  "rowsCount": 1650
 }
