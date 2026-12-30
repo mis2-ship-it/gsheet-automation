@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 08:39 PM IST",
+  "syncedAt": "30-Dec-2026 09:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "7-8PM",
+  "latestHourSlot": "8-9PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 19,
-    "Hour_Slot": "7-8PM",
-    "Region": "KA",
-    "AM": "Reazul",
-    "Store_Name": "Kolar- Highway Star",
-    "Orders": 3,
-    "Sales_Curr": 3790.4,
-    "Sales_1Y_Ago": 494.0,
-    "Sales_2Y_Ago": 3443.56,
+    "BusinessHour": 20,
+    "Hour_Slot": "8-9PM",
+    "Region": "TN",
+    "AM": "Akash",
+    "Store_Name": "Valsarvakkam",
+    "Orders": 25,
+    "Sales_Curr": 7019.72,
+    "Sales_1Y_Ago": 5866.24,
+    "Sales_2Y_Ago": 3272.7,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 08:39 PM IST"
+    "Synced_At": "30-Dec-2026 09:09 PM IST"
   },
-  "rowsCount": 2220
+  "rowsCount": 2302
 }
