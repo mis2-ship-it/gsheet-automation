@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 09:39 PM IST",
+  "syncedAt": "30-Dec-2026 10:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "8-9PM",
+  "latestHourSlot": "9-10PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 20,
-    "Hour_Slot": "8-9PM",
-    "Region": "TN",
-    "AM": "Akash",
-    "Store_Name": "Valsarvakkam",
-    "Orders": 25,
-    "Sales_Curr": 7019.72,
-    "Sales_1Y_Ago": 5866.24,
-    "Sales_2Y_Ago": 3272.7,
+    "BusinessHour": 21,
+    "Hour_Slot": "9-10PM",
+    "Region": "MH",
+    "AM": "Aditya",
+    "Store_Name": "Baner Road - Pune",
+    "Orders": 13,
+    "Sales_Curr": 5034.98,
+    "Sales_1Y_Ago": 5427.18,
+    "Sales_2Y_Ago": 4490.12,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 09:39 PM IST"
+    "Synced_At": "30-Dec-2026 10:09 PM IST"
   },
-  "rowsCount": 2302
+  "rowsCount": 2384
 }
