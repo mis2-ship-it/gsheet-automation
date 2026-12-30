@@ -1,5 +1,5 @@
 {
-  "syncedAt": "31-Dec-2026 12:09 AM IST",
+  "syncedAt": "31-Dec-2026 12:39 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
@@ -11,15 +11,15 @@
     "BusinessHour": 24,
     "Hour_Slot": "12-1AM",
     "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "HSR Layout",
-    "Orders": 6,
-    "Sales_Curr": 1554.64,
-    "Sales_1Y_Ago": 2057.75,
-    "Sales_2Y_Ago": 397.0,
+    "AM": "Dayal",
+    "Store_Name": "Tata Sherwood",
+    "Orders": 11,
+    "Sales_Curr": 2948.28,
+    "Sales_1Y_Ago": 119.32,
+    "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 12:09 AM IST"
+    "Synced_At": "31-Dec-2026 12:39 AM IST"
   },
-  "rowsCount": 2623
+  "rowsCount": 2625
 }
