@@ -1,25 +1,25 @@
 {
-  "syncedAt": "30-Dec-2026 06:39 PM IST",
+  "syncedAt": "30-Dec-2026 07:09 PM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "5-6PM",
+  "latestHourSlot": "6-7PM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 17,
-    "Hour_Slot": "5-6PM",
+    "BusinessHour": 18,
+    "Hour_Slot": "6-7PM",
     "Region": "TN",
     "AM": "Akash",
-    "Store_Name": "Race Course Road",
-    "Orders": 10,
-    "Sales_Curr": 2588.5,
-    "Sales_1Y_Ago": 1912.0,
-    "Sales_2Y_Ago": 1020.0,
+    "Store_Name": "Annanagar",
+    "Orders": 12,
+    "Sales_Curr": 4116.01,
+    "Sales_1Y_Ago": 477.0,
+    "Sales_2Y_Ago": 2085.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "30-Dec-2026 06:39 PM IST"
+    "Synced_At": "30-Dec-2026 07:09 PM IST"
   },
-  "rowsCount": 2056
+  "rowsCount": 2138
 }
