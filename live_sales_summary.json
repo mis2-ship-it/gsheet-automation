@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 01:39 AM IST",
+  "syncedAt": "31-Dec-2026 02:09 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "1-2AM",
+  "latestHourSlot": "2-3AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 25,
-    "Hour_Slot": "1-2AM",
-    "Region": "TN",
-    "AM": "Kamlesh",
-    "Store_Name": "Velachery",
-    "Orders": 5,
-    "Sales_Curr": 2552.5,
-    "Sales_1Y_Ago": 1086.01,
-    "Sales_2Y_Ago": 1633.0,
+    "BusinessHour": 26,
+    "Hour_Slot": "2-3AM",
+    "Region": "KA",
+    "AM": "Reazul",
+    "Store_Name": "Kammanhalli",
+    "Orders": 2,
+    "Sales_Curr": 840.01,
+    "Sales_1Y_Ago": 909.34,
+    "Sales_2Y_Ago": 327.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 01:39 AM IST"
+    "Synced_At": "31-Dec-2026 02:09 AM IST"
   },
-  "rowsCount": 2694
+  "rowsCount": 2750
 }
