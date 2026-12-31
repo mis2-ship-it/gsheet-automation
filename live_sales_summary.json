@@ -1,25 +1,30 @@
 {
-  "syncedAt": "31-Dec-2026 06:39 PM IST",
+  "syncedAt": "31-Dec-2026 07:09 PM IST",
   "businessDate": "2026-12-31",
+  "lwDate": "2026-12-24",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "5-6PM",
+  "cutoffBH": 18,
+  "latestHourSlot": "6-7PM",
   "topStore": {
     "Date": "2026-12-31",
     "Month": "Dec-2026",
-    "BusinessHour": 17,
-    "Hour_Slot": "5-6PM",
-    "Region": "TN",
-    "AM": "Akash",
-    "Store_Name": "Race Course Road",
+    "BusinessHour": 18,
+    "Hour_Slot": "6-7PM",
+    "Region": "KA",
+    "AM": "Vasanth",
+    "Store_Name": "Lubov Store",
     "Orders": 10,
-    "Sales_Curr": 3184.0,
-    "Sales_1Y_Ago": 1912.0,
-    "Sales_2Y_Ago": 1562.0,
+    "Sales_Curr": 13330.13,
+    "Sales_LW": 5111.68,
+    "Sales_1Y_Ago": 5651.79,
+    "Sales_2Y_Ago": 2853.46,
+    "Ref_LW_Date": "2026-12-24",
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "31-Dec-2026 06:39 PM IST"
+    "Cutoff_BH": 18,
+    "Synced_At": "31-Dec-2026 07:09 PM IST"
   },
-  "rowsCount": 3481
+  "rowsCount": 728
 }
