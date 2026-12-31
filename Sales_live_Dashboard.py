@@ -347,53 +347,6 @@ full_arch = upsert_by_dates("Hourly_History_Archive", piv, max_days=None, max_ro
 fast_df = upsert_by_dates("Hourly_Dashboard_Fast", piv, max_days=14, max_rows=10000)
 dim_arch = upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
 
-# ---------------- ANNOUNCEMENT MAIL (ONLY TO mis2@frozenbottle.in) ---------------- #
-
-def pct_diff(curr, base):
-    return ((curr - base) / abs(base) * 100.0) if base else (100.0 if curr > 0 else 0.0)
-
-def send_announcement_mail_to_owner():
-    email_user = os.environ.get("EMAIL_USER")
-    email_pass = os.environ.get("EMAIL_PASS")
-    if not email_user or not email_pass:
-        print("⚠️ EMAIL_USER/EMAIL_PASS missing; skipping announcement mail")
-        return
-
-    latest_rows = piv[piv["BusinessHour"] == piv["BusinessHour"].max()].copy()
-    if latest_rows.empty:
-        return
-
-    slot_txt = latest_rows["Hour_Slot"].iloc[0]
-    top_store = latest_rows.sort_values("Sales_Curr", ascending=False).iloc[0]
-    reg_grp = latest_rows.groupby("Region", as_index=False)[["Sales_Curr", "Sales_1Y_Ago", "Sales_2Y_Ago"]].sum().sort_values("Sales_Curr", ascending=False)
-    am_grp = latest_rows.groupby("AM", as_index=False)[["Sales_Curr", "Sales_1Y_Ago", "Sales_2Y_Ago"]].sum().sort_values("Sales_Curr", ascending=False)
-
-    top_reg = reg_grp.iloc[0]
-    top_am = am_grp.iloc[0]
-
-    body = f"""
-    <div style="font-family:Arial;padding:16px;background:#0f172a;color:#f8fafc;border-radius:10px">
-      <h2 style="margin:0 0 8px;color:#34d399">🏆 Hourly Live Winner Announcement ({html.escape(slot_txt)})</h2>
-      <p style="margin:0 0 12px;color:#cbd5e1"><b>Date:</b> {today_str} | <b>Synced:</b> {synced_str} | <b>Ref:</b> {ref_1y_str} &amp; {ref_2y_str}</p>
-      <p style="font-size:15px"><b>🏪 #1 Store:</b> {html.escape(str(top_store['Store_Name']))} — <b>₹{top_store['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_2Y_Ago']):+.1f}%)</p>
-      <p style="font-size:15px"><b>🌍 #1 Region:</b> {html.escape(str(top_reg['Region']))} — <b>₹{top_reg['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_reg['Sales_Curr'], top_reg['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_reg['Sales_Curr'], top_reg['Sales_2Y_Ago']):+.1f}%)</p>
-      <p style="font-size:15px"><b>👤 #1 AM:</b> {html.escape(str(top_am['AM']))} — <b>₹{top_am['Sales_Curr']:,.0f}</b> (vs 1Y: {pct_diff(top_am['Sales_Curr'], top_am['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_am['Sales_Curr'], top_am['Sales_2Y_Ago']):+.1f}%)</p>
-    </div>
-    """
-
-    msg = MIMEMultipart("alternative")
-    msg["From"] = email_user
-    msg["To"] = MAIL_TO_ONLY
-    msg["Subject"] = f"🏆 Live Hourly Winner ({slot_txt}) - {today_str}"
-    msg.attach(MIMEText(body, "html", "utf-8"))
-
-    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as srv:
-        srv.starttls()
-        srv.login(email_user, email_pass)
-        srv.sendmail(email_user, [MAIL_TO_ONLY], msg.as_string())
-    print(f"📩 Announcement mail sent ONLY to {MAIL_TO_ONLY}")
-
-send_announcement_mail_to_owner()
 
 # ---------------- FAST JSON EXPORT ---------------- #
 
