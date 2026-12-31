@@ -77,6 +77,7 @@ def get_yoy_dates(b_day):
 
 business_day = get_business_day(now)
 today_str = business_day.strftime("%Y-%m-%d")
+lw_str = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
 month_str = business_day.strftime("%b-%Y")
 ref_1y_str, ref_2y_str = get_yoy_dates(business_day)
 synced_str = now.strftime("%d-%b-%Y %I:%M %p IST")
@@ -84,7 +85,7 @@ synced_str = now.strftime("%d-%b-%Y %I:%M %p IST")
 current_hour = now.hour
 cutoff_hour = current_hour + 24 if current_hour < 8 else current_hour - 1
 
-print(f"📅 Business Day: {today_str} | 1Y: {ref_1y_str} | 2Y: {ref_2y_str} | Cutoff BH: {cutoff_hour}")
+print(f"📅 Business Day: {today_str} | LW: {lw_str} | 1Y: {ref_1y_str} | 2Y: {ref_2y_str} | Cutoff BH: {cutoff_hour}")
 
 # ---------------- RISTA FETCH ---------------- #
 
@@ -135,6 +136,7 @@ if today_raw.empty:
     print("❌ No today Rista data")
     exit()
 
+lw_raw = fetch_day_parallel(lw_str)
 y1_raw = fetch_day_parallel(ref_1y_str)
 y2_raw = fetch_day_parallel(ref_2y_str)
 
@@ -213,7 +215,6 @@ def clean_base_frame(df, tag, apply_cutoff=True):
     out["Store/Kitchen"] = out["branchName"].map(store_kitchen_map).fillna("STORE")
     out["AM"] = out["branchName"].apply(resolve_am_name)
 
-    # Closed orders + Offline restricted to STORE model
     is_off = out["Source Group"].str.lower().isin({"offline", "in store", "instore"})
     is_store = out["Store/Kitchen"].str.upper() == "STORE"
     out = out[(out["status"] == "Closed") & (~is_off | is_store)].copy()
@@ -225,19 +226,21 @@ def clean_base_frame(df, tag, apply_cutoff=True):
     out["Yr"] = tag
     return out
 
-# 1. Incentive Planner Data (COCO only, till cutoff hour)
+# 1. Incentive Planner Data (COCO only, till cutoff hour, including Last Week)
 t_coco = clean_base_frame(today_raw, "CURR", apply_cutoff=True)
 t_coco = t_coco[t_coco["Store Type"] == "COCO"].copy()
+lw_coco = clean_base_frame(lw_raw, "LW", apply_cutoff=True)
+lw_coco = lw_coco[lw_coco["Store Type"] == "COCO"].copy()
 y1_coco = clean_base_frame(y1_raw, "Y1", apply_cutoff=True)
 y1_coco = y1_coco[y1_coco["Store Type"] == "COCO"].copy()
 y2_coco = clean_base_frame(y2_raw, "Y2", apply_cutoff=True)
 y2_coco = y2_coco[y2_coco["Store Type"] == "COCO"].copy()
 
-combined = pd.concat([t_coco, y1_coco, y2_coco], ignore_index=True)
+combined = pd.concat([t_coco, lw_coco, y1_coco, y2_coco], ignore_index=True)
 grp_cols = ["BusinessHour", "Hour_Slot", "Region", "AM", "branchName"]
 
 piv = combined.pivot_table(index=grp_cols, columns="Yr", values="Net Sales", aggfunc="sum", fill_value=0.0).reset_index()
-for col in ["CURR", "Y1", "Y2"]:
+for col in ["CURR", "LW", "Y1", "Y2"]:
     if col not in piv.columns:
         piv[col] = 0.0
 
@@ -247,24 +250,27 @@ piv["Orders"] = piv["Orders"].astype(int)
 
 piv.insert(0, "Date", today_str)
 piv.insert(1, "Month", month_str)
+piv["Ref_LW_Date"] = lw_str
 piv["Ref_1Y_Date"] = ref_1y_str
 piv["Ref_2Y_Date"] = ref_2y_str
+piv["Cutoff_BH"] = cutoff_hour
 piv["Synced_At"] = synced_str
 piv = piv.rename(columns={
     "branchName": "Store_Name",
     "CURR": "Sales_Curr",
+    "LW": "Sales_LW",
     "Y1": "Sales_1Y_Ago",
     "Y2": "Sales_2Y_Ago"
 })
 
 cols = [
     "Date", "Month", "BusinessHour", "Hour_Slot", "Region", "AM", "Store_Name",
-    "Orders", "Sales_Curr", "Sales_1Y_Ago", "Sales_2Y_Ago",
-    "Ref_1Y_Date", "Ref_2Y_Date", "Synced_At"
+    "Orders", "Sales_Curr", "Sales_LW", "Sales_1Y_Ago", "Sales_2Y_Ago",
+    "Ref_LW_Date", "Ref_1Y_Date", "Ref_2Y_Date", "Cutoff_BH", "Synced_At"
 ]
 piv = piv[cols].round(2)
 
-# 2. Granular Multi-Dimension Comparison Feed (All Store Types, Brands, Cities, Sources, Full Hours 8..28)
+# 2. Granular Multi-Dimension Comparison Feed
 def build_dim_hourly_rows(raw_df, date_label):
     df = clean_base_frame(raw_df, "DIM", apply_cutoff=False)
     if df.empty:
@@ -289,39 +295,33 @@ def build_dim_hourly_rows(raw_df, date_label):
     return agg.round(2)
 
 dim_today = build_dim_hourly_rows(today_raw, today_str)
+dim_lw = build_dim_hourly_rows(lw_raw, lw_str)
 dim_y1 = build_dim_hourly_rows(y1_raw, ref_1y_str)
 dim_y2 = build_dim_hourly_rows(y2_raw, ref_2y_str)
 
-# Optional extra comparison dates + one-time backfill via BACKFILL_DATES="YYYY-MM-DD,YYYY-MM-DD"
-extra_dates = [
-    (business_day - timedelta(days=1)).strftime("%Y-%m-%d"),
-    (business_day - timedelta(days=7)).strftime("%Y-%m-%d"),
-]
+extra_dates = [(business_day - timedelta(days=1)).strftime("%Y-%m-%d")]
 env_backfill = os.environ.get("BACKFILL_DATES", "")
 if env_backfill.strip():
     extra_dates.extend([d.strip() for d in env_backfill.split(",") if d.strip()])
 
-dim_frames = [dim_today, dim_y1, dim_y2]
+dim_frames = [dim_today, dim_lw, dim_y1, dim_y2]
 for d_str in sorted(set(extra_dates)):
-    if d_str not in {today_str, ref_1y_str, ref_2y_str}:
+    if d_str not in {today_str, lw_str, ref_1y_str, ref_2y_str}:
         d_raw = fetch_day_parallel(d_str)
         d_dim = build_dim_hourly_rows(d_raw, d_str)
         if not d_dim.empty:
             dim_frames.append(d_dim)
 
 dim_combined = pd.concat(dim_frames, ignore_index=True)
-
 print("DIM dates to upsert:", sorted(dim_combined["Date"].unique()) if not dim_combined.empty else "EMPTY")
 
 # ---------------- FAST SHEET UPSERT ---------------- #
-
-
 
 def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=100000):
     try:
         ws = spreadsheet.worksheet(tab_name)
     except Exception:
-        ws = spreadsheet.add_worksheet(title=tab_name, rows=str(max_rows), cols="18")
+        ws = spreadsheet.add_worksheet(title=tab_name, rows=str(max_rows), cols="20")
 
     if new_df.empty:
         return pd.DataFrame()
@@ -351,6 +351,53 @@ full_arch = upsert_by_dates("Hourly_History_Archive", piv, max_days=None, max_ro
 fast_df = upsert_by_dates("Hourly_Dashboard_Fast", piv, max_days=14, max_rows=10000)
 dim_arch = upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
 
+# ---------------- ANNOUNCEMENT MAIL (ONLY TO mis2@frozenbottle.in) ---------------- #
+
+def pct_diff(curr, base):
+    return ((curr - base) / abs(base) * 100.0) if base else (100.0 if curr > 0 else 0.0)
+
+def send_announcement_mail_to_owner():
+    email_user = os.environ.get("EMAIL_USER")
+    email_pass = os.environ.get("EMAIL_PASS")
+    if not email_user or not email_pass:
+        print("⚠️ EMAIL_USER/EMAIL_PASS missing; skipping announcement mail")
+        return
+
+    latest_rows = piv[piv["BusinessHour"] == piv["BusinessHour"].max()].copy()
+    if latest_rows.empty:
+        return
+
+    slot_txt = latest_rows["Hour_Slot"].iloc[0]
+    top_store = latest_rows.sort_values("Sales_Curr", ascending=False).iloc[0]
+    reg_grp = latest_rows.groupby("Region", as_index=False)[["Sales_Curr", "Sales_LW", "Sales_1Y_Ago", "Sales_2Y_Ago"]].sum().sort_values("Sales_Curr", ascending=False)
+    am_grp = latest_rows.groupby("AM", as_index=False)[["Sales_Curr", "Sales_LW", "Sales_1Y_Ago", "Sales_2Y_Ago"]].sum().sort_values("Sales_Curr", ascending=False)
+
+    top_reg = reg_grp.iloc[0]
+    top_am = am_grp.iloc[0]
+
+    body = f"""
+    <div style="font-family:Arial;padding:16px;background:#0f172a;color:#f8fafc;border-radius:10px">
+      <h2 style="margin:0 0 8px;color:#34d399">🏆 Hourly Live Winner Announcement ({html.escape(slot_txt)})</h2>
+      <p style="margin:0 0 12px;color:#cbd5e1"><b>Date:</b> {today_str} | <b>Synced:</b> {synced_str} | <b>LW:</b> {lw_str} | <b>Ref:</b> {ref_1y_str} &amp; {ref_2y_str}</p>
+      <p style="font-size:15px"><b>🏪 #1 Store:</b> {html.escape(str(top_store['Store_Name']))} — <b>₹{top_store['Sales_Curr']:,.0f}</b> (vs LW: {pct_diff(top_store['Sales_Curr'], top_store['Sales_LW']):+.1f}%, vs 1Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_2Y_Ago']):+.1f}%)</p>
+      <p style="font-size:15px"><b>🌍 #1 Region:</b> {html.escape(str(top_reg['Region']))} — <b>₹{top_reg['Sales_Curr']:,.0f}</b></p>
+      <p style="font-size:15px"><b>👤 #1 AM:</b> {html.escape(str(top_am['AM']))} — <b>₹{top_am['Sales_Curr']:,.0f}</b></p>
+    </div>
+    """
+
+    msg = MIMEMultipart("alternative")
+    msg["From"] = email_user
+    msg["To"] = MAIL_TO_ONLY
+    msg["Subject"] = f"🏆 Live Hourly Winner ({slot_txt}) - {today_str}"
+    msg.attach(MIMEText(body, "html", "utf-8"))
+
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as srv:
+        srv.starttls()
+        srv.login(email_user, email_pass)
+        srv.sendmail(email_user, [MAIL_TO_ONLY], msg.as_string())
+    print(f"📩 Announcement mail sent ONLY to {MAIL_TO_ONLY}")
+
+send_announcement_mail_to_owner()
 
 # ---------------- FAST JSON EXPORT ---------------- #
 
@@ -361,9 +408,11 @@ top_s = latest_slot_rows.sort_values("Sales_Curr", ascending=False).iloc[0].to_d
 payload = {
     "syncedAt": synced_str,
     "businessDate": today_str,
+    "lwDate": lw_str,
     "month": month_str,
     "ref1Y": ref_1y_str,
     "ref2Y": ref_2y_str,
+    "cutoffBH": cutoff_hour,
     "latestHourSlot": top_s.get("Hour_Slot", ""),
     "topStore": top_s,
     "rowsCount": len(fast_df)
