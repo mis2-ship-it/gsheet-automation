@@ -1,5 +1,5 @@
 {
-  "syncedAt": "01-Jan-2027 02:09 AM IST",
+  "syncedAt": "01-Jan-2027 02:39 AM IST",
   "businessDate": "2026-12-31",
   "lwDate": "2026-12-24",
   "month": "Dec-2026",
@@ -12,19 +12,19 @@
     "Month": "Dec-2026",
     "BusinessHour": 26,
     "Hour_Slot": "2-3AM",
-    "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "HSR Layout",
-    "Orders": 6,
-    "Sales_Curr": 2222.45,
-    "Sales_LW": 1074.29,
-    "Sales_1Y_Ago": 4036.85,
-    "Sales_2Y_Ago": 3084.0,
+    "Region": "MH",
+    "AM": "Anju Bharati",
+    "Store_Name": "Byculla",
+    "Orders": 14,
+    "Sales_Curr": 4327.51,
+    "Sales_LW": 2643.92,
+    "Sales_1Y_Ago": 1020.32,
+    "Sales_2Y_Ago": 259.0,
     "Ref_LW_Date": "2026-12-24",
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
     "Cutoff_BH": 26,
-    "Synced_At": "01-Jan-2027 02:09 AM IST"
+    "Synced_At": "01-Jan-2027 02:39 AM IST"
   },
-  "rowsCount": 1353
+  "rowsCount": 1358
 }
