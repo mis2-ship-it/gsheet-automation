@@ -1,11 +1,11 @@
 {
-  "syncedAt": "01-Jan-2027 04:39 AM IST",
+  "syncedAt": "01-Jan-2027 05:09 AM IST",
   "businessDate": "2026-12-31",
   "lwDate": "2026-12-24",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "cutoffBH": 28,
+  "cutoffBH": 29,
   "latestHourSlot": "4-5AM",
   "topStore": {
     "Date": "2026-12-31",
@@ -13,18 +13,18 @@
     "BusinessHour": 28,
     "Hour_Slot": "4-5AM",
     "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "HSR Layout",
-    "Orders": 8,
-    "Sales_Curr": 2572.95,
+    "AM": "Reazul",
+    "Store_Name": "Bel Road",
+    "Orders": 7,
+    "Sales_Curr": 3429.0,
     "Sales_LW": 0.0,
     "Sales_1Y_Ago": 0.0,
-    "Sales_2Y_Ago": 159.0,
+    "Sales_2Y_Ago": 0.0,
     "Ref_LW_Date": "2026-12-24",
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
-    "Cutoff_BH": 28,
-    "Synced_At": "01-Jan-2027 04:39 AM IST"
+    "Cutoff_BH": 29,
+    "Synced_At": "01-Jan-2027 05:09 AM IST"
   },
-  "rowsCount": 1453
+  "rowsCount": 1459
 }
