@@ -1,7 +1,6 @@
 name: Rista Live Sales Dashboard
 
 on:
-
   workflow_dispatch:
 
 permissions:
