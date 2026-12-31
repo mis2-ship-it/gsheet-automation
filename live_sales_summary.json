@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 02:39 PM IST",
+  "syncedAt": "31-Dec-2026 03:09 PM IST",
   "businessDate": "2026-12-31",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "1-2PM",
+  "latestHourSlot": "2-3PM",
   "topStore": {
     "Date": "2026-12-31",
     "Month": "Dec-2026",
-    "BusinessHour": 13,
-    "Hour_Slot": "1-2PM",
-    "Region": "TN",
-    "AM": "Akash",
-    "Store_Name": "Valsarvakkam",
-    "Orders": 23,
-    "Sales_Curr": 5770.75,
-    "Sales_1Y_Ago": 3616.84,
-    "Sales_2Y_Ago": 178.0,
+    "BusinessHour": 14,
+    "Hour_Slot": "2-3PM",
+    "Region": "KA",
+    "AM": "Vasanth",
+    "Store_Name": "Lubov Store",
+    "Orders": 7,
+    "Sales_Curr": 6114.41,
+    "Sales_1Y_Ago": 2376.3,
+    "Sales_2Y_Ago": 8815.87,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "31-Dec-2026 02:39 PM IST"
+    "Synced_At": "31-Dec-2026 03:09 PM IST"
   },
-  "rowsCount": 3153
+  "rowsCount": 3235
 }
