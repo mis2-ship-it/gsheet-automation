@@ -1,30 +1,30 @@
 {
-  "syncedAt": "31-Dec-2026 08:39 PM IST",
+  "syncedAt": "31-Dec-2026 09:09 PM IST",
   "businessDate": "2026-12-31",
   "lwDate": "2026-12-24",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "cutoffBH": 19,
-  "latestHourSlot": "7-8PM",
+  "cutoffBH": 20,
+  "latestHourSlot": "8-9PM",
   "topStore": {
     "Date": "2026-12-31",
     "Month": "Dec-2026",
-    "BusinessHour": 19,
-    "Hour_Slot": "7-8PM",
+    "BusinessHour": 20,
+    "Hour_Slot": "8-9PM",
     "Region": "KA",
     "AM": "Vasanth",
     "Store_Name": "Lubov Store",
-    "Orders": 14,
-    "Sales_Curr": 8788.22,
-    "Sales_LW": 929.1,
-    "Sales_1Y_Ago": 10532.61,
-    "Sales_2Y_Ago": 1350.81,
+    "Orders": 11,
+    "Sales_Curr": 7717.81,
+    "Sales_LW": 1231.1,
+    "Sales_1Y_Ago": 7418.15,
+    "Sales_2Y_Ago": 2757.52,
     "Ref_LW_Date": "2026-12-24",
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
-    "Cutoff_BH": 19,
-    "Synced_At": "31-Dec-2026 08:39 PM IST"
+    "Cutoff_BH": 20,
+    "Synced_At": "31-Dec-2026 09:09 PM IST"
   },
-  "rowsCount": 810
+  "rowsCount": 892
 }
