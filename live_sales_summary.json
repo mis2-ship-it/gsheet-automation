@@ -1,5 +1,5 @@
 {
-  "syncedAt": "01-Jan-2027 12:09 AM IST",
+  "syncedAt": "01-Jan-2027 12:39 AM IST",
   "businessDate": "2026-12-31",
   "lwDate": "2026-12-24",
   "month": "Dec-2026",
@@ -12,19 +12,19 @@
     "Month": "Dec-2026",
     "BusinessHour": 24,
     "Hour_Slot": "12-1AM",
-    "Region": "KA",
-    "AM": "Dayal",
-    "Store_Name": "Tata Sherwood",
-    "Orders": 3,
-    "Sales_Curr": 1221.0,
-    "Sales_LW": 2058.24,
-    "Sales_1Y_Ago": 119.32,
-    "Sales_2Y_Ago": 3925.7,
+    "Region": "TN",
+    "AM": "Akash",
+    "Store_Name": "Valsarvakkam",
+    "Orders": 17,
+    "Sales_Curr": 5724.0,
+    "Sales_LW": 2517.2,
+    "Sales_1Y_Ago": 2372.0,
+    "Sales_2Y_Ago": 3852.5,
     "Ref_LW_Date": "2026-12-24",
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
     "Cutoff_BH": 24,
-    "Synced_At": "01-Jan-2027 12:09 AM IST"
+    "Synced_At": "01-Jan-2027 12:39 AM IST"
   },
   "rowsCount": 1216
 }
