@@ -1,25 +1,10 @@
 {
-  "syncedAt": "31-Dec-2026 07:39 AM IST",
+  "syncedAt": "31-Dec-2026 08:09 AM IST",
   "businessDate": "2026-12-31",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "4-5AM",
-  "topStore": {
-    "Date": "2026-12-31",
-    "Month": "Dec-2026",
-    "BusinessHour": 28,
-    "Hour_Slot": "4-5AM",
-    "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "BTM Layout",
-    "Orders": 0,
-    "Sales_Curr": 0.0,
-    "Sales_1Y_Ago": 6719.0,
-    "Sales_2Y_Ago": 0.0,
-    "Ref_1Y_Date": "2025-12-31",
-    "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "31-Dec-2026 07:39 AM IST"
-  },
-  "rowsCount": 4119
+  "latestHourSlot": "",
+  "topStore": {},
+  "rowsCount": 0
 }
