@@ -1,10 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 09:39 AM IST",
+  "syncedAt": "31-Dec-2026 10:09 AM IST",
   "businessDate": "2026-12-31",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "",
-  "topStore": {},
-  "rowsCount": 0
+  "latestHourSlot": "9-10AM",
+  "topStore": {
+    "Date": "2026-12-31",
+    "Month": "Dec-2026",
+    "BusinessHour": 9,
+    "Hour_Slot": "9-10AM",
+    "Region": "TN",
+    "AM": "Krishna Kumar",
+    "Store_Name": "Nungambakkam - CK",
+    "Orders": 3,
+    "Sales_Curr": 788.01,
+    "Sales_1Y_Ago": 0.0,
+    "Sales_2Y_Ago": 0.0,
+    "Ref_1Y_Date": "2025-12-31",
+    "Ref_2Y_Date": "2024-12-31",
+    "Synced_At": "31-Dec-2026 10:09 AM IST"
+  },
+  "rowsCount": 2865
 }
