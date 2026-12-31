@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 05:09 AM IST",
+  "syncedAt": "31-Dec-2026 05:39 AM IST",
   "businessDate": "2026-12-30",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2025-01-01",
-  "latestHourSlot": "4-5AM",
+  "latestHourSlot": "5-6AM",
   "topStore": {
     "Date": "2026-12-30",
     "Month": "Dec-2026",
-    "BusinessHour": 28,
-    "Hour_Slot": "4-5AM",
-    "Region": "KA",
-    "AM": "Kamrul",
-    "Store_Name": "BTM Layout",
-    "Orders": 7,
-    "Sales_Curr": 1934.29,
-    "Sales_1Y_Ago": 6719.0,
-    "Sales_2Y_Ago": 572.0,
+    "BusinessHour": 29,
+    "Hour_Slot": "5-6AM",
+    "Region": "TN",
+    "AM": "Akash",
+    "Store_Name": "Vellore",
+    "Orders": 1,
+    "Sales_Curr": 758.0,
+    "Sales_1Y_Ago": 0.0,
+    "Sales_2Y_Ago": 0.0,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2025-01-01",
-    "Synced_At": "31-Dec-2026 05:09 AM IST"
+    "Synced_At": "31-Dec-2026 05:39 AM IST"
   },
-  "rowsCount": 2847
+  "rowsCount": 2842
 }
