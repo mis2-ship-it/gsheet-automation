@@ -270,7 +270,7 @@ cols = [
 ]
 piv = piv[cols].round(2)
 
-# 2. Granular Multi-Dimension Comparison Feed
+# 2. Granular Multi-Dimension Comparison Feed (includes Last Week for every date!)
 def build_dim_hourly_rows(raw_df, date_label):
     df = clean_base_frame(raw_df, "DIM", apply_cutoff=False)
     if df.empty:
@@ -299,7 +299,12 @@ dim_lw = build_dim_hourly_rows(lw_raw, lw_str)
 dim_y1 = build_dim_hourly_rows(y1_raw, ref_1y_str)
 dim_y2 = build_dim_hourly_rows(y2_raw, ref_2y_str)
 
-extra_dates = [(business_day - timedelta(days=1)).strftime("%Y-%m-%d")]
+# Also fetch LW of Prev Date (ref_1y_str - 7d) so Hourly Sales Comparison has LW for both dates if needed
+prev_lw_str = (datetime.strptime(ref_1y_str, "%Y-%m-%d").date() - timedelta(days=7)).strftime("%Y-%m-%d")
+extra_dates = [
+    (business_day - timedelta(days=1)).strftime("%Y-%m-%d"),
+    prev_lw_str
+]
 env_backfill = os.environ.get("BACKFILL_DATES", "")
 if env_backfill.strip():
     extra_dates.extend([d.strip() for d in env_backfill.split(",") if d.strip()])
@@ -349,7 +354,7 @@ def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=100000):
 
 full_arch = upsert_by_dates("Hourly_History_Archive", piv, max_days=None, max_rows=50000)
 fast_df = upsert_by_dates("Hourly_Dashboard_Fast", piv, max_days=14, max_rows=10000)
-dim_arch = upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=400, max_rows=100000)
+dim_arch = upsert_by_dates("Hourly_Dim_Comparison", dim_combined, max_days=420, max_rows=120000)
 
 # ---------------- ANNOUNCEMENT MAIL (ONLY TO mis2@frozenbottle.in) ---------------- #
 
@@ -380,8 +385,8 @@ def send_announcement_mail_to_owner():
       <h2 style="margin:0 0 8px;color:#34d399">🏆 Hourly Live Winner Announcement ({html.escape(slot_txt)})</h2>
       <p style="margin:0 0 12px;color:#cbd5e1"><b>Date:</b> {today_str} | <b>Synced:</b> {synced_str} | <b>LW:</b> {lw_str} | <b>Ref:</b> {ref_1y_str} &amp; {ref_2y_str}</p>
       <p style="font-size:15px"><b>🏪 #1 Store:</b> {html.escape(str(top_store['Store_Name']))} — <b>₹{top_store['Sales_Curr']:,.0f}</b> (vs LW: {pct_diff(top_store['Sales_Curr'], top_store['Sales_LW']):+.1f}%, vs 1Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_1Y_Ago']):+.1f}%, vs 2Y: {pct_diff(top_store['Sales_Curr'], top_store['Sales_2Y_Ago']):+.1f}%)</p>
-      <p style="font-size:15px"><b>🌍 #1 Region:</b> {html.escape(str(top_reg['Region']))} — <b>₹{top_reg['Sales_Curr']:,.0f}</b></p>
-      <p style="font-size:15px"><b>👤 #1 AM:</b> {html.escape(str(top_am['AM']))} — <b>₹{top_am['Sales_Curr']:,.0f}</b></p>
+      <p style="font-size:15px"><b>🌍 #1 Region:</b> {html.escape(str(top_reg['Region']))} — <b>₹{top_reg['Sales_Curr']:,.0f}</b> (vs LW: {pct_diff(top_reg['Sales_Curr'], top_reg['Sales_LW']):+.1f}%)</p>
+      <p style="font-size:15px"><b>👤 #1 AM:</b> {html.escape(str(top_am['AM']))} — <b>₹{top_am['Sales_Curr']:,.0f}</b> (vs LW: {pct_diff(top_am['Sales_Curr'], top_am['Sales_LW']):+.1f}%)</p>
     </div>
     """
 
