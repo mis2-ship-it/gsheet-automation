@@ -18,12 +18,12 @@ Part C (Zero Stock on Hold Raw Materials -> Mapped Products 3W Sales):
   - Flags only moving raw materials with exact Zero Stock on Hold (Live Stock == 0),
     maps them to finished products via Rista BOM recipes, and calculates 3W sales loss.
 
+Recipient:
+  - Sent ONLY to mis2@frozenbottle.in
+
 Required GitHub Actions secrets:
   API_KEY, SECRET_KEY, GOOGLE_CREDENTIALS,
   EMAIL_USER, EMAIL_PASS
-Optional:
-  EMAIL_TO_REVENUE_LOSS (falls back to EMAIL_TO)
-  EMAIL_CC_REVENUE_LOSS (falls back to EMAIL_CC)
 """
 
 import os
@@ -47,6 +47,8 @@ from google.oauth2.service_account import Credentials
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("revenue_loss")
+
+RECIPIENT_EMAIL = "mis2@frozenbottle.in"
 
 AVAILABILITY_SHEET_ID = "1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo"
 AVAILABILITY_ITEM_TAB = "Today"
@@ -1032,7 +1034,6 @@ def fetch_pos_stockout_products(coco_branches, product_catalog, sales_agg, maps,
 
     so_df = pd.DataFrame(soldout_rows).drop_duplicates(subset=["Store Name", "Product SKU", "Product Key"], keep="first")
 
-    # Aggregate sales_agg across sources per (branchName, Product SKU / Item Key)
     sales_by_sku = {}
     sales_by_key = {}
     if not sales_agg.empty:
@@ -1094,7 +1095,6 @@ def fetch_pos_stockout_products(coco_branches, product_catalog, sales_agg, maps,
         ascending=[False, True, True]
     ).reset_index(drop=True)
 
-    # Store-Wise Stock-Out Finished Products Summary
     store_rows = []
     for (store, geo_val, am_val), part in pos_detail_all.groupby(["Store Name", geo_col, "AM"], dropna=False):
         fb_cnt = int((part["Brand"] == "Frozen Bottle").sum())
@@ -1718,10 +1718,6 @@ def send_report(
 ):
     user = os.environ["EMAIL_USER"]
     password = os.environ["EMAIL_PASS"]
-    to_email = os.getenv("EMAIL_TO_REVENUE_LOSS") or os.getenv("EMAIL_TO", "")
-    cc_email = os.getenv("EMAIL_CC_REVENUE_LOSS") or os.getenv("EMAIL_CC", "")
-    if not to_email.strip():
-        raise ValueError("Set EMAIL_TO_REVENUE_LOSS or EMAIL_TO for the Revenue Loss email")
 
     tot = brand_table[brand_table["Brand"] == "TOTAL"].iloc[0]
     impacted_stores = int(tot["Impacted Stores"])
@@ -1905,18 +1901,15 @@ def send_report(
 
     msg = MIMEMultipart("alternative")
     msg["From"] = user
-    msg["To"] = to_email
-    if cc_email:
-        msg["Cc"] = cc_email
+    msg["To"] = RECIPIENT_EMAIL
     msg["Subject"] = f"📉 Availability, Stock-Out Products & Zero SOH RM Loss - {get_business_day(now).strftime('%d %b %Y')}"
     msg.attach(MIMEText(body, "html", "utf-8"))
 
-    recipients = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
         server.starttls()
         server.login(user, password)
-        server.sendmail(user, recipients, msg.as_string())
-    log.info("Availability, Stock-Out Products & Zero SOH RM Loss email sent to %s", ", ".join(recipients))
+        server.sendmail(user, [RECIPIENT_EMAIL], msg.as_string())
+    log.info("Availability, Stock-Out Products & Zero SOH RM Loss email sent exclusively to %s", RECIPIENT_EMAIL)
 
 
 def run_revenue_loss_report():
