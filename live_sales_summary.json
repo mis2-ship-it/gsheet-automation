@@ -1,25 +1,25 @@
 {
-  "syncedAt": "31-Dec-2026 03:39 PM IST",
+  "syncedAt": "31-Dec-2026 04:09 PM IST",
   "businessDate": "2026-12-31",
   "month": "Dec-2026",
   "ref1Y": "2025-12-31",
   "ref2Y": "2024-12-31",
-  "latestHourSlot": "2-3PM",
+  "latestHourSlot": "3-4PM",
   "topStore": {
     "Date": "2026-12-31",
     "Month": "Dec-2026",
-    "BusinessHour": 14,
-    "Hour_Slot": "2-3PM",
-    "Region": "KA",
-    "AM": "Vasanth",
-    "Store_Name": "Lubov Store",
-    "Orders": 7,
-    "Sales_Curr": 6114.41,
-    "Sales_1Y_Ago": 2376.3,
-    "Sales_2Y_Ago": 8815.87,
+    "BusinessHour": 15,
+    "Hour_Slot": "3-4PM",
+    "Region": "TN",
+    "AM": "Krishna Kumar",
+    "Store_Name": "Erode",
+    "Orders": 10,
+    "Sales_Curr": 4770.01,
+    "Sales_1Y_Ago": 1443.5,
+    "Sales_2Y_Ago": 1296.02,
     "Ref_1Y_Date": "2025-12-31",
     "Ref_2Y_Date": "2024-12-31",
-    "Synced_At": "31-Dec-2026 03:39 PM IST"
+    "Synced_At": "31-Dec-2026 04:09 PM IST"
   },
-  "rowsCount": 3235
+  "rowsCount": 3317
 }
