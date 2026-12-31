@@ -311,7 +311,11 @@ for d_str in sorted(set(extra_dates)):
 
 dim_combined = pd.concat(dim_frames, ignore_index=True)
 
+print("DIM dates to upsert:", sorted(dim_combined["Date"].unique()) if not dim_combined.empty else "EMPTY")
+
 # ---------------- FAST SHEET UPSERT ---------------- #
+
+
 
 def upsert_by_dates(tab_name, new_df, max_days=None, max_rows=100000):
     try:
