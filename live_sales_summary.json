@@ -1,5 +1,5 @@
 {
-  "syncedAt": "02-Jan-2027 01:09 AM IST",
+  "syncedAt": "02-Jan-2027 01:39 AM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
@@ -12,19 +12,19 @@
     "Month": "Jan-2027",
     "BusinessHour": 25,
     "Hour_Slot": "1-2AM",
-    "Region": "MH",
-    "AM": "Anju Bharati",
-    "Store_Name": "Malad - CF - CK",
-    "Orders": 3,
-    "Sales_Curr": 1190.11,
-    "Sales_LW": 208.0,
-    "Sales_1Y_Ago": 667.0,
-    "Sales_2Y_Ago": 597.48,
+    "Region": "KA",
+    "AM": "Dayal",
+    "Store_Name": "Whitefield",
+    "Orders": 11,
+    "Sales_Curr": 2803.43,
+    "Sales_LW": 1576.01,
+    "Sales_1Y_Ago": 412.84,
+    "Sales_2Y_Ago": 1026.98,
     "Ref_LW_Date": "2026-12-25",
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
     "Cutoff_BH": 25,
-    "Synced_At": "02-Jan-2027 01:09 AM IST"
+    "Synced_At": "02-Jan-2027 01:39 AM IST"
   },
-  "rowsCount": 2726
+  "rowsCount": 2729
 }
