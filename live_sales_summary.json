@@ -1,5 +1,5 @@
 {
-  "syncedAt": "01-Jan-2027 03:09 PM IST",
+  "syncedAt": "01-Jan-2027 03:39 PM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
@@ -15,8 +15,8 @@
     "Region": "TN",
     "AM": "Akash",
     "Store_Name": "Valsarvakkam",
-    "Orders": 18,
-    "Sales_Curr": 5325.18,
+    "Orders": 17,
+    "Sales_Curr": 5023.18,
     "Sales_LW": 4348.53,
     "Sales_1Y_Ago": 2869.01,
     "Sales_2Y_Ago": 1576.5,
@@ -24,7 +24,7 @@
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
     "Cutoff_BH": 14,
-    "Synced_At": "01-Jan-2027 03:09 PM IST"
+    "Synced_At": "01-Jan-2027 03:39 PM IST"
   },
   "rowsCount": 1846
 }
