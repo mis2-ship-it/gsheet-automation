@@ -1,30 +1,30 @@
 {
-  "syncedAt": "01-Jan-2027 09:39 PM IST",
+  "syncedAt": "01-Jan-2027 10:09 PM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
   "ref1Y": "2026-01-01",
   "ref2Y": "2025-01-01",
-  "cutoffBH": 20,
-  "latestHourSlot": "8-9PM",
+  "cutoffBH": 21,
+  "latestHourSlot": "9-10PM",
   "topStore": {
     "Date": "2027-01-01",
     "Month": "Jan-2027",
-    "BusinessHour": 20,
-    "Hour_Slot": "8-9PM",
+    "BusinessHour": 21,
+    "Hour_Slot": "9-10PM",
     "Region": "TN",
     "AM": "Akash",
     "Store_Name": "Valsarvakkam",
-    "Orders": 26,
-    "Sales_Curr": 7178.25,
-    "Sales_LW": 4756.5,
-    "Sales_1Y_Ago": 4871.06,
-    "Sales_2Y_Ago": 3272.7,
+    "Orders": 32,
+    "Sales_Curr": 8473.32,
+    "Sales_LW": 3992.85,
+    "Sales_1Y_Ago": 9549.32,
+    "Sales_2Y_Ago": 1976.61,
     "Ref_LW_Date": "2026-12-25",
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
-    "Cutoff_BH": 20,
-    "Synced_At": "01-Jan-2027 09:39 PM IST"
+    "Cutoff_BH": 21,
+    "Synced_At": "01-Jan-2027 10:09 PM IST"
   },
-  "rowsCount": 2338
+  "rowsCount": 2420
 }
