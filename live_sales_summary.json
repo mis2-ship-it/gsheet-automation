@@ -1,5 +1,5 @@
 {
-  "syncedAt": "02-Jan-2027 12:09 AM IST",
+  "syncedAt": "02-Jan-2027 12:39 AM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
@@ -14,17 +14,17 @@
     "Hour_Slot": "12-1AM",
     "Region": "Kerela",
     "AM": "Krishna Kumar",
-    "Store_Name": "Ravipuram",
-    "Orders": 2,
-    "Sales_Curr": 1439.01,
-    "Sales_LW": 1992.88,
-    "Sales_1Y_Ago": 4276.04,
-    "Sales_2Y_Ago": 2155.3,
+    "Store_Name": "Kakkanad",
+    "Orders": 11,
+    "Sales_Curr": 3542.5,
+    "Sales_LW": 693.94,
+    "Sales_1Y_Ago": 244.0,
+    "Sales_2Y_Ago": 1463.41,
     "Ref_LW_Date": "2026-12-25",
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
     "Cutoff_BH": 24,
-    "Synced_At": "02-Jan-2027 12:09 AM IST"
+    "Synced_At": "02-Jan-2027 12:39 AM IST"
   },
-  "rowsCount": 2659
+  "rowsCount": 2660
 }
