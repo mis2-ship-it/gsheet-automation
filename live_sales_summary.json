@@ -1,11 +1,11 @@
 {
-  "syncedAt": "02-Jan-2027 04:39 AM IST",
+  "syncedAt": "02-Jan-2027 05:09 AM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
   "ref1Y": "2026-01-01",
   "ref2Y": "2025-01-01",
-  "cutoffBH": 28,
+  "cutoffBH": 29,
   "latestHourSlot": "4-5AM",
   "topStore": {
     "Date": "2027-01-01",
@@ -15,16 +15,16 @@
     "Region": "KA",
     "AM": "Kamrul",
     "Store_Name": "Koramangala",
-    "Orders": 3,
-    "Sales_Curr": 1426.0,
+    "Orders": 4,
+    "Sales_Curr": 1842.67,
     "Sales_LW": 0.0,
     "Sales_1Y_Ago": 0.0,
     "Sales_2Y_Ago": 543.75,
     "Ref_LW_Date": "2026-12-25",
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
-    "Cutoff_BH": 28,
-    "Synced_At": "02-Jan-2027 04:39 AM IST"
+    "Cutoff_BH": 29,
+    "Synced_At": "02-Jan-2027 05:09 AM IST"
   },
-  "rowsCount": 2827
+  "rowsCount": 2826
 }
