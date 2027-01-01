@@ -1,5 +1,5 @@
 {
-  "syncedAt": "02-Jan-2027 03:09 AM IST",
+  "syncedAt": "02-Jan-2027 03:39 AM IST",
   "businessDate": "2027-01-01",
   "lwDate": "2026-12-25",
   "month": "Jan-2027",
@@ -15,8 +15,8 @@
     "Region": "KA",
     "AM": "Dayal",
     "Store_Name": "Tata Sherwood",
-    "Orders": 3,
-    "Sales_Curr": 819.01,
+    "Orders": 5,
+    "Sales_Curr": 1295.01,
     "Sales_LW": 0.0,
     "Sales_1Y_Ago": 0.0,
     "Sales_2Y_Ago": 0.0,
@@ -24,7 +24,7 @@
     "Ref_1Y_Date": "2026-01-01",
     "Ref_2Y_Date": "2025-01-01",
     "Cutoff_BH": 27,
-    "Synced_At": "02-Jan-2027 03:09 AM IST"
+    "Synced_At": "02-Jan-2027 03:39 AM IST"
   },
-  "rowsCount": 2800
+  "rowsCount": 2809
 }
