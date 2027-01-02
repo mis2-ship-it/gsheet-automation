@@ -71,10 +71,19 @@ def fetch_range_parallel(branches, dates_list):
 
 def build_ceo_ftd_mtd():
     now_ist = datetime.now(IST)
-    biz_day = (now_ist - timedelta(days=1)).date() if now_ist.hour < 6 else now_ist.date()
-    report_date_str = os.environ.get("REPORT_DATE", biz_day.strftime("%Y-%m-%d")).strip()
-    rep_dt = datetime.strptime(report_date_str, "%Y-%m-%d").date()
+    # FTD = Yesterday (business day before today's business day)
+    today_biz_day = (now_ist - timedelta(days=1)).date() if now_ist.hour < 6 else now_ist.date()
+    default_ftd_day = today_biz_day - timedelta(days=1)
 
+    raw_report_date = (os.environ.get("REPORT_DATE") or "").strip()
+    if raw_report_date:
+        rep_dt = datetime.strptime(raw_report_date, "%Y-%m-%d").date()
+    else:
+        rep_dt = default_ftd_day
+
+    report_date_str = rep_dt.strftime("%Y-%m-%d")
+
+    # MTD = Month to Till Date (1st of rep_dt's month through rep_dt)
     month_start = rep_dt.replace(day=1)
     mtd_dates = [
         (month_start + timedelta(days=i)).strftime("%Y-%m-%d")
@@ -99,7 +108,6 @@ def build_ceo_ftd_mtd():
 
     coco_master = master_df[master_df["Ownership"].str.upper() == "COCO"].copy()
     ownership_map = dict(zip(master_df["Store Name"], master_df["Ownership"].str.upper()))
-    region_map = dict(zip(master_df["Store Name"], master_df["Region"]))
     city_map = dict(zip(master_df["Store Name"], master_df["City"] if "City" in master_df.columns else ""))
 
     src_vals = help_ws.get("D:F")
@@ -130,10 +138,8 @@ def build_ceo_ftd_mtd():
 
     coco_closed = raw_df[(raw_df["Ownership"] == "COCO") & (raw_df["status"] == "Closed")].copy()
 
-    # Load targets if Target Sheet exists
     ftd_target_total = 0.0
     mtd_target_total = 0.0
-    store_target_map = {}
     try:
         t_ws = sh.worksheet("Target Sheet")
         t_recs = pd.DataFrame(t_ws.get_all_records())
@@ -200,8 +206,7 @@ def build_ceo_ftd_mtd():
                 "store": str(run_row["branchName"]) if run_row is not None else "—",
                 "sales": float(run_row["Sales"]) if run_row is not None else 0.0
             },
-            "categories": categories,
-            "storeGrp": store_grp
+            "categories": categories
         }
 
     ftd_df = coco_closed[coco_closed["Biz_Date"] == report_date_str]
@@ -209,15 +214,13 @@ def build_ceo_ftd_mtd():
     mtd_df = coco_closed[coco_closed["Biz_Date"].isin(mtd_dates)]
     prev_mtd_df = coco_closed[coco_closed["Biz_Date"].isin(prev_mtd_dates)]
 
-    ftd_sum = summarize_slice(ftd_df, prev_ftd_df, report_date_str, ftd_target_total)
-    mtd_sum = summarize_slice(mtd_df, prev_mtd_df, f"{month_start} to {report_date_str}", mtd_target_total)
+    ftd_sum = summarize_slice(ftd_df, prev_ftd_df, f"Yesterday ({report_date_str})", ftd_target_total)
+    mtd_sum = summarize_slice(mtd_df, prev_mtd_df, f"MTD ({month_start} to {report_date_str})", mtd_target_total)
 
-    # Channel table (FTD + MTD)
     f_ch = ftd_df.groupby("Channel_Group", as_index=False).agg(FTD_Orders=("Net_Sales", "count"), FTD_Sales=("Net_Sales", "sum")) if not ftd_df.empty else pd.DataFrame(columns=["Channel_Group", "FTD_Orders", "FTD_Sales"])
     m_ch = mtd_df.groupby("Channel_Group", as_index=False).agg(MTD_Orders=("Net_Sales", "count"), MTD_Sales=("Net_Sales", "sum")) if not mtd_df.empty else pd.DataFrame(columns=["Channel_Group", "MTD_Orders", "MTD_Sales"])
     ch_merged = pd.merge(f_ch, m_ch, on="Channel_Group", how="outer").fillna(0).sort_values("MTD_Sales", ascending=False)
 
-    # Store table (FTD + MTD)
     f_st = ftd_df.groupby(["City", "branchName"], as_index=False).agg(FTD_Orders=("Net_Sales", "count"), FTD_Sales=("Net_Sales", "sum")) if not ftd_df.empty else pd.DataFrame(columns=["City", "branchName", "FTD_Orders", "FTD_Sales"])
     m_st = mtd_df.groupby(["City", "branchName"], as_index=False).agg(MTD_Orders=("Net_Sales", "count"), MTD_Sales=("Net_Sales", "sum")) if not mtd_df.empty else pd.DataFrame(columns=["City", "branchName", "MTD_Orders", "MTD_Sales"])
     st_merged = pd.merge(f_st, m_st, on=["City", "branchName"], how="outer").fillna(0).rename(columns={"branchName": "Store_Name"}).sort_values("FTD_Sales", ascending=False)
@@ -229,12 +232,14 @@ def build_ceo_ftd_mtd():
     payload = {
         "ok": True,
         "selectedDate": report_date_str,
+        "ftdDate": report_date_str,
+        "mtdThroughDate": report_date_str,
         "generatedAt": now_ist.strftime("%d-%b-%Y %I:%M %p IST"),
         "logoUrl": os.environ.get("FB_LOGO_URL", ""),
         "activeStoresCount": len(all_coco_names),
         "zeroSalesStoresCount": zero_stores_cnt,
-        "ftd": {k: v for k, v in ftd_sum.items() if k != "storeGrp"},
-        "mtd": {k: v for k, v in mtd_sum.items() if k != "storeGrp"},
+        "ftd": ftd_sum,
+        "mtd": mtd_sum,
         "channels": ch_merged.to_dict(orient="records"),
         "allStores": st_merged.to_dict(orient="records")
     }
@@ -242,14 +247,13 @@ def build_ceo_ftd_mtd():
     with open("ceo_ftd_mtd_dashboard.json", "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
 
-    # Push summary tab to Google Sheet for Apps Script getDashboardData()
     try:
         ws = sh.worksheet("CEO_FTD_MTD_Summary")
     except Exception:
         ws = sh.add_worksheet(title="CEO_FTD_MTD_Summary", rows="100", cols="10")
     ws.clear()
     ws.update([["Key", "JSON_Payload"], ["CEO_DASHBOARD", json.dumps(payload)]])
-    print(f"✅ Exported ceo_ftd_mtd_dashboard.json & synced CEO_FTD_MTD_Summary for {report_date_str}")
+    print(f"✅ Exported ceo_ftd_mtd_dashboard.json (FTD={report_date_str}, MTD={month_start}..{report_date_str})")
 
 if __name__ == "__main__":
     build_ceo_ftd_mtd()
