@@ -1,0 +1,835 @@
+{
+  "ok": true,
+  "selectedDate": "2027-01-01",
+  "ftdDate": "2027-01-01",
+  "mtdThroughDate": "2027-01-01",
+  "generatedAt": "02-Jan-2027 10:05 AM IST",
+  "logoUrl": "",
+  "activeStoresCount": 82,
+  "zeroSalesStoresCount": 0,
+  "ftd": {
+    "label": "Yesterday (2027-01-01)",
+    "sales": 2388863.42,
+    "salesLakhs": 23.8886342,
+    "target": 1987000.0,
+    "targetLakhs": 19.87,
+    "achPct": 120.22463110216405,
+    "vsPrevPct": 2.4825366465728136,
+    "orders": 8847,
+    "offlineOrders": 2064,
+    "offlineSales": 521782.33,
+    "onlineOrders": 6783,
+    "onlineSales": 1867081.0899999999,
+    "aov": 270.0196021250141,
+    "topStore": {
+      "store": "Valsarvakkam",
+      "sales": 76680.74,
+      "orders": 277
+    },
+    "runnerUp": {
+      "store": "HSR Layout",
+      "sales": 54401.15
+    },
+    "categories": [
+      {
+        "name": "Swiggy",
+        "sales": 969825.03,
+        "sharePct": 40.59775966597538
+      },
+      {
+        "name": "Zomato",
+        "sales": 785242.26,
+        "sharePct": 32.870956682822836
+      },
+      {
+        "name": "In Store",
+        "sales": 521782.33,
+        "sharePct": 21.842283892479713
+      },
+      {
+        "name": "Ownly",
+        "sales": 107397.84,
+        "sharePct": 4.495771466080719
+      },
+      {
+        "name": "Others",
+        "sales": 1611.97,
+        "sharePct": 0.06747853336881018
+      }
+    ]
+  },
+  "mtd": {
+    "label": "MTD (2027-01-01 to 2027-01-01)",
+    "sales": 2388863.42,
+    "salesLakhs": 23.8886342,
+    "target": 1987000.0,
+    "targetLakhs": 19.87,
+    "achPct": 120.22463110216405,
+    "vsPrevPct": 126.59022409034048,
+    "orders": 8847,
+    "offlineOrders": 2064,
+    "offlineSales": 521782.33,
+    "onlineOrders": 6783,
+    "onlineSales": 1867081.0899999999,
+    "aov": 270.0196021250141,
+    "topStore": {
+      "store": "Valsarvakkam",
+      "sales": 76680.74,
+      "orders": 277
+    },
+    "runnerUp": {
+      "store": "HSR Layout",
+      "sales": 54401.15
+    },
+    "categories": [
+      {
+        "name": "Swiggy",
+        "sales": 969825.03,
+        "sharePct": 40.59775966597538
+      },
+      {
+        "name": "Zomato",
+        "sales": 785242.26,
+        "sharePct": 32.870956682822836
+      },
+      {
+        "name": "In Store",
+        "sales": 521782.33,
+        "sharePct": 21.842283892479713
+      },
+      {
+        "name": "Ownly",
+        "sales": 107397.84,
+        "sharePct": 4.495771466080719
+      },
+      {
+        "name": "Others",
+        "sales": 1611.97,
+        "sharePct": 0.06747853336881018
+      }
+    ]
+  },
+  "channels": [
+    {
+      "Channel_Group": "Swiggy",
+      "FTD_Orders": 3899,
+      "FTD_Sales": 969825.03,
+      "MTD_Orders": 3899,
+      "MTD_Sales": 969825.03
+    },
+    {
+      "Channel_Group": "Zomato",
+      "FTD_Orders": 2356,
+      "FTD_Sales": 785242.26,
+      "MTD_Orders": 2356,
+      "MTD_Sales": 785242.26
+    },
+    {
+      "Channel_Group": "In Store",
+      "FTD_Orders": 2064,
+      "FTD_Sales": 521782.33,
+      "MTD_Orders": 2064,
+      "MTD_Sales": 521782.33
+    },
+    {
+      "Channel_Group": "Ownly",
+      "FTD_Orders": 512,
+      "FTD_Sales": 107397.84,
+      "MTD_Orders": 512,
+      "MTD_Sales": 107397.84
+    },
+    {
+      "Channel_Group": "Others",
+      "FTD_Orders": 3,
+      "FTD_Sales": 1611.97,
+      "MTD_Orders": 3,
+      "MTD_Sales": 1611.97
+    },
+    {
+      "Channel_Group": "Website",
+      "FTD_Orders": 1,
+      "FTD_Sales": 951.43,
+      "MTD_Orders": 1,
+      "MTD_Sales": 951.43
+    },
+    {
+      "Channel_Group": "Magicpin",
+      "FTD_Orders": 7,
+      "FTD_Sales": 902.48,
+      "MTD_Orders": 7,
+      "MTD_Sales": 902.48
+    },
+    {
+      "Channel_Group": "Swish",
+      "FTD_Orders": 3,
+      "FTD_Sales": 691.0,
+      "MTD_Orders": 3,
+      "MTD_Sales": 691.0
+    },
+    {
+      "Channel_Group": "Flipkart",
+      "FTD_Orders": 2,
+      "FTD_Sales": 459.08,
+      "MTD_Orders": 2,
+      "MTD_Sales": 459.08
+    }
+  ],
+  "allStores": [
+    {
+      "City": "Chennai",
+      "Store_Name": "Valsarvakkam",
+      "FTD_Orders": 277,
+      "FTD_Sales": 76680.74,
+      "MTD_Orders": 277,
+      "MTD_Sales": 76680.74
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "HSR Layout",
+      "FTD_Orders": 231,
+      "FTD_Sales": 54401.15,
+      "MTD_Orders": 231,
+      "MTD_Sales": 54401.15
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Annanagar",
+      "FTD_Orders": 192,
+      "FTD_Sales": 52788.57,
+      "MTD_Orders": 192,
+      "MTD_Sales": 52788.57
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Tata Sherwood",
+      "FTD_Orders": 194,
+      "FTD_Sales": 52412.83,
+      "MTD_Orders": 194,
+      "MTD_Sales": 52412.83
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Byculla",
+      "FTD_Orders": 200,
+      "FTD_Sales": 50648.93,
+      "MTD_Orders": 200,
+      "MTD_Sales": 50648.93
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Bel Road",
+      "FTD_Orders": 213,
+      "FTD_Sales": 49234.89,
+      "MTD_Orders": 213,
+      "MTD_Sales": 49234.89
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Baner Road - Pune",
+      "FTD_Orders": 162,
+      "FTD_Sales": 48268.36,
+      "MTD_Orders": 162,
+      "MTD_Sales": 48268.36
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Mulund",
+      "FTD_Orders": 146,
+      "FTD_Sales": 45365.2,
+      "MTD_Orders": 146,
+      "MTD_Sales": 45365.2
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Kammanhalli",
+      "FTD_Orders": 184,
+      "FTD_Sales": 43835.76,
+      "MTD_Orders": 184,
+      "MTD_Sales": 43835.76
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Lokhandwala",
+      "FTD_Orders": 142,
+      "FTD_Sales": 42851.33,
+      "MTD_Orders": 142,
+      "MTD_Sales": 42851.33
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "BTM Layout",
+      "FTD_Orders": 196,
+      "FTD_Sales": 42814.25,
+      "MTD_Orders": 196,
+      "MTD_Sales": 42814.25
+    },
+    {
+      "City": "Coimbatore",
+      "Store_Name": "Race Course Road",
+      "FTD_Orders": 144,
+      "FTD_Sales": 42592.45,
+      "MTD_Orders": 144,
+      "MTD_Sales": 42592.45
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Kanakapura",
+      "FTD_Orders": 142,
+      "FTD_Sales": 41070.76,
+      "MTD_Orders": 142,
+      "MTD_Sales": 41070.76
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Koramangala",
+      "FTD_Orders": 179,
+      "FTD_Sales": 40413.81,
+      "MTD_Orders": 179,
+      "MTD_Sales": 40413.81
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Kalyan",
+      "FTD_Orders": 130,
+      "FTD_Sales": 40332.92,
+      "MTD_Orders": 130,
+      "MTD_Sales": 40332.92
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Whitefield",
+      "FTD_Orders": 151,
+      "FTD_Sales": 40163.64,
+      "MTD_Orders": 151,
+      "MTD_Sales": 40163.64
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "AECS Layout",
+      "FTD_Orders": 197,
+      "FTD_Sales": 39480.08,
+      "MTD_Orders": 197,
+      "MTD_Sales": 39480.08
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Hinjewadi",
+      "FTD_Orders": 182,
+      "FTD_Sales": 38263.42,
+      "MTD_Orders": 182,
+      "MTD_Sales": 38263.42
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Mogappair",
+      "FTD_Orders": 119,
+      "FTD_Sales": 37589.17,
+      "MTD_Orders": 119,
+      "MTD_Sales": 37589.17
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Banashankari",
+      "FTD_Orders": 177,
+      "FTD_Sales": 37424.33,
+      "MTD_Orders": 177,
+      "MTD_Sales": 37424.33
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Mira Road",
+      "FTD_Orders": 112,
+      "FTD_Sales": 36173.35,
+      "MTD_Orders": 112,
+      "MTD_Sales": 36173.35
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Malad - CF - CK",
+      "FTD_Orders": 128,
+      "FTD_Sales": 35189.32,
+      "MTD_Orders": 128,
+      "MTD_Sales": 35189.32
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Guduvanchery",
+      "FTD_Orders": 130,
+      "FTD_Sales": 34937.01,
+      "MTD_Orders": 130,
+      "MTD_Sales": 34937.01
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Manpada - CF CK",
+      "FTD_Orders": 108,
+      "FTD_Sales": 34100.04,
+      "MTD_Orders": 108,
+      "MTD_Sales": 34100.04
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Velachery",
+      "FTD_Orders": 114,
+      "FTD_Sales": 34016.37,
+      "MTD_Orders": 114,
+      "MTD_Sales": 34016.37
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Besant Nagar",
+      "FTD_Orders": 125,
+      "FTD_Sales": 33626.15,
+      "MTD_Orders": 125,
+      "MTD_Sales": 33626.15
+    },
+    {
+      "City": "Kochin",
+      "Store_Name": "Kakkanad",
+      "FTD_Orders": 131,
+      "FTD_Sales": 33029.53,
+      "MTD_Orders": 131,
+      "MTD_Sales": 33029.53
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Nagavara",
+      "FTD_Orders": 133,
+      "FTD_Sales": 32298.55,
+      "MTD_Orders": 133,
+      "MTD_Sales": 32298.55
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Gunjur",
+      "FTD_Orders": 111,
+      "FTD_Sales": 32157.32,
+      "MTD_Orders": 111,
+      "MTD_Sales": 32157.32
+    },
+    {
+      "City": "Erode",
+      "Store_Name": "Erode",
+      "FTD_Orders": 113,
+      "FTD_Sales": 32079.33,
+      "MTD_Orders": 113,
+      "MTD_Sales": 32079.33
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Mudichur",
+      "FTD_Orders": 117,
+      "FTD_Sales": 31693.7,
+      "MTD_Orders": 117,
+      "MTD_Sales": 31693.7
+    },
+    {
+      "City": "Thiruvalla",
+      "Store_Name": "Thiruvalla",
+      "FTD_Orders": 78,
+      "FTD_Sales": 31628.43,
+      "MTD_Orders": 78,
+      "MTD_Sales": 31628.43
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Express Avenue Mall",
+      "FTD_Orders": 137,
+      "FTD_Sales": 31495.68,
+      "MTD_Orders": 137,
+      "MTD_Sales": 31495.68
+    },
+    {
+      "City": "Manipal",
+      "Store_Name": "Manipal",
+      "FTD_Orders": 112,
+      "FTD_Sales": 31069.27,
+      "MTD_Orders": 112,
+      "MTD_Sales": 31069.27
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Basaveshwarnagar",
+      "FTD_Orders": 107,
+      "FTD_Sales": 30688.11,
+      "MTD_Orders": 107,
+      "MTD_Sales": 30688.11
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Thakur Village",
+      "FTD_Orders": 112,
+      "FTD_Sales": 30675.39,
+      "MTD_Orders": 112,
+      "MTD_Sales": 30675.39
+    },
+    {
+      "City": "Kolar",
+      "Store_Name": "Kolar- Highway Star",
+      "FTD_Orders": 79,
+      "FTD_Sales": 29027.63,
+      "MTD_Orders": 79,
+      "MTD_Sales": 29027.63
+    },
+    {
+      "City": "Vellore",
+      "Store_Name": "Vellore",
+      "FTD_Orders": 79,
+      "FTD_Sales": 28463.38,
+      "MTD_Orders": 79,
+      "MTD_Sales": 28463.38
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Khar",
+      "FTD_Orders": 96,
+      "FTD_Sales": 28272.09,
+      "MTD_Orders": 96,
+      "MTD_Sales": 28272.09
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Yelahanka",
+      "FTD_Orders": 112,
+      "FTD_Sales": 27652.78,
+      "MTD_Orders": 112,
+      "MTD_Sales": 27652.78
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Pallikaranai",
+      "FTD_Orders": 105,
+      "FTD_Sales": 27525.61,
+      "MTD_Orders": 105,
+      "MTD_Sales": 27525.61
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Channasandra",
+      "FTD_Orders": 95,
+      "FTD_Sales": 27285.32,
+      "MTD_Orders": 95,
+      "MTD_Sales": 27285.32
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Kolathur",
+      "FTD_Orders": 88,
+      "FTD_Sales": 26569.0,
+      "MTD_Orders": 88,
+      "MTD_Sales": 26569.0
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "JP Nagar",
+      "FTD_Orders": 114,
+      "FTD_Sales": 26391.89,
+      "MTD_Orders": 114,
+      "MTD_Sales": 26391.89
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "OMR",
+      "FTD_Orders": 113,
+      "FTD_Sales": 26173.09,
+      "MTD_Orders": 113,
+      "MTD_Sales": 26173.09
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Sinhagad",
+      "FTD_Orders": 89,
+      "FTD_Sales": 26019.24,
+      "MTD_Orders": 89,
+      "MTD_Sales": 26019.24
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Virar",
+      "FTD_Orders": 89,
+      "FTD_Sales": 25955.44,
+      "MTD_Orders": 89,
+      "MTD_Sales": 25955.44
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Thoraipakkam",
+      "FTD_Orders": 99,
+      "FTD_Sales": 25874.75,
+      "MTD_Orders": 99,
+      "MTD_Sales": 25874.75
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "SEAWOOD",
+      "FTD_Orders": 84,
+      "FTD_Sales": 25581.16,
+      "MTD_Orders": 84,
+      "MTD_Sales": 25581.16
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Hinjewadi Phase 3",
+      "FTD_Orders": 90,
+      "FTD_Sales": 24651.32,
+      "MTD_Orders": 90,
+      "MTD_Sales": 24651.32
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Lubov Store",
+      "FTD_Orders": 45,
+      "FTD_Sales": 24432.54,
+      "MTD_Orders": 45,
+      "MTD_Sales": 24432.54
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Zamin Pallavaram",
+      "FTD_Orders": 81,
+      "FTD_Sales": 24171.95,
+      "MTD_Orders": 81,
+      "MTD_Sales": 24171.95
+    },
+    {
+      "City": "Kochin",
+      "Store_Name": "Ravipuram",
+      "FTD_Orders": 76,
+      "FTD_Sales": 24115.2,
+      "MTD_Orders": 76,
+      "MTD_Sales": 24115.2
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Alwarpet",
+      "FTD_Orders": 86,
+      "FTD_Sales": 23758.95,
+      "MTD_Orders": 86,
+      "MTD_Sales": 23758.95
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Dahisar",
+      "FTD_Orders": 86,
+      "FTD_Sales": 23704.11,
+      "MTD_Orders": 86,
+      "MTD_Sales": 23704.11
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Marol - CF CK",
+      "FTD_Orders": 96,
+      "FTD_Sales": 23369.29,
+      "MTD_Orders": 96,
+      "MTD_Sales": 23369.29
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Iyyappanthangal - CK",
+      "FTD_Orders": 76,
+      "FTD_Sales": 23181.92,
+      "MTD_Orders": 76,
+      "MTD_Sales": 23181.92
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Miraya Rose",
+      "FTD_Orders": 92,
+      "FTD_Sales": 22961.46,
+      "MTD_Orders": 92,
+      "MTD_Sales": 22961.46
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Kempfort",
+      "FTD_Orders": 106,
+      "FTD_Sales": 22645.04,
+      "MTD_Orders": 106,
+      "MTD_Sales": 22645.04
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Badlapur",
+      "FTD_Orders": 75,
+      "FTD_Sales": 22167.22,
+      "MTD_Orders": 75,
+      "MTD_Sales": 22167.22
+    },
+    {
+      "City": "Shivamogga",
+      "Store_Name": "Shivamogga",
+      "FTD_Orders": 74,
+      "FTD_Sales": 21885.44,
+      "MTD_Orders": 74,
+      "MTD_Sales": 21885.44
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Kamothe",
+      "FTD_Orders": 81,
+      "FTD_Sales": 21812.44,
+      "MTD_Orders": 81,
+      "MTD_Sales": 21812.44
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "ITPL",
+      "FTD_Orders": 92,
+      "FTD_Sales": 21105.26,
+      "MTD_Orders": 92,
+      "MTD_Sales": 21105.26
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Nanganallur CK",
+      "FTD_Orders": 52,
+      "FTD_Sales": 20627.079999999998,
+      "MTD_Orders": 52,
+      "MTD_Sales": 20627.079999999998
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Frazer Town",
+      "FTD_Orders": 87,
+      "FTD_Sales": 20624.55,
+      "MTD_Orders": 87,
+      "MTD_Sales": 20624.55
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Meenakshi Mall",
+      "FTD_Orders": 76,
+      "FTD_Sales": 20485.58,
+      "MTD_Orders": 76,
+      "MTD_Sales": 20485.58
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Ananth Nagar",
+      "FTD_Orders": 79,
+      "FTD_Sales": 19725.2,
+      "MTD_Orders": 79,
+      "MTD_Sales": 19725.2
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Sarjapur Road",
+      "FTD_Orders": 81,
+      "FTD_Sales": 19487.87,
+      "MTD_Orders": 81,
+      "MTD_Sales": 19487.87
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Perambur - CK",
+      "FTD_Orders": 68,
+      "FTD_Sales": 18293.76,
+      "MTD_Orders": 68,
+      "MTD_Sales": 18293.76
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Harlur Road",
+      "FTD_Orders": 70,
+      "FTD_Sales": 17261.51,
+      "MTD_Orders": 70,
+      "MTD_Sales": 17261.51
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Koregaon Park - Pune",
+      "FTD_Orders": 63,
+      "FTD_Sales": 16426.53,
+      "MTD_Orders": 63,
+      "MTD_Sales": 16426.53
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Prabhadevi",
+      "FTD_Orders": 57,
+      "FTD_Sales": 15190.57,
+      "MTD_Orders": 57,
+      "MTD_Sales": 15190.57
+    },
+    {
+      "City": "Tumkur",
+      "Store_Name": "Tumkur",
+      "FTD_Orders": 59,
+      "FTD_Sales": 14385.09,
+      "MTD_Orders": 59,
+      "MTD_Sales": 14385.09
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Sher- E-Punjab",
+      "FTD_Orders": 56,
+      "FTD_Sales": 13495.04,
+      "MTD_Orders": 56,
+      "MTD_Sales": 13495.04
+    },
+    {
+      "City": "Mumbai",
+      "Store_Name": "Powai- CF - CK",
+      "FTD_Orders": 43,
+      "FTD_Sales": 13321.95,
+      "MTD_Orders": 43,
+      "MTD_Sales": 13321.95
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Nungambakkam - CK",
+      "FTD_Orders": 39,
+      "FTD_Sales": 12076.44,
+      "MTD_Orders": 39,
+      "MTD_Sales": 12076.44
+    },
+    {
+      "City": "Chennai",
+      "Store_Name": "Urapakkam CK",
+      "FTD_Orders": 36,
+      "FTD_Sales": 11596.86,
+      "MTD_Orders": 36,
+      "MTD_Sales": 11596.86
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Yemalur",
+      "FTD_Orders": 41,
+      "FTD_Sales": 11415.29,
+      "MTD_Orders": 41,
+      "MTD_Sales": 11415.29
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Indiranagar - CK",
+      "FTD_Orders": 46,
+      "FTD_Sales": 10297.44,
+      "MTD_Orders": 46,
+      "MTD_Sales": 10297.44
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Sarjapura 3",
+      "FTD_Orders": 26,
+      "FTD_Sales": 8282.73,
+      "MTD_Orders": 26,
+      "MTD_Sales": 8282.73
+    },
+    {
+      "City": "Pune",
+      "Store_Name": "Wagholi - CF CK",
+      "FTD_Orders": 20,
+      "FTD_Sales": 5134.88,
+      "MTD_Orders": 20,
+      "MTD_Sales": 5134.88
+    },
+    {
+      "City": "Bengaluru",
+      "Store_Name": "Kadubisanahalli - CF CK",
+      "FTD_Orders": 24,
+      "FTD_Sales": 4491.39,
+      "MTD_Orders": 24,
+      "MTD_Sales": 4491.39
+    }
+  ]
+}
