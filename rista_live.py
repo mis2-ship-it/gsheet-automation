@@ -1476,6 +1476,301 @@ print("✅ Target Summary Created")
 
 
 # =========================================================
+# ⏰ LAST MONTH HOURLY RATIO & REGIONAL/LUBOV TARGET SPLIT
+# =========================================================
+
+TARGET_SPLIT_BUCKETS = ["KA", "TN", "MH", "KL", "Lubov"]
+
+
+def _classify_target_bucket(brand_val, region_val):
+    if str(brand_val or "").strip().lower() == "lubov":
+        return "Lubov"
+    reg = str(region_val or "").strip().upper()
+    if reg in {"KA", "KARNATAKA"}:
+        return "KA"
+    if reg in {"TN", "TAMIL NADU", "TAMILNADU"}:
+        return "TN"
+    if reg in {"MH", "MAHARASHTRA"}:
+        return "MH"
+    if reg in {"KL", "KERELA", "KERALA"}:
+        return "KL"
+    return None
+
+
+def _format_hour_range_label(bh):
+    h1 = int(bh) % 24
+    h2 = (int(bh) + 1) % 24
+    h1_num = 12 if h1 % 12 == 0 else h1 % 12
+    h2_num = 12 if h2 % 12 == 0 else h2 % 12
+    h1_ampm = "AM" if h1 < 12 else "PM"
+    h2_ampm = "AM" if h2 < 12 else "PM"
+    return f"{h1_num} {h1_ampm} - {h2_num} {h2_ampm}"
+
+
+def _build_hourly_target_split_model():
+    """Compute Last Month average hourly sales by Region (KA, TN, MH, KL) & Lubov,
+    derive hourly ratios, split Today's Target, and compare Hourly Target vs Achieved."""
+    prev_month_last = business_day.replace(day=1) - timedelta(days=1)
+    prev_month_first = prev_month_last.replace(day=1)
+    prev_ym = prev_month_first.strftime("%Y-%m")
+    prev_mon_label = prev_month_first.strftime("%b-%Y")
+
+    store_model_set = set(
+        branch_master.loc[
+            branch_master["Store/Kitchen"].astype(str).str.strip().str.upper() == "STORE",
+            "Store Name"
+        ].astype(str).str.strip()
+    )
+
+    # Full business day slots: 9 AM - 10 AM (9) through 4 AM - 5 AM (28), or 8 AM if 8 AM has sales
+    has_8am = (
+        (not today_cut.empty and "BusinessHour" in today_cut.columns and (today_cut["BusinessHour"] == 8).any())
+        or (int(cutoff_hour) == 8)
+    )
+    start_bh = 8 if has_8am else 9
+    end_bh = max(28, int(cutoff_hour))
+    target_hours = list(range(start_bh, end_bh + 1))
+
+    avg_hourly_sales = pd.DataFrame(0.0, index=target_hours, columns=TARGET_SPLIT_BUCKETS)
+    ratio_source_label = f"Last Month ({prev_month_first.strftime('%b %Y')})"
+
+    loaded_from_sheet = False
+
+    # 1. Primary: Read Last Month full-month hourly breakdown from 'Hourly_Dim_Comparison'
+    try:
+        hdc_ws = spreadsheet.worksheet("Hourly_Dim_Comparison")
+        hdc_records = hdc_ws.get_all_records()
+        if hdc_records:
+            hdc_df = pd.DataFrame(hdc_records)
+            if {"Month", "BusinessHour", "Brand", "Store_Type", "Region", "Source", "Store_Name", "Sales"}.issubset(hdc_df.columns):
+                hdc_df["Month_Clean"] = hdc_df["Month"].astype(str).str.strip()
+                sub = hdc_df[
+                    (hdc_df["Month_Clean"] == prev_ym) &
+                    (hdc_df["Store_Type"].astype(str).str.strip().str.upper() == "COCO")
+                ].copy()
+                if not sub.empty:
+                    is_off = sub["Source"].map(_source_label) == "Offline"
+                    sub = sub[~is_off | sub["Store_Name"].astype(str).str.strip().isin(store_model_set)].copy()
+                    sub["BH"] = pd.to_numeric(sub["BusinessHour"], errors="coerce")
+                    sub["Sales_Num"] = pd.to_numeric(sub["Sales"], errors="coerce").fillna(0.0)
+                    sub["Bucket"] = [
+                        _classify_target_bucket(b, r)
+                        for b, r in zip(sub["Brand"], sub["Region"])
+                    ]
+                    sub = sub[sub["Bucket"].notna() & sub["BH"].isin(target_hours)].copy()
+                    if not sub.empty:
+                        n_days = max(int(sub["Date"].astype(str).nunique()) if "Date" in sub.columns else 1, 1)
+                        grp = sub.groupby(["BH", "Bucket"])["Sales_Num"].sum().unstack(fill_value=0.0) / float(n_days)
+                        for b in TARGET_SPLIT_BUCKETS:
+                            if b in grp.columns:
+                                avg_hourly_sales[b] = grp[b].reindex(target_hours, fill_value=0.0).astype(float)
+                        loaded_from_sheet = True
+                        ratio_source_label = f"Last Month ({prev_month_first.strftime('%b %Y')}, {n_days}d avg)"
+    except Exception as exc:
+        print(f"⚠️ Hourly_Dim_Comparison read skipped for Hourly Target Split: {exc}")
+
+    # 2. Fallback 1: Read Last Month from 'Hourly_History_Archive' (Regions) + final_df (Lubov)
+    if not loaded_from_sheet:
+        try:
+            hha_ws = spreadsheet.worksheet("Hourly_History_Archive")
+            hha_records = hha_ws.get_all_records()
+            if hha_records:
+                hha_df = pd.DataFrame(hha_records)
+                if {"Month", "BusinessHour", "Region", "Store_Name", "Sales_Curr"}.issubset(hha_df.columns):
+                    sub = hha_df[hha_df["Month"].astype(str).str.strip() == prev_mon_label].copy()
+                    if not sub.empty:
+                        sub["BH"] = pd.to_numeric(sub["BusinessHour"], errors="coerce")
+                        sub["Sales_Num"] = pd.to_numeric(sub["Sales_Curr"], errors="coerce").fillna(0.0)
+                        sub["Bucket"] = [_classify_target_bucket("", r) for r in sub["Region"]]
+                        sub = sub[sub["Bucket"].notna() & sub["BH"].isin(target_hours)].copy()
+                        if not sub.empty:
+                            n_days = max(int(sub["Date"].astype(str).nunique()) if "Date" in sub.columns else 1, 1)
+                            grp = sub.groupby(["BH", "Bucket"])["Sales_Num"].sum().unstack(fill_value=0.0) / float(n_days)
+                            for b in ["KA", "TN", "MH", "KL"]:
+                                if b in grp.columns:
+                                    avg_hourly_sales[b] = grp[b].reindex(target_hours, fill_value=0.0).astype(float)
+                            loaded_from_sheet = True
+                            ratio_source_label = f"Last Month Archive ({prev_mon_label}, {n_days}d avg)"
+        except Exception as exc:
+            print(f"⚠️ Hourly_History_Archive read skipped: {exc}")
+
+    # 3. Fallback 2 (or Lubov backfill): Use full-day eligible COCO closed sales from final_df
+    hist_coco = _eligible_channel_frame(final_df[
+        (final_df["Data_Type"].isin(["Last Month", "Last Week", "Last 2 Week", "Last 3 Week"])) &
+        (final_df["Store Type"] == "COCO") &
+        (final_df["status"] == "Closed")
+    ]).copy()
+    if not hist_coco.empty:
+        hist_coco["BH"] = hist_coco["Hour"].apply(map_business_hour)
+        hist_coco["Bucket"] = [
+            _classify_target_bucket(b, r)
+            for b, r in zip(hist_coco["Brand"], hist_coco["Region"])
+        ]
+        hist_coco = hist_coco[hist_coco["Bucket"].notna() & hist_coco["BH"].isin(target_hours)].copy()
+        if not hist_coco.empty:
+            n_hist_days = max(int(hist_coco["Date"].nunique()), 1)
+            grp_hist = hist_coco.groupby(["BH", "Bucket"])["Net Sales"].sum().unstack(fill_value=0.0) / float(n_hist_days)
+            for b in TARGET_SPLIT_BUCKETS:
+                if avg_hourly_sales[b].sum() <= 0 and b in grp_hist.columns:
+                    avg_hourly_sales[b] = grp_hist[b].reindex(target_hours, fill_value=0.0).astype(float)
+            if not loaded_from_sheet:
+                ratio_source_label = f"Historical Rolling Avg ({n_hist_days}d avg)"
+
+    # Build normalized hourly ratios (each column sums to 1.0 = 100.0%)
+    overall_curve = avg_hourly_sales.sum(axis=1)
+    if float(overall_curve.sum()) <= 0:
+        overall_curve = pd.Series(1.0, index=target_hours)
+    overall_ratio = overall_curve / float(overall_curve.sum())
+
+    hourly_ratios = pd.DataFrame(index=target_hours, columns=TARGET_SPLIT_BUCKETS, dtype=float)
+    for b in TARGET_SPLIT_BUCKETS:
+        col_sum = float(avg_hourly_sales[b].sum())
+        if col_sum > 0:
+            hourly_ratios[b] = avg_hourly_sales[b] / col_sum
+        else:
+            hourly_ratios[b] = overall_ratio
+
+    # Determine Today's Daily Target per bucket (KA, TN, MH, KL, Lubov)
+    bucket_daily_targets = {b: 0.0 for b in TARGET_SPLIT_BUCKETS}
+    explicit_found = False
+    if not today_target_row.empty:
+        col_aliases = {
+            "KA": ["ka target", "ka"],
+            "TN": ["tn target", "tn"],
+            "MH": ["mh target", "mh"],
+            "KL": ["kl target", "kerela target", "kerala target", "kl", "kerela", "kerala"],
+            "Lubov": ["lubov target", "lubov"],
+        }
+        lower_to_actual = {str(c).strip().lower(): c for c in today_target_row.columns}
+        for b, aliases in col_aliases.items():
+            matched_col = next((lower_to_actual[a] for a in aliases if a in lower_to_actual), None)
+            if matched_col is not None:
+                try:
+                    val = float(str(today_target_row[matched_col].iloc[0]).replace(",", "").strip())
+                    if val > 0:
+                        bucket_daily_targets[b] = val
+                        explicit_found = True
+                except Exception:
+                    pass
+
+    if not explicit_found:
+        avg_daily_by_bucket = {b: float(avg_hourly_sales[b].sum()) for b in TARGET_SPLIT_BUCKETS}
+        tot_avg_daily = sum(avg_daily_by_bucket.values())
+        if tot_avg_daily > 0:
+            for b in TARGET_SPLIT_BUCKETS:
+                bucket_daily_targets[b] = total_target * (avg_daily_by_bucket[b] / tot_avg_daily)
+        else:
+            for b in TARGET_SPLIT_BUCKETS:
+                bucket_daily_targets[b] = total_target / float(len(TARGET_SPLIT_BUCKETS))
+
+    # Build Today's Hourly Achieved by Bucket (up to cutoff_hour)
+    achieved_by_hr = pd.DataFrame(0.0, index=target_hours, columns=TARGET_SPLIT_BUCKETS)
+    if not today_cut.empty:
+        td_b = today_cut.copy()
+        td_b["Bucket"] = [
+            _classify_target_bucket(b, r)
+            for b, r in zip(td_b["Brand"], td_b["Region"])
+        ]
+        td_b = td_b[td_b["Bucket"].notna() & td_b["BusinessHour"].isin(target_hours)].copy()
+        if not td_b.empty:
+            grp_td = td_b.groupby(["BusinessHour", "Bucket"])["Net Sales"].sum().unstack(fill_value=0.0)
+            for b in TARGET_SPLIT_BUCKETS:
+                if b in grp_td.columns:
+                    achieved_by_hr[b] = grp_td[b].reindex(target_hours, fill_value=0.0).astype(float)
+
+    def _ach_pct(ach, tgt):
+        if tgt is None or pd.isna(tgt) or float(tgt) <= 0.0:
+            return float("nan")
+        return float(ach) / float(tgt) * 100.0
+
+    # Build table rows
+    hour_rows = []
+    till_tgt = {b: 0.0 for b in TARGET_SPLIT_BUCKETS}
+    till_ach = {b: 0.0 for b in TARGET_SPLIT_BUCKETS}
+    full_tgt = {b: 0.0 for b in TARGET_SPLIT_BUCKETS}
+
+    for bh in target_hours:
+        is_completed = bh <= int(cutoff_hour)
+        row = {
+            "BusinessHour": bh,
+            "Hours": _format_hour_range_label(bh),
+            "IsCompleted": is_completed,
+        }
+        row_tgt_sum = 0.0
+        row_ach_sum = 0.0
+        for b in TARGET_SPLIT_BUCKETS:
+            t_val = bucket_daily_targets[b] * float(hourly_ratios.loc[bh, b])
+            a_val = float(achieved_by_hr.loc[bh, b]) if is_completed else float("nan")
+            row[f"Tgt_{b}"] = t_val
+            row[f"Ach_{b}"] = a_val
+            row[f"Pct_{b}"] = _ach_pct(a_val, t_val) if is_completed else float("nan")
+            full_tgt[b] += t_val
+            row_tgt_sum += t_val
+            if is_completed:
+                till_tgt[b] += t_val
+                till_ach[b] += a_val
+                row_ach_sum += a_val
+        row["Pct_Total"] = _ach_pct(row_ach_sum, row_tgt_sum) if is_completed else float("nan")
+        hour_rows.append(row)
+
+    # Top summary rows: TOTAL (Till Now) & FULL DAY TARGET
+    till_tot_tgt_sum = sum(till_tgt.values())
+    till_tot_ach_sum = sum(till_ach.values())
+    full_tot_tgt_sum = sum(full_tgt.values())
+
+    till_total_row = {
+        "BusinessHour": -2,
+        "Hours": "TOTAL (Till Now)",
+        "IsCompleted": True,
+        "Pct_Total": _ach_pct(till_tot_ach_sum, till_tot_tgt_sum),
+    }
+    full_day_row = {
+        "BusinessHour": -1,
+        "Hours": "FULL DAY TARGET",
+        "IsCompleted": True,
+        "Pct_Total": _ach_pct(till_tot_ach_sum, full_tot_tgt_sum),
+    }
+    for b in TARGET_SPLIT_BUCKETS:
+        till_total_row[f"Tgt_{b}"] = till_tgt[b]
+        till_total_row[f"Ach_{b}"] = till_ach[b]
+        till_total_row[f"Pct_{b}"] = _ach_pct(till_ach[b], till_tgt[b])
+
+        full_day_row[f"Tgt_{b}"] = full_tgt[b]
+        full_day_row[f"Ach_{b}"] = till_ach[b]
+        full_day_row[f"Pct_{b}"] = _ach_pct(till_ach[b], full_tgt[b])
+
+    split_df = pd.DataFrame([till_total_row, full_day_row] + hour_rows)
+
+    # Also build Last Month Hourly Ratio % reference table (TOTAL on top)
+    ratio_rows = [{
+        "Hours": "TOTAL",
+        **{b: round(float(hourly_ratios[b].sum()) * 100.0, 1) for b in TARGET_SPLIT_BUCKETS}
+    }]
+    for bh in target_hours:
+        ratio_rows.append({
+            "Hours": _format_hour_range_label(bh),
+            **{b: round(float(hourly_ratios.loc[bh, b]) * 100.0, 1) for b in TARGET_SPLIT_BUCKETS}
+        })
+    ratio_df = pd.DataFrame(ratio_rows)
+
+    return {
+        "df": split_df,
+        "ratio_df": ratio_df,
+        "source_label": ratio_source_label,
+        "daily_targets": bucket_daily_targets,
+        "till_targets": till_tgt,
+        "till_achieved": till_ach,
+    }
+
+
+hourly_target_model = _build_hourly_target_split_model()
+print(
+    f"✅ Hourly Target Split Created ({hourly_target_model['source_label']}): "
+    + ", ".join(f"{b}=₹{v:,.0f}" for b, v in hourly_target_model["daily_targets"].items())
+)
+
+
+# =========================================================
 # 🔥 BRAND ANALYSIS
 # =========================================================
 
@@ -4379,6 +4674,288 @@ def _render_hourly_trend(df):
             'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>')
 
 
+def _ach_badge_style(value):
+    if value is None or pd.isna(value):
+        return None, None
+    val = float(value)
+    if val >= 100.0:
+        return "#2ecc71", "#000000"  # Green background with black text
+    return "#dc3545", "#ffffff"      # Red background with white text
+
+
+def _render_hourly_target_vs_achieved(model):
+    if not model or model.get("df") is None or model["df"].empty:
+        return '<p style="color:#777">No hourly target split data available.</p>'
+
+    df = model["df"]
+    ratio_df = model.get("ratio_df", pd.DataFrame())
+    source_label = model.get("source_label", "Last Month")
+
+    header = '''<thead>
+      <tr style="background:#17365d;color:white">
+        <th rowspan="2" style="padding:7px;border:1px solid #d9d9d9;text-align:left;white-space:nowrap">Hours</th>
+        <th colspan="5" style="padding:7px;border:1px solid #d9d9d9;text-align:center;white-space:nowrap">Hourly Target</th>
+        <th colspan="5" style="padding:7px;border:1px solid #d9d9d9;text-align:center;white-space:nowrap">Hourly Achieved</th>
+        <th colspan="6" style="padding:7px;border:1px solid #d9d9d9;text-align:center;white-space:nowrap">Achieved %</th>
+      </tr>
+      <tr style="background:#1f4e78;color:white">
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KA</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">TN</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">MH</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KL</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">Lubov</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KA</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">TN</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">MH</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KL</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">Lubov</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">Total %</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KA</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">TN</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">MH</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">KL</th>
+        <th style="padding:6px;border:1px solid #d9d9d9;text-align:right">Lubov</th>
+      </tr>
+    </thead>'''
+
+    body = '<tbody>'
+    for _, row in df.iterrows():
+        hr_lbl = str(row["Hours"])
+        is_summary = hr_lbl.startswith("TOTAL") or hr_lbl.startswith("FULL DAY")
+        tr_style = ' style="font-weight:bold;background:#eaf0f6"' if is_summary else ''
+        body += f'<tr{tr_style}>'
+        body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:left;white-space:nowrap">{html.escape(hr_lbl)}</td>'
+
+        # Hourly Target (KA, TN, MH, KL, Lubov)
+        for b in TARGET_SPLIT_BUCKETS:
+            t_val = float(row[f"Tgt_{b}"]) if pd.notna(row[f"Tgt_{b}"]) else 0.0
+            body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;white-space:nowrap">₹{t_val:,.0f}</td>'
+
+        # Hourly Achieved (KA, TN, MH, KL, Lubov)
+        for b in TARGET_SPLIT_BUCKETS:
+            raw_a = row[f"Ach_{b}"]
+            if pd.isna(raw_a):
+                body += '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">-</td>'
+            else:
+                body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;white-space:nowrap">₹{float(raw_a):,.0f}</td>'
+
+        # Achieved % (Total %, KA, TN, MH, KL, Lubov)
+        for pct_col in ["Pct_Total"] + [f"Pct_{b}" for b in TARGET_SPLIT_BUCKETS]:
+            raw_p = row[pct_col]
+            if pd.isna(raw_p):
+                body += '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">-</td>'
+            else:
+                p_val = float(raw_p)
+                bg, fg = _ach_badge_style(p_val)
+                body += (
+                    f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;'
+                    f'background:{bg};color:{fg};font-weight:bold;white-space:nowrap">'
+                    f'{p_val:.1f}%</td>'
+                )
+        body += '</tr>'
+    body += '</tbody>'
+
+    main_table = (
+        f'<p style="margin:4px 0 8px 0;color:#444;font-size:12px">'
+        f'<b>Hourly Ratio Basis:</b> {html.escape(str(source_label))} average hourly sales share by Region &amp; Lubov.</p>'
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>'
+    )
+
+    # Compact Last Month Hourly Sales Ratio (%) table
+    ratio_html = ""
+    if ratio_df is not None and not ratio_df.empty:
+        r_cols = ["Hours"] + TARGET_SPLIT_BUCKETS
+        r_head = (
+            '<thead><tr style="background:#1f4e78;color:white">'
+            + ''.join(
+                f'<th style="padding:5px 8px;border:1px solid #d9d9d9;text-align:{"left" if c == "Hours" else "right"};white-space:nowrap">{html.escape(c)}</th>'
+                for c in r_cols
+            )
+            + '</tr></thead>'
+        )
+        r_body = '<tbody>'
+        for _, r_row in ratio_df[r_cols].iterrows():
+            is_tot = str(r_row["Hours"]).upper() == "TOTAL"
+            r_style = ' style="font-weight:bold;background:#eaf0f6"' if is_tot else ''
+            r_body += f'<tr{r_style}><td style="padding:5px 8px;border:1px solid #e5e5e5;white-space:nowrap">{html.escape(str(r_row["Hours"]))}</td>'
+            for b in TARGET_SPLIT_BUCKETS:
+                r_body += f'<td style="padding:5px 8px;border:1px solid #e5e5e5;text-align:right;color:#1f4e78;white-space:nowrap">{float(r_row[b]):.1f}%</td>'
+            r_body += '</tr>'
+        r_body += '</tbody>'
+        ratio_html = (
+            '<div style="margin-top:12px">'
+            '<div style="font-weight:bold;color:#1f4e78;margin-bottom:4px;font-size:12px">'
+            'Reference: Last Month Average Hourly Sales Ratio (%)</div>'
+            '<table cellpadding="5" cellspacing="0" style="border-collapse:collapse;'
+            'font:11px Arial;background:white;border:1px solid #d9e1f2">' + r_head + r_body + '</table></div>'
+        )
+
+    return main_table + ratio_html
+
+
+# =========================================================
+# 📦 BULK ORDER BREAKDOWN (STORE × SOURCE ACROSS PERIODS)
+# =========================================================
+
+BULK_ORDER_MIN_AMOUNT = float(os.environ.get("BULK_ORDER_MIN_AMOUNT", 2000))
+
+
+def _filter_bulk_orders(frame):
+    if frame is None or frame.empty:
+        return pd.DataFrame(columns=frame.columns if frame is not None else [])
+    net_s = pd.to_numeric(frame["Net Sales"], errors="coerce").fillna(0.0)
+    is_bulk = net_s >= BULK_ORDER_MIN_AMOUNT
+    for tag_col in ["channel", "label", "invoiceType", "customerName"]:
+        if tag_col in frame.columns:
+            txt = frame[tag_col].astype(str).str.lower()
+            is_bulk = is_bulk | txt.str.contains(r"\b(?:bulk|catering|party|corporate)\b", regex=True, na=False)
+    return frame[is_bulk].copy()
+
+
+def _build_bulk_order_tables():
+    period_map = [
+        ("Today", _filter_bulk_orders(today_cut)),
+        ("LW", _filter_bulk_orders(lastweek_cut)),
+        ("L2W", _filter_bulk_orders(last2week_cut)),
+        ("L3W", _filter_bulk_orders(last3week_cut)),
+        ("LY", _filter_bulk_orders(lastyear_cut)),
+        ("LY(SD)", _filter_bulk_orders(lastyear_sd_cut)),
+    ]
+
+    def summarize_slice(slices):
+        td_s = slices["Today"]
+        td_rev = _safe_sum(td_s, "Net Sales")
+        td_cnt = len(td_s) if td_s is not None else 0
+        row = {
+            "Today": td_rev,
+            "Today_Cnt": td_cnt,
+        }
+        for p_name in ["LW", "L2W", "L3W", "LY", "LY(SD)"]:
+            p_s = slices[p_name]
+            p_rev = _safe_sum(p_s, "Net Sales")
+            p_cnt = len(p_s) if p_s is not None else 0
+            row[p_name] = p_rev
+            row[f"{p_name}_Cnt"] = p_cnt
+            row[f"{p_name}%"] = _pct_change(td_rev, p_rev)
+        return row
+
+    # 1. Store × Source breakdown (TOTAL on top)
+    pair_set = set()
+    prepared_periods = {}
+    for p_name, p_df in period_map:
+        if p_df is None or p_df.empty:
+            prepared_periods[p_name] = pd.DataFrame(columns=["Store_Clean", "Source_Clean", "Net Sales"])
+            continue
+        tmp = p_df.copy()
+        tmp["Store_Clean"] = tmp["branchName"].astype(str).str.strip()
+        tmp["Source_Clean"] = tmp["Source Group"].map(_source_label)
+        prepared_periods[p_name] = tmp
+        for st, src_val in zip(tmp["Store_Clean"], tmp["Source_Clean"]):
+            if st:
+                pair_set.add((st, src_val))
+
+    store_source_rows = []
+    for st, src_val in sorted(pair_set):
+        slices = {
+            p_name: p_df[(p_df["Store_Clean"] == st) & (p_df["Source_Clean"] == src_val)]
+            for p_name, p_df in prepared_periods.items()
+        }
+        store_source_rows.append({
+            "Store Name": st,
+            "Source": src_val,
+            **summarize_slice(slices),
+        })
+
+    store_source_rows.sort(
+        key=lambda r: (-float(r["Today"]), -float(r["LW"]), r["Store Name"], r["Source"])
+    )
+
+    tot_slices = {p_name: p_df for p_name, p_df in prepared_periods.items()}
+    tot_store_source = {"Store Name": "TOTAL", "Source": "All Sources", **summarize_slice(tot_slices)}
+    store_source_df = pd.DataFrame([tot_store_source] + store_source_rows)
+
+    # 2. Source-level Bulk Order summary (TOTAL on top)
+    all_sources = sorted({src_val for _, src_val in pair_set})
+    ordered_sources = [s for s in PRIMARY_SOURCES if s in all_sources] + [
+        s for s in all_sources if s not in PRIMARY_SOURCES
+    ]
+    source_rows = []
+    for src_val in ordered_sources:
+        slices = {
+            p_name: p_df[p_df["Source_Clean"] == src_val]
+            for p_name, p_df in prepared_periods.items()
+        }
+        source_rows.append({
+            "Source": src_val,
+            **summarize_slice(slices),
+        })
+    tot_source = {"Source": "TOTAL", **summarize_slice(tot_slices)}
+    source_df = pd.DataFrame([tot_source] + source_rows)
+
+    return store_source_df, source_df
+
+
+def _render_bulk_order_tables(store_source_df, source_df):
+    def render_table(df, key_cols):
+        if df is None or df.empty:
+            return '<p style="color:#777">No bulk orders recorded in these windows.</p>'
+        period_cols = ["Today", "LW", "LW%", "L2W", "L2W%", "L3W", "L3W%", "LY", "LY%", "LY(SD)", "LY(SD)%"]
+        cols = list(key_cols) + period_cols
+        header = '<thead><tr style="background:#1f4e78;color:white">'
+        for c in cols:
+            align = "left" if c in key_cols else ("center" if "%" in c else "right")
+            header += f'<th style="padding:7px;border:1px solid #d9d9d9;text-align:{align};white-space:nowrap">{html.escape(c)}</th>'
+        header += '</tr></thead>'
+
+        body = '<tbody>'
+        for _, row in df.iterrows():
+            is_total = str(row[key_cols[0]]).upper() == "TOTAL"
+            tr_style = ' style="font-weight:bold;background:#eaf0f6"' if is_total else ''
+            body += f'<tr{tr_style}>'
+            for kc in key_cols:
+                body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:left;white-space:nowrap">{html.escape(str(row[kc]))}</td>'
+            for c in period_cols:
+                raw_val = row[c]
+                if "%" in c:
+                    if pd.isna(raw_val):
+                        body += '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">-</td>'
+                    else:
+                        val = float(raw_val)
+                        bg, fg = _growth_badge_style(val)
+                        body += (
+                            f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;'
+                            f'background:{bg};color:{fg};font-weight:bold;white-space:nowrap">'
+                            f'{val:+.1f}%</td>'
+                        )
+                else:
+                    val = float(raw_val) if pd.notna(raw_val) else 0.0
+                    cnt = int(row.get(f"{c}_Cnt", 0) or 0)
+                    cnt_txt = f' <span style="color:#444;font-weight:normal">({cnt})</span>' if cnt > 0 else ""
+                    body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;white-space:nowrap">₹{val:,.0f}{cnt_txt}</td>'
+            body += '</tr>'
+        body += '</tbody>'
+        return (
+            '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+            'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>'
+        )
+
+    note = (
+        f'<p style="margin:4px 0 8px 0;color:#444;font-size:12px">'
+        f'<b>Bulk Order Criteria:</b> Single order Net Sales &ge; ₹{BULK_ORDER_MIN_AMOUNT:,.0f} or Bulk/Party/Catering tagged '
+        f'(format: <code>₹Revenue (Orders)</code>).</p>'
+    )
+    src_block = (
+        '<div style="font-weight:bold;color:#1f4e78;margin:6px 0 4px 0;font-size:13px">1. Bulk Order Breakup by Source</div>'
+        + render_table(source_df, ["Source"])
+    )
+    st_src_block = (
+        '<div style="font-weight:bold;color:#1f4e78;margin:14px 0 4px 0;font-size:13px">2. Bulk Order Breakup by Store &amp; Source</div>'
+        + render_table(store_source_df, ["Store Name", "Source"])
+    )
+    return note + src_block + st_src_block
+
+
 def _build_growth_highlights(
     overall_source,
     brand_table,
@@ -4759,10 +5336,13 @@ def send_email():
         f'{styled_html(target_summary)}{eod_comp_html}{eod_chart_tag}'
         if "target_summary" in globals() else f"<p>Target data unavailable</p>{eod_comp_html}"
     )
+    bulk_store_source_df, bulk_source_df = _build_bulk_order_tables()
     sections = [
         f'<h2>Overall Revenue</h2>{_render_grouped_kpi(overall_source)}',
         f'<h2>EOD Projection</h2>{eod_html}',
         f'<h2>Hourly Sales Trend</h2>{_render_hourly_trend(hourly_trend_table)}',
+        f'<h2>Hourly Target Split (Target vs Achieved)</h2>{_render_hourly_target_vs_achieved(hourly_target_model)}',
+        f'<h2>Bulk Order Breakdown</h2>{_render_bulk_order_tables(bulk_store_source_df, bulk_source_df)}',
         f'<h2>Brand Performance</h2>{_render_grouped_kpi(brand_table)}'
     ]
     for brand, table in brand_source_tables:
@@ -5856,6 +6436,7 @@ try:
             "paceVs3wPct": float(eod_model["total"]["pace_pct"]) if 'eod_model' in locals() else 0.0
         },
         "eodHourlyCurve": eod_hourly_df.fillna("").to_dict(orient="records") if 'eod_hourly_df' in locals() and not eod_hourly_df.empty else [],
+        "hourlyTargetSplit": hourly_target_model["df"].fillna("").to_dict(orient="records") if 'hourly_target_model' in locals() and not hourly_target_model["df"].empty else [],
         "brandSummary": brand_summary.to_dict(orient="records") if 'brand_summary' in locals() and not brand_summary.empty else [],
         "sourceSummary": source_summary.to_dict(orient="records") if 'source_summary' in locals() and not source_summary.empty else [],
         "topStores": top_stores.to_dict(orient="records") if 'top_stores' in locals() and not top_stores.empty else [],
