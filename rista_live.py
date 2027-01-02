@@ -87,9 +87,12 @@ last_week = (business_day - timedelta(days=7)).strftime("%Y-%m-%d")
 last2week = (business_day - timedelta(days=14)).strftime("%Y-%m-%d")
 month_on_month = (business_day - timedelta(days=28)).strftime("%Y-%m-%d")
 last_year = (business_day - timedelta(days=364)).strftime("%Y-%m-%d")
+last_year_sd = (pd.Timestamp(business_day) - pd.DateOffset(years=1)).strftime("%Y-%m-%d")
 
 print("📅 Business Day:", today)
 print("📅 Last Week:", last_week)
+print("📅 Last Year (Same Day):", last_year)
+print("📅 Last Year (Same Date):", last_year_sd)
 print(f"🧠 Business Window: {business_day} 09:00 → Next Day 06:00")
 
 # ---------------- FETCH BRANCH ---------------- #
@@ -218,6 +221,7 @@ last3week_date = (business_day - timedelta(days=21)).strftime("%Y-%m-%d")
 last3week_df = fetch_sales(last3week_date)
 month_on_month_df = fetch_sales(month_on_month)
 lastyear_df = fetch_sales(last_year)
+lastyear_sd_df = fetch_sales(last_year_sd)
 
 # ---------------- DATE CLEAN ---------------- #
 
@@ -245,6 +249,7 @@ last2week_df = prepare_dates(last2week_df)
 last3week_df = prepare_dates(last3week_df)
 month_on_month_df = prepare_dates(month_on_month_df)
 lastyear_df = prepare_dates(lastyear_df)
+lastyear_sd_df = prepare_dates(lastyear_sd_df)
 
 # ---------------- TAGGING ---------------- #
 
@@ -255,6 +260,7 @@ last2week_df["Data_Type"] = "Last 2 Week"
 last3week_df["Data_Type"] = "Last 3 Week"
 month_on_month_df["Data_Type"] = "Last Month"
 lastyear_df["Data_Type"] = "Last Year"
+lastyear_sd_df["Data_Type"] = "Last Year SD"
 
 final_df = pd.concat([
     today_df,
@@ -263,7 +269,8 @@ final_df = pd.concat([
     last2week_df,
     last3week_df,
     month_on_month_df,
-    lastyear_df
+    lastyear_df,
+    lastyear_sd_df
 ], ignore_index=True)
 
 # ================================
@@ -644,6 +651,12 @@ lastyear_cut = _eligible_channel_frame(final_df[
     (final_df["status"] == "Closed")
 ])
 
+lastyear_sd_cut = _eligible_channel_frame(final_df[
+    (final_df["Data_Type"] == "Last Year SD") &
+    (final_df["Store Type"] == "COCO") &
+    (final_df["status"] == "Closed")
+])
+
 # Extra cuts for the redesigned Live Sales comparisons.
 yesterday_cut = _eligible_channel_frame(final_df[
     (final_df["Data_Type"] == "Yesterday") &
@@ -681,6 +694,7 @@ print("✅ Data Prepared Successfully")
 last2week_cut["BusinessHour"] = last2week_cut["Hour"].apply(map_business_hour)
 month_on_month_cut["BusinessHour"] = month_on_month_cut["Hour"].apply(map_business_hour)
 lastyear_cut["BusinessHour"] = lastyear_cut["Hour"].apply(map_business_hour)
+lastyear_sd_cut["BusinessHour"] = lastyear_sd_cut["Hour"].apply(map_business_hour)
 
 last2week_cut = last2week_cut[
     (last2week_cut["BusinessHour"] >= 8) &
@@ -695,6 +709,11 @@ month_on_month_cut = month_on_month_cut[
 lastyear_cut = lastyear_cut[
     (lastyear_cut["BusinessHour"] >= 8) &
     (lastyear_cut["BusinessHour"] <= cutoff_hour)
+].copy()
+
+lastyear_sd_cut = lastyear_sd_cut[
+    (lastyear_sd_cut["BusinessHour"] >= 8) &
+    (lastyear_sd_cut["BusinessHour"] <= cutoff_hour)
 ].copy()
 
 # ---------------- SESSION ---------------- #
@@ -956,7 +975,7 @@ def get_same_weekday_last_year(date):
 # 📈 OVERALL EXTENDED FUNCTION
 # =========================================================
 
-def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None, l3w_df=None):
+def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None, l3w_df=None, ly_sd_df=None):
 
     def calc(df):
         if df is None or df.empty:
@@ -971,7 +990,10 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None,
     def pct_diff(curr_s, base_s):
         out = []
         for c, b in zip(curr_s, base_s):
-            out.append(((c - b) / abs(b) * 100.0) if b else (0.0 if c == 0 else 100.0))
+            if b is None or pd.isna(b) or float(b) == 0.0:
+                out.append(float("nan"))
+            else:
+                out.append((float(c) - float(b)) / abs(float(b)) * 100.0)
         return pd.Series(out, index=curr_s.index)
 
     gt,dt,nt,tt = calc(today_df)
@@ -981,6 +1003,7 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None,
     g3,d3,n3,t3 = calc(l3w_df)
     gm,dm,nm,tm = calc(mom_df)
     gy,dy,ny,ty = calc(ly_df)
+    gysd,dysd,nysd,tysd = calc(ly_sd_df)
 
     df = pd.DataFrame({
         "Parameters":["Gross","Discount","Net","Txn","AOV","Discount %"],
@@ -990,25 +1013,28 @@ def build_overall_extended(today_df, lw_df, l2w_df, mom_df, ly_df, yest_df=None,
         "Last 2 Week":[g2,d2,n2,t2,n2/max(t2,1),d2/max(g2,1)*100],
         "Last 3 Week":[g3,d3,n3,t3,n3/max(t3,1),d3/max(g3,1)*100],
         "Last Month":[gm,dm,nm,tm,nm/max(tm,1),dm/max(gm,1)*100],
-        "Last Year":[gy,dy,ny,ty,ny/max(ty,1),dy/max(gy,1)*100]
+        "Last Year":[gy,dy,ny,ty,ny/max(ty,1),dy/max(gy,1)*100],
+        "Last Year SD":[gysd,dysd,nysd,tysd,nysd/max(tysd,1),dysd/max(gysd,1)*100]
     })
 
-    # Growth calculations (aligned with table % change logic)
+    # Growth calculations (aligned with table % change logic; "-" when base is 0)
     df["DoD Growth %"] = pct_diff(df["Today"], df["Yesterday"])
     df["LW GW %"] = pct_diff(df["Today"], df["Last Week"])
     df["L2W Growth %"] = pct_diff(df["Today"], df["Last 2 Week"])
     df["L3W Growth %"] = pct_diff(df["Today"], df["Last 3 Week"])
     df["MoM Growth %"] = pct_diff(df["Today"], df["Last Month"])
     df["LY Growth %"] = pct_diff(df["Today"], df["Last Year"])
+    df["LY(SD) Growth %"] = pct_diff(df["Today"], df["Last Year SD"])
 
     # Discount % uses percentage-point difference across comparisons
     disc_mask = df["Parameters"] == "Discount %"
-    df.loc[disc_mask, "DoD Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Yesterday"]
-    df.loc[disc_mask, "LW GW %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Week"]
-    df.loc[disc_mask, "L2W Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last 2 Week"]
-    df.loc[disc_mask, "L3W Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last 3 Week"]
-    df.loc[disc_mask, "MoM Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Month"]
-    df.loc[disc_mask, "LY Growth %"] = df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Year"]
+    df.loc[disc_mask, "DoD Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Yesterday"]) if gye else float("nan")
+    df.loc[disc_mask, "LW GW %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Week"]) if gl else float("nan")
+    df.loc[disc_mask, "L2W Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last 2 Week"]) if g2 else float("nan")
+    df.loc[disc_mask, "L3W Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last 3 Week"]) if g3 else float("nan")
+    df.loc[disc_mask, "MoM Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Month"]) if gm else float("nan")
+    df.loc[disc_mask, "LY Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Year"]) if gy else float("nan")
+    df.loc[disc_mask, "LY(SD) Growth %"] = (df.loc[disc_mask, "Today"] - df.loc[disc_mask, "Last Year SD"]) if gysd else float("nan")
 
     # =========================================================
     # 🔮 EOD PROJECTION (LAST 3 WEEKS HOURLY CURVE)
@@ -1206,6 +1232,11 @@ def brand_report(df, lw_df):
 
 def generate_insight(overall):
 
+    def _fmt_g(v):
+        if v is None or pd.isna(v):
+            return "-"
+        return f"{float(v):+.1f}%"
+
     try:
         row = overall[overall["Parameters"] == "Net"].iloc[0]
 
@@ -1215,18 +1246,22 @@ def generate_insight(overall):
         l3w = row["L3W Growth %"]
         mom = row["MoM Growth %"]
         ly = row["LY Growth %"]
+        ly_sd = row.get("LY(SD) Growth %", float("nan"))
 
         text = (
-            f"{dod:+.1f}% vs DoD, {lw:+.1f}% vs LW, {l2w:+.1f}% vs L2W, "
-            f"{l3w:+.1f}% vs L3W, {mom:+.1f}% vs MoM, {ly:+.1f}% vs LY"
+            f"{_fmt_g(dod)} vs DoD, {_fmt_g(lw)} vs LW, {_fmt_g(l2w)} vs L2W, "
+            f"{_fmt_g(l3w)} vs L3W, {_fmt_g(mom)} vs MoM, {_fmt_g(ly)} vs LY, {_fmt_g(ly_sd)} vs LY(SD)"
         )
 
-        if lw > 0 and ly < 0:
-            text += " → ⚠️ slowdown"
-        elif lw > 0 and ly > 0:
-            text += " → 🚀 strong growth"
-        elif lw < 0:
-            text += " → 🔻 decline"
+        if pd.notna(lw) and pd.notna(ly):
+            if lw > 0 and ly < 0:
+                text += " → ⚠️ slowdown"
+            elif lw > 0 and ly > 0:
+                text += " → 🚀 strong growth"
+            elif lw < 0:
+                text += " → 🔻 decline"
+        elif pd.notna(lw):
+            text += " → 🚀 growth" if lw > 0 else (" → 🔻 decline" if lw < 0 else "")
 
         return text
     except:
@@ -1328,7 +1363,8 @@ overall, eod = build_overall_extended(
     month_on_month_cut,
     lastyear_cut,
     yest_df=yesterday_cut,
-    l3w_df=last3week_cut
+    l3w_df=last3week_cut,
+    ly_sd_df=lastyear_sd_cut
 )
 
 insight_text = generate_insight(overall)
@@ -2380,8 +2416,11 @@ def _store_channel_rca(store_name, include_today=True):
 
         if include_today:
             if t_val > 0 or lw_val > 0:
-                g_pct = ((t_val - lw_val) / abs(lw_val) * 100.0) if lw_val else (0.0 if t_val == 0 else 100.0)
-                parts.append(f"{ch}: ₹{t_val:,.0f} vs ₹{lw_val:,.0f} ({g_pct:+.1f}%)")
+                if lw_val:
+                    g_pct = (t_val - lw_val) / abs(lw_val) * 100.0
+                    parts.append(f"{ch}: ₹{t_val:,.0f} vs ₹{lw_val:,.0f} ({g_pct:+.1f}%)")
+                else:
+                    parts.append(f"{ch}: ₹{t_val:,.0f} vs ₹0 (-)")
         else:
             if lw_val > 0:
                 parts.append(f"{ch}: ₹{lw_val:,.0f}")
@@ -2407,7 +2446,7 @@ top_stores = top_stores.join(lw_store, how="left").fillna(0)
 
 top_stores["Growth %"] = top_stores.apply(
     lambda r: ((r["Today_Sales"] - r["LW_Sales"]) / abs(r["LW_Sales"]) * 100.0)
-    if r["LW_Sales"] else (0.0 if r["Today_Sales"] == 0 else 100.0),
+    if r["LW_Sales"] else float("nan"),
     axis=1
 )
 
@@ -2434,7 +2473,7 @@ bottom_stores = bottom_stores.join(lw_store, how="left").fillna(0)
 
 bottom_stores["Growth %"] = bottom_stores.apply(
     lambda r: ((r["Today_Sales"] - r["LW_Sales"]) / abs(r["LW_Sales"]) * 100.0)
-    if r["LW_Sales"] else (0.0 if r["Today_Sales"] == 0 else 100.0),
+    if r["LW_Sales"] else float("nan"),
     axis=1
 )
 
@@ -2622,6 +2661,8 @@ def styled_html(df):
         "l3wgrowth%",
         "momgrowth%",
         "lygrowth%",
+        "ly(sd)growth%",
+        "lysdgrowth%",
         "ach%",
         "achievement%",
         "achievement"
@@ -2641,31 +2682,31 @@ def styled_html(df):
             df[col] = df[col].apply(
                 lambda value: (
                     f"{float(str(value).replace('%', '').replace(',', '').strip()):.1f}%"
-                    if pd.notna(value) and str(value).strip() != ""
-                    else ""
+                    if pd.notna(value) and str(value).strip() not in {"", "-"}
+                    else "-"
                 )
             )
             continue
         if is_growth_column(col):
             def growth_format(value):
                 try:
-                    if pd.isna(value) or str(value).strip() == "":
-                        return ""
+                    if pd.isna(value) or str(value).strip() in {"", "-"}:
+                        return '<div style="text-align:center;color:#666;white-space:nowrap;">-</div>'
 
                     val = float(
                         str(value).replace("%", "").replace(",", "").strip()
                     )
-                    bg = "#d4edda" if val >= 0 else "#f8d7da"
-                    color = "#155724" if val >= 0 else "#721c24"
+                    bg = "#2ecc71" if val >= 0 else "#dc3545"
+                    color = "#000000" if val >= 0 else "#ffffff"
 
                     return (
                         f'<div style="background:{bg};color:{color};'
                         f'padding:4px 8px;border-radius:4px;'
                         f'font-weight:bold;text-align:center;white-space:nowrap;">'
-                        f'{val:,.1f}%</div>'
+                        f'{val:+.1f}%</div>'
                     )
                 except (ValueError, TypeError):
-                    return ""
+                    return '<div style="text-align:center;color:#666;white-space:nowrap;">-</div>'
 
             df[col] = df[col].apply(growth_format)
             continue
@@ -3998,7 +4039,9 @@ push("Hourly", hourly_analysis)
 push_dashboard_summary(final_df, client)
 
 # =========================================================
-# 📊 REDESIGNED LIVE SALES EMAIL
+# 📊 REDESIGNED LIVE SALES EMAIL + SEPARATE AVAILABILITY LOSS EMAIL
+# =========================================================
+# 📊 REDESIGNED LIVE SALES EMAIL + SEPARATE AVAILABILITY LOSS EMAIL
 # =========================================================
 
 import html
@@ -4028,7 +4071,18 @@ def _safe_sum(frame, col):
 
 
 def _pct_change(current, base):
-    return ((current - base) / abs(base) * 100.0) if base else (0.0 if current == 0 else 100.0)
+    if base is None or pd.isna(base) or float(base) == 0.0:
+        return float("nan")
+    return (float(current) - float(base)) / abs(float(base)) * 100.0
+
+
+def _growth_badge_style(value):
+    if value is None or pd.isna(value):
+        return None, None
+    val = float(value)
+    if val >= 0:
+        return "#2ecc71", "#000000"  # Green background with black text
+    return "#dc3545", "#ffffff"      # Red background with white text
 
 
 def _metric_row(label, t, y, lw, l2w, l3w):
@@ -4061,10 +4115,11 @@ def _metric_row(label, t, y, lw, l2w, l3w):
         "Ord LW%": _pct_change(to, lo), "Ord LW": lo,
         "Ord L2W%": _pct_change(to, o2), "Ord L2W": o2,
         "Ord L3W%": _pct_change(to, o3), "Ord L3W": o3,
-        "Dis%": td, "Dis DoD%": td - yd,
-        "Dis LW%": td - ld, "Dis LW": ld,
-        "Dis L2W%": td - d2, "Dis L2W": d2,
-        "Dis L3W%": td - d3, "Dis L3W": d3,
+        "Dis%": td,
+        "Dis DoD%": (td - yd) if yo else float("nan"),
+        "Dis LW%": (td - ld) if lo else float("nan"), "Dis LW": ld,
+        "Dis L2W%": (td - d2) if o2 else float("nan"), "Dis L2W": d2,
+        "Dis L3W%": (td - d3) if o3 else float("nan"), "Dis L3W": d3,
         "AOV": taov, "AOV DoD%": _pct_change(taov, yaov),
         "AOV LW%": _pct_change(taov, laov), "AOV LW": laov,
         "AOV L2W%": _pct_change(taov, a2ov), "AOV L2W": a2ov,
@@ -4122,11 +4177,15 @@ def _render_grouped_kpi(df):
     for _, row in df.iterrows():
         total = str(row["Group"]).upper() == "TOTAL"
         body += '<tr style="font-weight:bold;background:#eaf0f6">' if total else '<tr>'
-        body += f'<td>{html.escape(str(row["Group"]))}</td>'
+        body += f'<td style="border-bottom:1px solid #e5e9f2;white-space:nowrap">{html.escape(str(row["Group"]))}</td>'
         for c in columns[1:]:
-            value = float(row[c]) if pd.notna(row[c]) else 0.0
+            raw_val = row[c]
             if "%" in c and c != "Dis%":
-                color = "#008000" if value >= 0 else "#c00000"
+                if pd.isna(raw_val):
+                    body += '<td style="text-align:center;color:#666;border-bottom:1px solid #e5e9f2;white-space:nowrap">-</td>'
+                    continue
+                value = float(raw_val)
+                bg, fg = _growth_badge_style(value)
                 if c in bracket_map:
                     base_col, fmt_type = bracket_map[c]
                     base_val = float(row[base_col]) if base_col in row and pd.notna(row[base_col]) else 0.0
@@ -4137,22 +4196,130 @@ def _render_grouped_kpi(df):
                     else:
                         base_txt = f"(₹{base_val:,.0f})"
                     body += (
-                        f'<td style="text-align:right;white-space:nowrap">'
-                        f'<span style="color:{color}">{value:+.1f}%</span> '
-                        f'<span style="color:#444;font-weight:normal">{base_txt}</span></td>'
+                        f'<td style="text-align:right;background:{bg};color:{fg};'
+                        f'font-weight:bold;border-bottom:1px solid #e5e9f2;white-space:nowrap">'
+                        f'{value:+.1f}% <span style="font-weight:normal">{base_txt}</span></td>'
                     )
                 else:
-                    body += f'<td style="text-align:right;color:{color};white-space:nowrap">{value:+.1f}%</td>'
+                    body += (
+                        f'<td style="text-align:right;background:{bg};color:{fg};'
+                        f'font-weight:bold;border-bottom:1px solid #e5e9f2;white-space:nowrap">'
+                        f'{value:+.1f}%</td>'
+                    )
             elif c == "Dis%":
-                body += f'<td style="text-align:right;white-space:nowrap">{value:.1f}%</td>'
+                value = float(raw_val) if pd.notna(raw_val) else 0.0
+                body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">{value:.1f}%</td>'
             elif c == "Orders":
-                body += f'<td style="text-align:right;white-space:nowrap">{value:,.0f}</td>'
+                value = float(raw_val) if pd.notna(raw_val) else 0.0
+                body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">{value:,.0f}</td>'
             else:
-                body += f'<td style="text-align:right;white-space:nowrap">₹{value:,.0f}</td>'
+                value = float(raw_val) if pd.notna(raw_val) else 0.0
+                body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">₹{value:,.0f}</td>'
         body += '</tr>'
     body += '</tbody>'
     return ('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
             'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>')
+
+
+def _build_eod_comparison_table():
+    """Full-day EOD comparison against LW, L2W, L3W, LY Same Day, and LY Same Date (with Day)."""
+    base_coco = _eligible_channel_frame(final_df[
+        (final_df["Store Type"] == "COCO") &
+        (final_df["status"] == "Closed")
+    ]).copy()
+
+    def full_day_rev(dtype):
+        if base_coco.empty:
+            return 0.0
+        return _safe_sum(base_coco[base_coco["Data_Type"] == dtype], "Net Sales")
+
+    today_eod_val = float(eod_model["total"]["eod"]) if "eod_model" in globals() else 0.0
+    lw_full_val = full_day_rev("Last Week")
+    l2w_full_val = full_day_rev("Last 2 Week")
+    l3w_full_val = full_day_rev("Last 3 Week")
+    ly_day_full_val = full_day_rev("Last Year")
+    ly_date_full_val = full_day_rev("Last Year SD")
+
+    ly_sd_dt = pd.Timestamp(business_day) - pd.DateOffset(years=1)
+    ly_sd_day_name = ly_sd_dt.strftime("%a")
+    ly_sd_col_header = f"LY Same Date Sales ({ly_sd_day_name})"
+
+    return pd.DataFrame([
+        {
+            "RowType": "Sales",
+            "Today EOD": today_eod_val,
+            "LW Sales": lw_full_val,
+            "L2W Sales": l2w_full_val,
+            "L3W Sales": l3w_full_val,
+            "LY Same Day Sales": ly_day_full_val,
+            "LY Same Date Sales (with Day)": f"₹{ly_date_full_val:,.0f} ({ly_sd_day_name})",
+            "_ly_sd_val": ly_date_full_val,
+            "_ly_sd_header": ly_sd_col_header,
+        },
+        {
+            "RowType": "EOD Growth %",
+            "Today EOD": float("nan"),
+            "LW Sales": _pct_change(today_eod_val, lw_full_val),
+            "L2W Sales": _pct_change(today_eod_val, l2w_full_val),
+            "L3W Sales": _pct_change(today_eod_val, l3w_full_val),
+            "LY Same Day Sales": _pct_change(today_eod_val, ly_day_full_val),
+            "LY Same Date Sales (with Day)": _pct_change(today_eod_val, ly_date_full_val),
+            "_ly_sd_val": ly_date_full_val,
+            "_ly_sd_header": ly_sd_col_header,
+        }
+    ])
+
+
+def _render_eod_comparison_table(df):
+    if df is None or df.empty:
+        return ""
+    cols = [
+        "Today EOD",
+        "LW Sales",
+        "L2W Sales",
+        "L3W Sales",
+        "LY Same Day Sales",
+        "LY Same Date Sales (with Day)"
+    ]
+    header = (
+        '<thead><tr style="background:#1f4e78;color:white">'
+        + ''.join(f'<th style="text-align:right;white-space:nowrap">{html.escape(c)}</th>' for c in cols)
+        + '</tr></thead>'
+    )
+    body = '<tbody>'
+    for _, row in df.iterrows():
+        rtype = str(row.get("RowType", "Sales"))
+        if rtype == "Sales":
+            body += '<tr style="font-weight:bold;background:white">'
+            for c in cols:
+                val = row[c]
+                if c == "LY Same Date Sales (with Day)":
+                    body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">{html.escape(str(val))}</td>'
+                else:
+                    num = float(val) if pd.notna(val) else 0.0
+                    body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">₹{num:,.0f}</td>'
+            body += '</tr>'
+        else:
+            body += '<tr style="background:#f8fafc">'
+            for c in cols:
+                val = row[c]
+                if pd.isna(val):
+                    body += '<td style="text-align:center;color:#666;border-bottom:1px solid #e5e9f2;white-space:nowrap">-</td>'
+                else:
+                    g_val = float(val)
+                    bg, fg = _growth_badge_style(g_val)
+                    body += (
+                        f'<td style="text-align:right;background:{bg};color:{fg};'
+                        f'font-weight:bold;border-bottom:1px solid #e5e9f2;white-space:nowrap">'
+                        f'{g_val:+.1f}%</td>'
+                    )
+            body += '</tr>'
+    body += '</tbody>'
+    return (
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2;margin-top:10px">'
+        + header + body + '</table>'
+    )
 
 
 def _simple_table(df, percent_cols=None, currency_cols=None):
@@ -4184,6 +4351,7 @@ def _simple_table(df, percent_cols=None, currency_cols=None):
 
 def _build_brand_source_tables(report_sources):
     result = []
+    period_frames = [today_cut, yesterday_cut, lastweek_cut, last2week_cut, last3week_cut]
     for brand in REPORT_BRANDS:
         rows = []
         for source in report_sources:
@@ -4195,12 +4363,26 @@ def _build_brand_source_tables(report_sources):
                 if source == "Offline" and "Store/Kitchen" in frame.columns:
                     mask = mask & _is_store_model(frame["Store/Kitchen"])
                 return frame[mask]
-            rows.append(_metric_row(source, pick(today_cut), pick(yesterday_cut), pick(lastweek_cut),
-                                    pick(last2week_cut), pick(last3week_cut)))
-        total_row = _metric_row("TOTAL",
-            today_cut[today_cut["Brand"] == brand], yesterday_cut[yesterday_cut["Brand"] == brand],
-            lastweek_cut[lastweek_cut["Brand"] == brand], last2week_cut[last2week_cut["Brand"] == brand],
-            last3week_cut[last3week_cut["Brand"] == brand])
+
+            picked = [pick(f) for f in period_frames]
+            has_any_activity = any(
+                (p is not None and not p.empty and (len(p) > 0 or _safe_sum(p, "Net Sales") > 0))
+                for p in picked
+            )
+            # For Boba Bar and Lubov (and non-primary extra channels), drop zero-sales channels
+            if brand in {"Boba Bar", "Lubov"} or source not in PRIMARY_SOURCES:
+                if not has_any_activity:
+                    continue
+
+            rows.append(_metric_row(source, *picked))
+
+        if not rows:
+            continue
+
+        total_row = _metric_row(
+            "TOTAL",
+            *[f[f["Brand"].astype(str).str.strip() == brand] for f in period_frames]
+        )
         result.append((brand, pd.DataFrame(rows + [total_row])))
     return result
 
@@ -4233,15 +4415,20 @@ def _render_store_rank_table(df):
         store_name = html.escape(str(row["Store Name"]))
         t_val = float(row["Today"]) if pd.notna(row["Today"]) else 0.0
         lw_val = float(row["Last Week"]) if pd.notna(row["Last Week"]) else 0.0
-        g_val = float(row["Growth %"]) if pd.notna(row["Growth %"]) else 0.0
-        g_color = "#008000" if g_val >= 0 else "#c00000"
+        raw_g = row["Growth %"]
+        if pd.isna(raw_g):
+            g_cell = '<td style="text-align:center;color:#666;white-space:nowrap;border-bottom:1px solid #e5e9f2">-</td>'
+        else:
+            g_val = float(raw_g)
+            bg, fg = _growth_badge_style(g_val)
+            g_cell = f'<td style="text-align:right;font-weight:bold;background:{bg};color:{fg};white-space:nowrap;border-bottom:1px solid #e5e9f2">{g_val:+.1f}%</td>'
         rca_txt = html.escape(str(row["RCA Channel Breakdown"] or "—"))
         body += (
             '<tr>'
             f'<td style="text-align:left;font-weight:bold;white-space:nowrap;border-bottom:1px solid #e5e9f2">{store_name}</td>'
             f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{t_val:,.0f}</td>'
             f'<td style="text-align:right;white-space:nowrap;border-bottom:1px solid #e5e9f2">₹{lw_val:,.0f}</td>'
-            f'<td style="text-align:right;font-weight:bold;color:{g_color};white-space:nowrap;border-bottom:1px solid #e5e9f2">{g_val:+.1f}%</td>'
+            f'{g_cell}'
             f'<td style="text-align:left;white-space:normal;line-height:1.4;color:#333;border-bottom:1px solid #e5e9f2">{rca_txt}</td>'
             '</tr>'
         )
@@ -4340,7 +4527,7 @@ def _format_hour_slot(bh):
 
 
 def _build_hourly_trend_table():
-    frames = [today_cut, lastweek_cut, last2week_cut]
+    frames = [today_cut, lastweek_cut, last2week_cut, lastyear_cut, lastyear_sd_cut]
     has_8am = any(
         (not f.empty and "BusinessHour" in f.columns and (f["BusinessHour"] == 8).any())
         for f in frames
@@ -4360,7 +4547,7 @@ def _build_hourly_trend_table():
         return total, offline, online
 
     rows = []
-    tot_t = tot_lw = tot_l2w = 0.0
+    tot_t = tot_lw = tot_l2w = tot_ly = tot_ly_sd = 0.0
     tot_off_t = tot_off_lw = tot_off_l2w = 0.0
     tot_on_t = tot_on_lw = tot_on_l2w = 0.0
 
@@ -4368,14 +4555,20 @@ def _build_hourly_trend_table():
         t_h = today_cut[today_cut["BusinessHour"] == bh] if not today_cut.empty else today_cut
         lw_h = lastweek_cut[lastweek_cut["BusinessHour"] == bh] if not lastweek_cut.empty else lastweek_cut
         l2w_h = last2week_cut[last2week_cut["BusinessHour"] == bh] if not last2week_cut.empty else last2week_cut
+        ly_h = lastyear_cut[lastyear_cut["BusinessHour"] == bh] if not lastyear_cut.empty else lastyear_cut
+        ly_sd_h = lastyear_sd_cut[lastyear_sd_cut["BusinessHour"] == bh] if not lastyear_sd_cut.empty else lastyear_sd_cut
 
         t_all, t_off, t_on = split_sales(t_h)
         lw_all, lw_off, lw_on = split_sales(lw_h)
         l2w_all, l2w_off, l2w_on = split_sales(l2w_h)
+        ly_all, _, _ = split_sales(ly_h)
+        ly_sd_all, _, _ = split_sales(ly_sd_h)
 
         tot_t += t_all
         tot_lw += lw_all
         tot_l2w += l2w_all
+        tot_ly += ly_all
+        tot_ly_sd += ly_sd_all
         tot_off_t += t_off
         tot_off_lw += lw_off
         tot_off_l2w += l2w_off
@@ -4390,6 +4583,10 @@ def _build_hourly_trend_table():
             "LW%": _pct_change(t_all, lw_all),
             "L2W": l2w_all,
             "L2W%": _pct_change(t_all, l2w_all),
+            "LY Same Day Rev": ly_all,
+            "LY%": _pct_change(t_all, ly_all),
+            "LY Same Date Rev": ly_sd_all,
+            "LY(SD)%": _pct_change(t_all, ly_sd_all),
             "Offline": t_off,
             "Off_LW%": _pct_change(t_off, lw_off),
             "Off_L2W%": _pct_change(t_off, l2w_off),
@@ -4405,6 +4602,10 @@ def _build_hourly_trend_table():
         "LW%": _pct_change(tot_t, tot_lw),
         "L2W": tot_l2w,
         "L2W%": _pct_change(tot_t, tot_l2w),
+        "LY Same Day Rev": tot_ly,
+        "LY%": _pct_change(tot_t, tot_ly),
+        "LY Same Date Rev": tot_ly_sd,
+        "LY(SD)%": _pct_change(tot_t, tot_ly_sd),
         "Offline": tot_off_t,
         "Off_LW%": _pct_change(tot_off_t, tot_off_lw),
         "Off_L2W%": _pct_change(tot_off_t, tot_off_l2w),
@@ -4421,18 +4622,20 @@ def _render_hourly_trend(df):
         return '<p style="color:#777">No hourly data available.</p>'
     columns = [
         "Hour", "Today", "LW", "LW%", "L2W", "L2W%",
+        "LY Same Day Rev", "LY%", "LY Same Date Rev", "LY(SD)%",
         "Offline", "Off_LW%", "Off_L2W%",
         "Online", "Online LW%", "Online L2W%"
     ]
     header = '''<thead>
       <tr style="background:#17365d;color:white">
         <th rowspan="2">Hour</th>
-        <th colspan="5">Overall</th>
+        <th colspan="9">Overall</th>
         <th colspan="3">Offline</th>
         <th colspan="3">Online</th>
       </tr>
       <tr style="background:#1f4e78;color:white">
         <th>Today</th><th>LW</th><th>LW%</th><th>L2W</th><th>L2W%</th>
+        <th>LY Same Day Rev</th><th>LY%</th><th>LY Same Date Rev</th><th>LY(SD)%</th>
         <th>Offline</th><th>Off_LW%</th><th>L2W%</th>
         <th>Online</th><th>Online LW%</th><th>L2W%</th>
       </tr>
@@ -4441,14 +4644,23 @@ def _render_hourly_trend(df):
     for _, row in df[columns].iterrows():
         total = str(row["Hour"]).upper() == "TOTAL"
         body += '<tr style="font-weight:bold;background:#eaf0f6">' if total else '<tr>'
-        body += f'<td style="white-space:nowrap">{html.escape(str(row["Hour"]))}</td>'
+        body += f'<td style="border-bottom:1px solid #e5e9f2;white-space:nowrap">{html.escape(str(row["Hour"]))}</td>'
         for c in columns[1:]:
-            value = float(row[c]) if pd.notna(row[c]) else 0.0
+            raw_val = row[c]
             if "%" in c:
-                color = "#008000" if value >= 0 else "#c00000"
-                body += f'<td style="text-align:right;color:{color};white-space:nowrap">{value:+.1f}%</td>'
+                if pd.isna(raw_val):
+                    body += '<td style="text-align:center;color:#666;border-bottom:1px solid #e5e9f2;white-space:nowrap">-</td>'
+                else:
+                    value = float(raw_val)
+                    bg, fg = _growth_badge_style(value)
+                    body += (
+                        f'<td style="text-align:right;background:{bg};color:{fg};'
+                        f'font-weight:bold;border-bottom:1px solid #e5e9f2;white-space:nowrap">'
+                        f'{value:+.1f}%</td>'
+                    )
             else:
-                body += f'<td style="text-align:right;white-space:nowrap">₹{value:,.0f}</td>'
+                value = float(raw_val) if pd.notna(raw_val) else 0.0
+                body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">₹{value:,.0f}</td>'
         body += '</tr>'
     body += '</tbody>'
     return ('<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
@@ -4480,71 +4692,79 @@ def _build_growth_highlights(
         tot_rows = overall_source[overall_source["Group"].astype(str).str.upper() == "TOTAL"]
         if not tot_rows.empty:
             tot = tot_rows.iloc[0]
+            def _f_pct(v):
+                return "-" if (v is None or pd.isna(v)) else f"{float(v):+.1f}%"
+
             rev = float(tot["Revenue"])
-            rev_lw = float(tot["Rev LW%"])
-            rev_l2w = float(tot["Rev L2W%"])
-            rev_dod = float(tot["Rev DoD%"])
+            rev_lw = tot["Rev LW%"]
+            rev_l2w = tot["Rev L2W%"]
+            rev_dod = tot["Rev DoD%"]
             orders = float(tot["Orders"])
-            ord_lw = float(tot["Ord LW%"])
+            ord_lw = tot["Ord LW%"]
             aov = float(tot["AOV"])
-            aov_lw = float(tot["AOV LW%"])
+            aov_lw = tot["AOV LW%"]
             dis = float(tot["Dis%"])
-            dis_lw = float(tot["Dis LW%"])
+            dis_lw = tot["Dis LW%"]
 
-            lw_base_rev = rev / (1 + rev_lw / 100.0) if (1 + rev_lw / 100.0) != 0 else rev
-            rev_swing = abs(rev - lw_base_rev)
-
-            if rev_lw >= 0:
-                add_point(
-                    positives, "Overall", rev_swing * 1.15,
-                    "Overall Net Revenue",
-                    f"₹{rev:,.0f} ({rev_lw:+.1f}% vs LW, {rev_l2w:+.1f}% vs L2W, {rev_dod:+.1f}% DoD)."
-                )
+            if pd.notna(rev_lw):
+                lw_base_rev = rev / (1 + float(rev_lw) / 100.0) if (1 + float(rev_lw) / 100.0) != 0 else rev
+                rev_swing = abs(rev - lw_base_rev)
+                if float(rev_lw) >= 0:
+                    add_point(
+                        positives, "Overall", rev_swing * 1.15,
+                        "Overall Net Revenue",
+                        f"₹{rev:,.0f} ({_f_pct(rev_lw)} vs LW, {_f_pct(rev_l2w)} vs L2W, {_f_pct(rev_dod)} DoD)."
+                    )
+                else:
+                    add_point(
+                        negatives, "Overall", rev_swing * 1.15,
+                        "Overall Net Revenue",
+                        f"₹{rev:,.0f} ({_f_pct(rev_lw)} vs LW, {_f_pct(rev_l2w)} vs L2W, {_f_pct(rev_dod)} DoD)."
+                    )
             else:
-                add_point(
-                    negatives, "Overall", rev_swing * 1.15,
-                    "Overall Net Revenue",
-                    f"₹{rev:,.0f} ({rev_lw:+.1f}% vs LW, {rev_l2w:+.1f}% vs L2W, {rev_dod:+.1f}% DoD)."
-                )
+                rev_swing = rev
 
-            if ord_lw >= 0:
-                add_point(
-                    positives, "Overall", rev_swing * 0.90,
-                    "Order Volume Expansion",
-                    f"{orders:,.0f} orders ({ord_lw:+.1f}% vs LW), supporting top-line momentum."
-                )
-            else:
-                add_point(
-                    negatives, "Overall", rev_swing * 0.90,
-                    "Order Volume Drop",
-                    f"{orders:,.0f} orders ({ord_lw:+.1f}% vs LW), dragging overall sales."
-                )
+            if pd.notna(ord_lw):
+                if float(ord_lw) >= 0:
+                    add_point(
+                        positives, "Overall", rev_swing * 0.90,
+                        "Order Volume Expansion",
+                        f"{orders:,.0f} orders ({_f_pct(ord_lw)} vs LW), supporting top-line momentum."
+                    )
+                else:
+                    add_point(
+                        negatives, "Overall", rev_swing * 0.90,
+                        "Order Volume Drop",
+                        f"{orders:,.0f} orders ({_f_pct(ord_lw)} vs LW), dragging overall sales."
+                    )
 
-            if aov_lw >= 1.0:
-                add_point(
-                    positives, "Overall", rev_swing * 0.70,
-                    "AOV Improvement",
-                    f"₹{aov:,.0f} ({aov_lw:+.1f}% vs LW), cushioning basket value."
-                )
-            elif aov_lw <= -1.0:
-                add_point(
-                    negatives, "Overall", rev_swing * 0.70,
-                    "AOV Contraction",
-                    f"₹{aov:,.0f} ({aov_lw:+.1f}% vs LW), reducing revenue per order."
-                )
+            if pd.notna(aov_lw):
+                if float(aov_lw) >= 1.0:
+                    add_point(
+                        positives, "Overall", rev_swing * 0.70,
+                        "AOV Improvement",
+                        f"₹{aov:,.0f} ({_f_pct(aov_lw)} vs LW), cushioning basket value."
+                    )
+                elif float(aov_lw) <= -1.0:
+                    add_point(
+                        negatives, "Overall", rev_swing * 0.70,
+                        "AOV Contraction",
+                        f"₹{aov:,.0f} ({_f_pct(aov_lw)} vs LW), reducing revenue per order."
+                    )
 
-            if dis_lw <= -0.5:
-                add_point(
-                    positives, "Overall", rev_swing * 0.65,
-                    "Discount Efficiency",
-                    f"Discount at {dis:.1f}% ({dis_lw:+.1f} pp vs LW), improving net realization."
-                )
-            elif dis_lw >= 0.5:
-                add_point(
-                    negatives, "Overall", rev_swing * 0.65,
-                    "Higher Discount Burn",
-                    f"Discount at {dis:.1f}% ({dis_lw:+.1f} pp vs LW), pressuring margins."
-                )
+            if pd.notna(dis_lw):
+                if float(dis_lw) <= -0.5:
+                    add_point(
+                        positives, "Overall", rev_swing * 0.65,
+                        "Discount Efficiency",
+                        f"Discount at {dis:.1f}% ({float(dis_lw):+.1f} pp vs LW), improving net realization."
+                    )
+                elif float(dis_lw) >= 0.5:
+                    add_point(
+                        negatives, "Overall", rev_swing * 0.65,
+                        "Higher Discount Burn",
+                        f"Discount at {dis:.1f}% ({float(dis_lw):+.1f} pp vs LW), pressuring margins."
+                    )
 
     # Helper for grouped KPI tables (Channel, Brand, City)
     def collect_grouped_signals(df, cat_name, prefix):
@@ -4554,10 +4774,15 @@ def _build_growth_highlights(
         for _, r in sub.iterrows():
             name = str(r["Group"]).strip()
             rev = float(r["Revenue"])
+            if pd.isna(r["Rev LW%"]):
+                if rev > 0:
+                    add_point(
+                        positives, cat_name, rev,
+                        f"{prefix}: {name}",
+                        f"₹{rev:,.0f} (- vs LW, {_f_pct(r['Rev L2W%'])} vs L2W | Orders {_f_pct(r['Ord LW%'])})."
+                    )
+                continue
             lw_pct = float(r["Rev LW%"])
-            l2w_pct = float(r["Rev L2W%"])
-            ord_lw = float(r["Ord LW%"])
-            dis_lw = float(r["Dis LW%"])
             lw_base = rev / (1 + lw_pct / 100.0) if (1 + lw_pct / 100.0) != 0 else rev
             swing = abs(rev - lw_base)
             if rev <= 0 and lw_base <= 0:
@@ -4567,13 +4792,14 @@ def _build_growth_highlights(
                 add_point(
                     positives, cat_name, score,
                     f"{prefix}: {name}",
-                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW, {l2w_pct:+.1f}% vs L2W | Orders {ord_lw:+.1f}%)."
+                    f"₹{rev:,.0f} ({_f_pct(lw_pct)} vs LW, {_f_pct(r['Rev L2W%'])} vs L2W | Orders {_f_pct(r['Ord LW%'])})."
                 )
             elif lw_pct < 0:
+                dis_txt = f"{float(r['Dis LW%']):+.1f} pp" if pd.notna(r["Dis LW%"]) else "-"
                 add_point(
                     negatives, cat_name, score,
                     f"{prefix}: {name}",
-                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW, {l2w_pct:+.1f}% vs L2W | Orders {ord_lw:+.1f}%, Dis {dis_lw:+.1f} pp)."
+                    f"₹{rev:,.0f} ({_f_pct(lw_pct)} vs LW, {_f_pct(r['Rev L2W%'])} vs L2W | Orders {_f_pct(r['Ord LW%'])}, Dis {dis_txt})."
                 )
 
     collect_grouped_signals(overall_source, "Channel", "Channel")
@@ -4588,8 +4814,9 @@ def _build_growth_highlights(
         for _, r in sub.iterrows():
             src = str(r["Group"]).strip()
             rev = float(r["Revenue"])
+            if pd.isna(r["Rev LW%"]):
+                continue
             lw_pct = float(r["Rev LW%"])
-            ord_lw = float(r["Ord LW%"])
             lw_base = rev / (1 + lw_pct / 100.0) if (1 + lw_pct / 100.0) != 0 else rev
             swing = abs(rev - lw_base)
             if max(rev, lw_base) < 3000:
@@ -4599,13 +4826,13 @@ def _build_growth_highlights(
                 add_point(
                     positives, "BrandChannel", score,
                     f"{brand} × {src}",
-                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW | Orders {ord_lw:+.1f}%)."
+                    f"₹{rev:,.0f} ({_f_pct(lw_pct)} vs LW | Orders {_f_pct(r['Ord LW%'])})."
                 )
             elif lw_pct < 0:
                 add_point(
                     negatives, "BrandChannel", score,
                     f"{brand} × {src}",
-                    f"₹{rev:,.0f} ({lw_pct:+.1f}% vs LW | Orders {ord_lw:+.1f}%)."
+                    f"₹{rev:,.0f} ({_f_pct(lw_pct)} vs LW | Orders {_f_pct(r['Ord LW%'])})."
                 )
 
     # 4. Hourly momentum (strongest and weakest slots)
@@ -4615,6 +4842,8 @@ def _build_growth_highlights(
             slot = str(r["Hour"]).strip()
             t_val = float(r["Today"])
             lw_val = float(r["LW"])
+            if pd.isna(r["LW%"]):
+                continue
             lw_pct = float(r["LW%"])
             swing = abs(t_val - lw_val)
             if max(t_val, lw_val) < 5000:
@@ -4624,13 +4853,13 @@ def _build_growth_highlights(
                 add_point(
                     positives, "Hourly", score,
                     f"Peak Slot ({slot})",
-                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({lw_pct:+.1f}% vs LW)."
+                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({_f_pct(lw_pct)} vs LW)."
                 )
             elif lw_pct < 0:
                 add_point(
                     negatives, "Hourly", score,
                     f"Weak Slot ({slot})",
-                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({lw_pct:+.1f}% vs LW)."
+                    f"₹{t_val:,.0f} vs ₹{lw_val:,.0f} LW ({_f_pct(lw_pct)} vs LW)."
                 )
 
     # 5. Store-level top gainer & sharpest drag
@@ -4812,20 +5041,22 @@ def send_email():
         '</div>'
         if eod_chart_buf is not None else ""
     )
+    eod_comp_table = _build_eod_comparison_table()
+    eod_comp_html = _render_eod_comparison_table(eod_comp_table)
     eod_html = (
-        f'{styled_html(target_summary)}{eod_chart_tag}'
-        if "target_summary" in globals() else "<p>Target data unavailable</p>"
+        f'{styled_html(target_summary)}{eod_comp_html}{eod_chart_tag}'
+        if "target_summary" in globals() else f"{eod_comp_html}"
     )
     sections = [
         f'<h2>Overall Revenue</h2>{_render_grouped_kpi(overall_source)}',
         f'<h2>EOD Projection</h2>{eod_html}',
+        f'<h2>Hourly Sales Trend</h2>{_render_hourly_trend(hourly_trend_table)}',
         f'<h2>Brand Performance</h2>{_render_grouped_kpi(brand_table)}'
     ]
     for brand, table in brand_source_tables:
         sections.append(f'<h2>{html.escape(brand)} × Overall</h2>{_render_grouped_kpi(table)}')
     sections.extend([
         f'<h2>City × Overall</h2>{_render_grouped_kpi(city_table)}',
-        f'<h2>Hourly Sales Trend</h2>{_render_hourly_trend(hourly_trend_table)}',
         f'<h2>Top Stores</h2>{_render_store_rank_table(top)}',
         f'<h2>Bottom Stores</h2>{_render_store_rank_table(bottom)}',
         f'<h2>Zero Stores</h2>{_render_zero_stores_table(zero_table)}'
@@ -4858,6 +5089,215 @@ def send_email():
         server.login(email_user, email_pass)
         server.sendmail(email_user, receivers, msg.as_string())
     print("📩 Redesigned Live Sales email sent")
+# ---------------- REVENUE LOSS EMAIL: AVAILABILITY-BASED ---------------- #
+AVAILABILITY_SHEET_ID = "1vSoZh0KNTXV65tlQFSxu18eSJaukPXb7-SpKE3IaFyo"
+
+
+def _parse_availability(value):
+    try:
+        raw = str(value).replace("%", "").replace(",", "").strip()
+        if not raw or raw.lower() in {"nan", "none", "-"}:
+            return None
+        number = float(raw)
+        if number > 1:
+            number /= 100.0
+        return min(max(number, 0.0), 1.0)
+    except Exception:
+        return None
+
+
+def _read_stock_availability():
+    book = client.open_by_key(AVAILABILITY_SHEET_ID)
+    ws = None
+    for tab_name in ["All Store", "All Stores"]:
+        try:
+            ws = book.worksheet(tab_name)
+            break
+        except Exception:
+            pass
+    if ws is None:
+        raise RuntimeError('Availability tab not found. Expected "All Store" or "All Stores".')
+
+    values = ws.get_all_values()
+    header_idx = None
+    store_idx = 0
+    stock_cols = []
+    for i, row in enumerate(values[:15]):
+        normalized = [str(x).strip().lower() for x in row]
+        if any(x in {"store", "store name"} for x in normalized) and any("stock avail" in x for x in normalized):
+            header_idx = i
+            store_idx = next(j for j, x in enumerate(normalized) if x in {"store", "store name"})
+            stock_cols = [j for j, x in enumerate(normalized) if "stock avail" in x]
+            break
+    if header_idx is None or len(stock_cols) < 2:
+        raise RuntimeError("Could not identify Store and the Frozen Bottle/Madno Stock Avail % columns in Availability sheet.")
+
+    # In the supplied sheet layout, stock availability columns are grouped by
+    # brand in the row immediately above the subheaders: Frozen Bottle then Madno.
+    brand_by_col = {}
+    for col_idx in stock_cols:
+        brand_name = ""
+        for r in range(header_idx - 1, max(-1, header_idx - 5), -1):
+            if col_idx < len(values[r]) and str(values[r][col_idx]).strip():
+                candidate = str(values[r][col_idx]).strip()
+                if candidate.lower() in {"frozen bottle", "madno", "lubov"}:
+                    brand_name = candidate
+                    break
+        brand_by_col[col_idx] = brand_name
+
+    # Fallback to the first two Stock Avail % columns in the visible sheet layout.
+    unnamed = [c for c in stock_cols if not brand_by_col.get(c)]
+    if unnamed:
+        if len(stock_cols) >= 2:
+            brand_by_col[stock_cols[0]] = brand_by_col.get(stock_cols[0]) or "Frozen Bottle"
+            brand_by_col[stock_cols[1]] = brand_by_col.get(stock_cols[1]) or "Madno"
+
+    records = {}
+    for row in values[header_idx + 1:]:
+        if store_idx >= len(row):
+            continue
+        store = str(row[store_idx]).strip()
+        if not store:
+            continue
+        rec = {}
+        for col_idx in stock_cols:
+            brand = brand_by_col.get(col_idx, "")
+            if brand in {"Frozen Bottle", "Madno"} and col_idx < len(row):
+                rec[brand] = _parse_availability(row[col_idx])
+        if rec:
+            records[store.lower()] = rec
+    return records
+
+
+def _build_availability_loss_data():
+    availability = _read_stock_availability()
+    rows = []
+    for brand in ["Frozen Bottle", "Madno"]:
+        stores = set(today_cut.loc[today_cut["Brand"] == brand, "branchName"].astype(str))
+        stores |= set(lastweek_cut.loc[lastweek_cut["Brand"] == brand, "branchName"].astype(str))
+        for store in sorted(stores):
+            av = availability.get(store.strip().lower(), {}).get(brand)
+            if av is None:
+                continue
+            t = today_cut[(today_cut["Brand"] == brand) & (today_cut["branchName"].astype(str).str.strip() == store.strip())]
+            lw = lastweek_cut[(lastweek_cut["Brand"] == brand) & (lastweek_cut["branchName"].astype(str).str.strip() == store.strip())]
+            today_rev = _safe_sum(t, "Net Sales")
+            lw_rev = _safe_sum(lw, "Net Sales")
+            estimated_loss = max(lw_rev, 0) * (1 - av)
+            actual_gap = max(lw_rev - today_rev, 0)
+            city_vals = branch_master.loc[branch_master["Store Name"].astype(str).str.strip() == store.strip(), "City"]
+            city = str(city_vals.iloc[0]).strip() if not city_vals.empty else "UNKNOWN"
+            rows.append({"Brand": brand, "Store Name": store, "City": city,
+                         "Availability": av * 100, "Today Rev": today_rev,
+                         "LW Rev": lw_rev, "Revenue Loss": estimated_loss,
+                         "Actual Revenue Drop": actual_gap})
+    data = pd.DataFrame(rows)
+    if data.empty:
+        raise RuntimeError("No matching Frozen Bottle/Madno store availability rows were matched to COCO sales data.")
+    return data
+
+
+def _availability_total(group):
+    base = group["LW Rev"].clip(lower=0)
+    denominator = base.sum()
+    availability = ((base * group["Availability"]).sum() / denominator) if denominator else group["Availability"].mean()
+    return pd.Series({"Availability %": availability,
+                      "Today's Rev": group["Today Rev"].sum(),
+                      "LW Rev": group["LW Rev"].sum(),
+                      "Revenue Loss": group["Revenue Loss"].sum()})
+
+
+def _availability_loss_tables(data):
+    def aggregate_rows(frame, group_col):
+        rows = []
+        for key, group in frame.groupby(group_col, dropna=False):
+            rows.append({group_col: key, **_availability_total(group).to_dict()})
+        result = pd.DataFrame(rows)
+        return result
+
+    overall = aggregate_rows(data, "Brand")
+    overall_total = {"Brand": "TOTAL", **_availability_total(data).to_dict()}
+    overall = pd.concat([overall, pd.DataFrame([overall_total])], ignore_index=True)
+
+    city = aggregate_rows(data, "City")
+    city_total = {"City": "TOTAL", **_availability_total(data).to_dict()}
+    city = pd.concat([city, pd.DataFrame([city_total])], ignore_index=True)
+    if not city.empty:
+        city = pd.concat([
+            city[city["City"] != "TOTAL"].sort_values("Revenue Loss", ascending=False),
+            city[city["City"] == "TOTAL"]
+        ], ignore_index=True)
+
+    store_wide = None
+    for brand in ["Frozen Bottle", "Madno"]:
+        part = data[data["Brand"] == brand][["Store Name", "Availability", "Today Rev", "LW Rev", "Revenue Loss"]].copy()
+        part = part.rename(columns={c: f"{brand} {c}" for c in ["Availability", "Today Rev", "LW Rev", "Revenue Loss"]})
+        store_wide = part if store_wide is None else store_wide.merge(part, on="Store Name", how="outer")
+    store_wide = store_wide.fillna(0)
+    total_row = {c: 0 for c in store_wide.columns}
+    total_row["Store Name"] = "TOTAL"
+    for brand in ["Frozen Bottle", "Madno"]:
+        sub = data[data["Brand"] == brand]
+        total_row[f"{brand} Availability"] = float(_availability_total(sub)["Availability %"]) if not sub.empty else 0
+        for metric in ["Today Rev", "LW Rev", "Revenue Loss"]:
+            total_row[f"{brand} {metric}"] = float(sub[metric].sum())
+    store_wide = pd.concat([store_wide, pd.DataFrame([total_row])], ignore_index=True)
+    store_wide = pd.concat([
+        store_wide[store_wide["Store Name"] != "TOTAL"].sort_values("Store Name"),
+        store_wide[store_wide["Store Name"] == "TOTAL"]
+    ], ignore_index=True)
+    return overall, city, store_wide
+
+
+def send_revenue_loss_email():
+    email_user = os.environ.get("EMAIL_USER")
+    email_pass = os.environ.get("EMAIL_PASS")
+    to_email = os.environ.get("EMAIL_TO_REVENUE_LOSS") or os.environ.get("EMAIL_TO", "")
+    cc_email = os.environ.get("EMAIL_CC_REVENUE_LOSS") or os.environ.get("EMAIL_CC", "")
+    if not email_user or not email_pass or not to_email:
+        print("⚠️ Revenue Loss email skipped: email credentials/recipient missing")
+        return
+    try:
+        data = _build_availability_loss_data()
+        overall, city, stores = _availability_loss_tables(data)
+        worst_brand = data.groupby("Brand")["Revenue Loss"].sum().sort_values(ascending=False)
+        worst_city = data.groupby("City")["Revenue Loss"].sum().sort_values(ascending=False)
+        worst_store = data.groupby(["Brand", "Store Name"])["Revenue Loss"].sum().sort_values(ascending=False)
+        total_lw = data["LW Rev"].clip(lower=0).sum()
+        total_loss = data["Revenue Loss"].sum()
+        overall_avail = (1 - total_loss / total_lw) * 100 if total_lw else data["Availability"].mean()
+        insights = [
+            f"Overall stock availability: {overall_avail:.1f}% across {data['Store Name'].nunique()} matched stores.",
+            f"Estimated availability-related revenue loss: ₹{total_loss:,.0f}.",
+            f"Highest estimated brand loss: {worst_brand.index[0]} (₹{worst_brand.iloc[0]:,.0f})." if not worst_brand.empty else "Brand loss: unavailable.",
+            f"Highest estimated city loss: {worst_city.index[0]} (₹{worst_city.iloc[0]:,.0f})." if not worst_city.empty else "City loss: unavailable.",
+            f"Highest estimated store loss: {worst_store.index[0][1]} – {worst_store.index[0][0]} (₹{worst_store.iloc[0]:,.0f})." if not worst_store.empty else "Store loss: unavailable."
+        ]
+        body = f'''<div style="font-family:Arial;background:#f4f6f9;padding:18px">
+          <h1 style="color:#1f4e78">AVAILABILITY – ESTIMATED REVENUE LOSS</h1>
+          <p><b>Business Date:</b> {business_day.strftime('%d %b %Y')} | <b>Data Till:</b> {now.strftime('%d %b %Y %I:%M %p')}</p>
+          <div style="background:white;padding:14px;border-radius:7px"><h2>Executive Insights</h2><ul>{''.join('<li>'+html.escape(x)+'</li>' for x in insights)}</ul></div>
+          <h2>Overall Brand Performance</h2>{_simple_table(overall, percent_cols=["Availability %"], currency_cols=["Today's Rev", "LW Rev", "Revenue Loss"])}
+          <h2>City Level</h2>{_simple_table(city, percent_cols=["Availability %"], currency_cols=["Today's Rev", "LW Rev", "Revenue Loss"])}
+          <h2>Brand × Store Level</h2>{_simple_table(stores, percent_cols=["Frozen Bottle Availability", "Madno Availability"], currency_cols=[c for c in stores.columns if any(x in c for x in ["Today Rev", "LW Rev", "Revenue Loss"])])}
+          <p style="font-size:11px;color:#666"><b>Method:</b> Store estimated loss = Last Week revenue (same reporting-time window) × (1 − Stock Avail %). Availability is taken only from the Stock Avail % column; Item Avail %, OOS hours, Store-off hours and OOS Now are not used in the calculation. Lubov is excluded.</p>
+        </div>'''
+        msg = MIMEMultipart("alternative")
+        msg["From"] = email_user
+        msg["To"] = to_email
+        if cc_email:
+            msg["Cc"] = cc_email
+        msg["Subject"] = f"⚠️ Availability Revenue Loss - {business_day.strftime('%d %b %Y')}"
+        msg.attach(MIMEText(body, "html", "utf-8"))
+        receivers = [x.strip() for x in (to_email + "," + cc_email).split(",") if x.strip()]
+        with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as server:
+            server.starttls()
+            server.login(email_user, email_pass)
+            server.sendmail(email_user, receivers, msg.as_string())
+        print("📩 Separate Availability Revenue Loss email sent")
+    except Exception as exc:
+        # Keep the primary Live Sales mail and all other reports running.
+        print(f"⚠️ Revenue Loss email failed without stopping Live Sales: {exc}")
 
 
 # =========================================================
@@ -4865,6 +5305,7 @@ def send_email():
 # =========================================================
 
 send_email()
+send_revenue_loss_email()
 send_am_mail()
 send_tm_mail()
 
@@ -4933,18 +5374,20 @@ def send_telegram_live():
 
     def fmt_pct(value):
         try:
+            if value is None or pd.isna(value):
+                return "-"
             return f"{float(value):+.1f}%"
         except:
-            return "0.0%"
+            return "-"
 
     def calc_growth(today_value, lw_value):
         try:
-            return (
-                (float(today_value) - float(lw_value))
-                / max(float(lw_value), 1)
-            ) * 100
+            lw_f = float(lw_value)
+            if lw_f == 0:
+                return None
+            return ((float(today_value) - lw_f) / abs(lw_f)) * 100
         except:
-            return 0
+            return None
 
     # =====================================================
     # OVERALL KPI
@@ -5425,7 +5868,13 @@ def send_telegram_live():
     # 🧠 KEY TAKEAWAY
     # =====================================================
 
-    if net_growth > 0:
+    if net_growth is None:
+
+        insight_line = (
+            "🟡 Last Week revenue was ₹0 (-)."
+        )
+
+    elif net_growth > 0:
 
         insight_line = (
             f"🟢 Net Revenue is "
@@ -5689,6 +6138,7 @@ try:
             "l2wNet": l2w_net_val,
             "momNet": mom_net_val,
             "lyNet": ly_net_val,
+            "lySdNet": float(lastyear_sd_cut["Net Sales"].sum()) if 'lastyear_sd_cut' in locals() and not lastyear_sd_cut.empty else 0.0,
             "eodProjection": float(eod_model["total"]["eod"]) if 'eod_model' in locals() else 0.0,
             "avg3wFull": float(eod_model["total"]["full_3w"]) if 'eod_model' in locals() else 0.0,
             "paceVs3wPct": float(eod_model["total"]["pace_pct"]) if 'eod_model' in locals() else 0.0
