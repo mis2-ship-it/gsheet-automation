@@ -1,12 +1,30 @@
 {
-  "syncedAt": "02-Jan-2027 09:39 AM IST",
+  "syncedAt": "02-Jan-2027 10:09 AM IST",
   "businessDate": "2027-01-02",
   "lwDate": "2026-12-26",
   "month": "Jan-2027",
   "ref1Y": "2026-01-03",
   "ref2Y": "2025-01-04",
-  "cutoffBH": 8,
-  "latestHourSlot": "",
-  "topStore": {},
-  "rowsCount": 0
+  "cutoffBH": 9,
+  "latestHourSlot": "9-10AM",
+  "topStore": {
+    "Date": "2027-01-02",
+    "Month": "Jan-2027",
+    "BusinessHour": 9,
+    "Hour_Slot": "9-10AM",
+    "Region": "KA",
+    "AM": "Kamrul",
+    "Store_Name": "JP Nagar",
+    "Orders": 1,
+    "Sales_Curr": 336.4,
+    "Sales_LW": 0.0,
+    "Sales_1Y_Ago": 458.0,
+    "Sales_2Y_Ago": 0.0,
+    "Ref_LW_Date": "2026-12-26",
+    "Ref_1Y_Date": "2026-01-03",
+    "Ref_2Y_Date": "2025-01-04",
+    "Cutoff_BH": 9,
+    "Synced_At": "02-Jan-2027 10:09 AM IST"
+  },
+  "rowsCount": 2825
 }
