@@ -1,259 +1,341 @@
 import os
 import json
 import time
+import uuid
+import base64
+from datetime import datetime, timedelta, timezone
+
 import jwt
 import requests
-import pandas as pd
-import gspread
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from google.oauth2.service_account import Credentials
+from playwright.sync_api import sync_playwright
 
-IST = ZoneInfo("Asia/Kolkata")
-BASE_URL = "https://api.ristaapps.com/v1"
-SHEET_ID = "1CVUS-BSBfDIoQI4Yk2GB4_Zp1CIJRF-9YRfpvCih-FM"
+IST = timezone(timedelta(hours=5, minutes=30))
 
-API_KEY = os.environ["API_KEY"]
-SECRET_KEY = os.environ["SECRET_KEY"]
 
-def get_headers():
-    now_ts = int(time.time())
-    token = jwt.encode({"iss": API_KEY, "iat": now_ts}, SECRET_KEY, algorithm="HS256")
-    return {"x-api-key": API_KEY, "x-api-token": token, "content-type": "application/json"}
+def fmt_lacs(val: float) -> str:
+    return f"₹{val / 100_000:.2f} L"
 
-def get_google_client():
-    creds = Credentials.from_service_account_info(
-        json.loads(os.environ["GOOGLE_CREDENTIALS"]),
-        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
+
+def fmt_inr(val: float) -> str:
+    return f"₹{val:,.0f}"
+
+
+def rista_headers() -> dict:
+    api_key = os.environ["API_KEY"]
+    secret = os.environ["SECRET_KEY"]
+    jti = str(uuid.uuid4())
+    token = jwt.encode(
+        {"iss": api_key, "iat": int(time.time()), "jti": jti},
+        secret,
+        algorithm="HS256",
     )
-    return gspread.authorize(creds)
+    return {
+        "x-api-key": api_key,
+        "x-api-token": token,
+        "x-message-id": jti,
+        "content-type": "application/json",
+    }
 
-def fetch_branches():
-    r = requests.get(f"{BASE_URL}/branch/list", headers=get_headers(), timeout=30)
-    r.raise_for_status()
-    js = r.json()
-    rows = js.get("data", []) if isinstance(js, dict) else js
-    return [b for b in rows if b.get("status") == "Active"]
 
-def fetch_branch_day(branch_code, day_str):
-    all_rows, last_key = [], None
+def fetch_sales_day(branch_code: str, day_str: str) -> list:
+    rows = []
+    last_key = None
     while True:
         params = {"branch": branch_code, "day": day_str}
         if last_key:
             params["lastKey"] = last_key
-        try:
-            r = requests.get(f"{BASE_URL}/sales/summary", headers=get_headers(), params=params, timeout=20)
-            if r.status_code != 200:
-                return pd.DataFrame()
-            js = r.json()
-            rows = js.get("data", [])
-            if not rows:
-                break
-            all_rows.append(pd.json_normalize(rows))
-            last_key = js.get("lastKey")
-            if not last_key:
-                break
-        except Exception:
-            return pd.DataFrame()
-    return pd.concat(all_rows, ignore_index=True) if all_rows else pd.DataFrame()
+        resp = requests.get(
+            "https://api.ristaapps.com/v1/sales/page",
+            headers=rista_headers(),
+            params=params,
+            timeout=45,
+        )
+        resp.raise_for_status()
+        payload = resp.json() or {}
+        batch = payload.get("data") or []
+        rows.extend(batch)
+        last_key = payload.get("lastKey")
+        if not last_key or not batch:
+            break
+    return rows
 
-def fetch_range_parallel(branches, dates_list):
-    frames = []
-    tasks = [(b["branchCode"], d) for d in dates_list for b in branches]
-    with ThreadPoolExecutor(max_workers=12) as ex:
-        futs = [ex.submit(fetch_branch_day, b, d) for b, d in tasks]
-        for f in as_completed(futs):
-            df = f.result()
-            if df is not None and not df.empty:
-                frames.append(df)
-    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
-def build_ceo_ftd_mtd():
-    now_ist = datetime.now(IST)
-    # FTD = Yesterday (business day before today's business day)
-    today_biz_day = (now_ist - timedelta(days=1)).date() if now_ist.hour < 6 else now_ist.date()
-    default_ftd_day = today_biz_day - timedelta(days=1)
+def build_summary_from_invoices(invoices: list, label: str, date_range_text: str) -> dict:
+    net_rev = 0.0
+    orders = 0
+    instore_orders = 0
+    online_orders = 0
+    store_rev = {}
+    store_orders = {}
+    cat_rev = {}
 
-    raw_report_date = (os.environ.get("REPORT_DATE") or "").strip()
-    if raw_report_date:
-        rep_dt = datetime.strptime(raw_report_date, "%Y-%m-%d").date()
-    else:
-        rep_dt = default_ftd_day
+    for inv in invoices:
+        if str(inv.get("status", "")).lower() != "closed":
+            continue
+        orders += 1
+        ch = str(inv.get("channel", "")).upper()
+        if "INSTORE" in ch or "DINE" in ch or "POS" in ch:
+            instore_orders += 1
+        else:
+            online_orders += 1
 
-    report_date_str = rep_dt.strftime("%Y-%m-%d")
+        net_amt = float(inv.get("netAmount") or 0.0)
+        charges = float(inv.get("charges") or inv.get("totalCharges") or 0.0)
+        rev = net_amt + charges
+        net_rev += rev
 
-    # MTD = Month to Till Date (1st of rep_dt's month through rep_dt)
-    month_start = rep_dt.replace(day=1)
-    mtd_dates = [
-        (month_start + timedelta(days=i)).strftime("%Y-%m-%d")
-        for i in range((rep_dt - month_start).days + 1)
+        store = str(inv.get("branchName") or inv.get("branchCode") or "Store").strip()
+        store_rev[store] = store_rev.get(store, 0.0) + rev
+        store_orders[store] = store_orders.get(store, 0) + 1
+
+        for it in inv.get("items") or []:
+            cat = str(it.get("categoryName") or "Other").strip()
+            item_rev = float(it.get("netAmount") or 0.0) + float(it.get("charges") or 0.0)
+            cat_rev[cat] = cat_rev.get(cat, 0.0) + item_rev
+
+    top_stores = sorted(store_rev.items(), key=lambda x: x[1], reverse=True)
+    top_store = top_stores[0] if top_stores else ("N/A", 0.0)
+    runner_up = top_stores[1] if len(top_stores) > 1 else ("N/A", 0.0)
+
+    cat_total = sum(cat_rev.values()) or 1.0
+    top_cats = [
+        (k, v, round(v * 100.0 / cat_total))
+        for k, v in sorted(cat_rev.items(), key=lambda x: x[1], reverse=True)[:4]
     ]
-    prev_day_str = (rep_dt - timedelta(days=1)).strftime("%Y-%m-%d")
-    prev_mtd_end = month_start - timedelta(days=1)
-    prev_mtd_start = prev_mtd_end.replace(day=1)
-    prev_mtd_dates = [
-        (prev_mtd_start + timedelta(days=i)).strftime("%Y-%m-%d")
-        for i in range(min(rep_dt.day, prev_mtd_end.day))
-    ]
+    while len(top_cats) < 4:
+        top_cats.append(("Other", 0.0, 0))
 
-    client = get_google_client()
-    sh = client.open_by_key(SHEET_ID)
-    help_ws = sh.worksheet("Help Sheet")
-    vals = help_ws.get("G:O")
-    hdr = vals[0]
-    master_df = pd.DataFrame([r + [""] * (len(hdr) - len(r)) for r in vals[1:]], columns=hdr)
-    for c in master_df.columns:
-        master_df[c] = master_df[c].astype(str).str.strip()
+    aov = (net_rev / orders) if orders else 0.0
 
-    coco_master = master_df[master_df["Ownership"].str.upper() == "COCO"].copy()
-    ownership_map = dict(zip(master_df["Store Name"], master_df["Ownership"].str.upper()))
-    city_map = dict(zip(master_df["Store Name"], master_df["City"] if "City" in master_df.columns else ""))
-
-    src_vals = help_ws.get("D:F")
-    src_df = pd.DataFrame(src_vals[1:], columns=src_vals[0])
-    src_df["Channel"] = src_df["Channel"].astype(str).str.upper().str.strip()
-    source_map = dict(zip(src_df["Channel"], src_df["Source Group"].astype(str).str.strip()))
-
-    branches = fetch_branches()
-    all_needed_dates = sorted(set(mtd_dates + [prev_day_str] + prev_mtd_dates))
-    raw_df = fetch_range_parallel(branches, all_needed_dates)
-
-    if raw_df.empty:
-        out = {"ok": False, "selectedDate": report_date_str, "error": "No Rista data returned"}
-        with open("ceo_ftd_mtd_dashboard.json", "w", encoding="utf-8") as f:
-            json.dump(out, f, indent=2)
-        return
-
-    raw_df["branchName"] = raw_df.get("branchName", "").astype(str).str.strip()
-    raw_df["status"] = raw_df.get("status", "Closed").astype(str).str.strip()
-    raw_df["channel"] = raw_df.get("channel", "Unknown").astype(str).str.upper().str.strip()
-    raw_df["netAmount"] = pd.to_numeric(raw_df.get("netAmount", 0), errors="coerce").fillna(0)
-    raw_df["chargeAmount"] = pd.to_numeric(raw_df.get("chargeAmount", 0), errors="coerce").fillna(0)
-    raw_df["Net_Sales"] = raw_df["netAmount"] + raw_df["chargeAmount"]
-    raw_df["Ownership"] = raw_df["branchName"].map(ownership_map).fillna("UNKNOWN")
-    raw_df["City"] = raw_df["branchName"].map(city_map).fillna("UNKNOWN")
-    raw_df["Channel_Group"] = raw_df["channel"].map(source_map).fillna("Others")
-    raw_df["Biz_Date"] = pd.to_datetime(raw_df.get("businessDate", raw_df.get("invoiceDate")), errors="coerce").dt.strftime("%Y-%m-%d")
-
-    coco_closed = raw_df[(raw_df["Ownership"] == "COCO") & (raw_df["status"] == "Closed")].copy()
-
-    ftd_target_total = 0.0
-    mtd_target_total = 0.0
-    try:
-        t_ws = sh.worksheet("Target Sheet")
-        t_recs = pd.DataFrame(t_ws.get_all_records())
-        if not t_recs.empty and "Date" in t_recs.columns:
-            t_recs["Date_Str"] = pd.to_datetime(t_recs["Date"], errors="coerce").dt.strftime("%Y-%m-%d")
-            t_recs["Total_Target_Num"] = pd.to_numeric(t_recs.get("Total Target", 0), errors="coerce").fillna(0)
-            ftd_target_total = float(t_recs[t_recs["Date_Str"] == report_date_str]["Total_Target_Num"].sum())
-            mtd_target_total = float(t_recs[t_recs["Date_Str"].isin(mtd_dates)]["Total_Target_Num"].sum())
-    except Exception:
-        pass
-
-    def summarize_slice(df_slice, prev_slice, label, target_val):
-        sales = float(df_slice["Net_Sales"].sum()) if not df_slice.empty else 0.0
-        orders = int(len(df_slice))
-        prev_sales = float(prev_slice["Net_Sales"].sum()) if not prev_slice.empty else 0.0
-        vs_prev_pct = ((sales - prev_sales) / prev_sales * 100.0) if prev_sales > 0 else (100.0 if sales > 0 else 0.0)
-        ach_pct = (sales / target_val * 100.0) if target_val > 0 else 0.0
-        aov = (sales / orders) if orders > 0 else 0.0
-
-        off_mask = df_slice["Channel_Group"].str.lower().isin({"offline", "in store", "instore"})
-        off_df = df_slice[off_mask]
-        on_df = df_slice[~off_mask]
-
-        store_grp = (
-            df_slice.groupby(["City", "branchName"], as_index=False)
-            .agg(Orders=("Net_Sales", "count"), Sales=("Net_Sales", "sum"))
-            .sort_values("Sales", ascending=False)
-        ) if not df_slice.empty else pd.DataFrame(columns=["City", "branchName", "Orders", "Sales"])
-
-        top_row = store_grp.iloc[0] if len(store_grp) >= 1 else None
-        run_row = store_grp.iloc[1] if len(store_grp) >= 2 else None
-
-        cat_col = "category" if "category" in df_slice.columns else ("Channel_Group" if "Channel_Group" in df_slice.columns else None)
-        categories = []
-        if cat_col and not df_slice.empty:
-            c_grp = df_slice.groupby(cat_col, as_index=False)["Net_Sales"].sum().sort_values("Net_Sales", ascending=False).head(5)
-            for _, cr in c_grp.iterrows():
-                categories.append({
-                    "name": str(cr[cat_col]),
-                    "sales": float(cr["Net_Sales"]),
-                    "sharePct": (float(cr["Net_Sales"]) / sales * 100.0) if sales > 0 else 0.0
-                })
-
-        return {
-            "label": label,
-            "sales": sales,
-            "salesLakhs": sales / 100000.0,
-            "target": target_val,
-            "targetLakhs": target_val / 100000.0,
-            "achPct": ach_pct,
-            "vsPrevPct": vs_prev_pct,
-            "orders": orders,
-            "offlineOrders": int(len(off_df)),
-            "offlineSales": float(off_df["Net_Sales"].sum()) if not off_df.empty else 0.0,
-            "onlineOrders": int(len(on_df)),
-            "onlineSales": float(on_df["Net_Sales"].sum()) if not on_df.empty else 0.0,
-            "aov": aov,
-            "topStore": {
-                "store": str(top_row["branchName"]) if top_row is not None else "—",
-                "sales": float(top_row["Sales"]) if top_row is not None else 0.0,
-                "orders": int(top_row["Orders"]) if top_row is not None else 0
-            },
-            "runnerUp": {
-                "store": str(run_row["branchName"]) if run_row is not None else "—",
-                "sales": float(run_row["Sales"]) if run_row is not None else 0.0
-            },
-            "categories": categories
-        }
-
-    ftd_df = coco_closed[coco_closed["Biz_Date"] == report_date_str]
-    prev_ftd_df = coco_closed[coco_closed["Biz_Date"] == prev_day_str]
-    mtd_df = coco_closed[coco_closed["Biz_Date"].isin(mtd_dates)]
-    prev_mtd_df = coco_closed[coco_closed["Biz_Date"].isin(prev_mtd_dates)]
-
-    ftd_sum = summarize_slice(ftd_df, prev_ftd_df, f"Yesterday ({report_date_str})", ftd_target_total)
-    mtd_sum = summarize_slice(mtd_df, prev_mtd_df, f"MTD ({month_start} to {report_date_str})", mtd_target_total)
-
-    f_ch = ftd_df.groupby("Channel_Group", as_index=False).agg(FTD_Orders=("Net_Sales", "count"), FTD_Sales=("Net_Sales", "sum")) if not ftd_df.empty else pd.DataFrame(columns=["Channel_Group", "FTD_Orders", "FTD_Sales"])
-    m_ch = mtd_df.groupby("Channel_Group", as_index=False).agg(MTD_Orders=("Net_Sales", "count"), MTD_Sales=("Net_Sales", "sum")) if not mtd_df.empty else pd.DataFrame(columns=["Channel_Group", "MTD_Orders", "MTD_Sales"])
-    ch_merged = pd.merge(f_ch, m_ch, on="Channel_Group", how="outer").fillna(0).sort_values("MTD_Sales", ascending=False)
-
-    f_st = ftd_df.groupby(["City", "branchName"], as_index=False).agg(FTD_Orders=("Net_Sales", "count"), FTD_Sales=("Net_Sales", "sum")) if not ftd_df.empty else pd.DataFrame(columns=["City", "branchName", "FTD_Orders", "FTD_Sales"])
-    m_st = mtd_df.groupby(["City", "branchName"], as_index=False).agg(MTD_Orders=("Net_Sales", "count"), MTD_Sales=("Net_Sales", "sum")) if not mtd_df.empty else pd.DataFrame(columns=["City", "branchName", "MTD_Orders", "MTD_Sales"])
-    st_merged = pd.merge(f_st, m_st, on=["City", "branchName"], how="outer").fillna(0).rename(columns={"branchName": "Store_Name"}).sort_values("FTD_Sales", ascending=False)
-
-    all_coco_names = set(coco_master["Store Name"].unique())
-    sold_ftd_names = set(ftd_df["branchName"].unique()) if not ftd_df.empty else set()
-    zero_stores_cnt = len(all_coco_names - sold_ftd_names)
-
-    payload = {
-        "ok": True,
-        "selectedDate": report_date_str,
-        "ftdDate": report_date_str,
-        "mtdThroughDate": report_date_str,
-        "generatedAt": now_ist.strftime("%d-%b-%Y %I:%M %p IST"),
-        "logoUrl": os.environ.get("FB_LOGO_URL", ""),
-        "activeStoresCount": len(all_coco_names),
-        "zeroSalesStoresCount": zero_stores_cnt,
-        "ftd": ftd_sum,
-        "mtd": mtd_sum,
-        "channels": ch_merged.to_dict(orient="records"),
-        "allStores": st_merged.to_dict(orient="records")
+    return {
+        "mode": label,
+        "date_range": date_range_text,
+        "net_rev_lacs": fmt_lacs(net_rev),
+        "net_rev_inr": fmt_inr(net_rev),
+        "orders": f"{orders:,}",
+        "instore_orders": f"{instore_orders:,}",
+        "online_orders": f"{online_orders:,}",
+        "aov": fmt_inr(aov),
+        "top_store_name": top_store[0],
+        "top_store_rev": fmt_lacs(top_store[1]),
+        "top_store_orders": f"{store_orders.get(top_store[0], 0):,}",
+        "runner_up_name": runner_up[0],
+        "runner_up_rev": fmt_lacs(runner_up[1]),
+        "top_cats": top_cats,
     }
 
-    with open("ceo_ftd_mtd_dashboard.json", "w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=2)
 
-    try:
-        ws = sh.worksheet("CEO_FTD_MTD_Summary")
-    except Exception:
-        ws = sh.add_worksheet(title="CEO_FTD_MTD_Summary", rows="100", cols="10")
-    ws.clear()
-    ws.update([["Key", "JSON_Payload"], ["CEO_DASHBOARD", json.dumps(payload)]])
-    print(f"✅ Exported ceo_ftd_mtd_dashboard.json (FTD={report_date_str}, MTD={month_start}..{report_date_str})")
+def render_card_html(data: dict) -> str:
+    cat_items_html = "".join(
+        f"<li>&#9654; {name} : <b>{fmt_lacs(val)}</b> ({pct}%)</li>"
+        for name, val, pct in data["top_cats"]
+    )
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    width: 720px;
+    background: #140b05;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: #fff;
+    padding: 18px;
+  }}
+  .poster {{
+    border: 4px solid #f5b700;
+    border-radius: 22px;
+    background: radial-gradient(circle at top, #3b1908 0%, #170a04 70%);
+    padding: 20px;
+  }}
+  .header {{
+    text-align: center;
+    padding-bottom: 16px;
+    border-bottom: 2px solid rgba(245,183,0,0.45);
+    margin-bottom: 16px;
+  }}
+  .brand-badge {{
+    display: inline-block;
+    background: #d90429;
+    color: #fff;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 1.5px;
+    padding: 5px 14px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }}
+  .title {{
+    font-size: 42px;
+    font-weight: 900;
+    color: #ffd166;
+    text-transform: uppercase;
+    margin-top: 10px;
+    letter-spacing: 1px;
+  }}
+  .subtitle {{
+    font-size: 18px;
+    color: #ffedd5;
+    margin-top: 4px;
+  }}
+  .row-card {{
+    display: flex;
+    align-items: stretch;
+    border-radius: 16px;
+    overflow: hidden;
+    margin-bottom: 12px;
+    border: 2px solid #f5b700;
+    background: #fff;
+    color: #111827;
+  }}
+  .row-left {{
+    width: 215px;
+    background: linear-gradient(180deg, #1d3557 0%, #0f172a 100%);
+    color: #ffd166;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    text-align: center;
+    font-weight: 800;
+    font-size: 17px;
+  }}
+  .row-right {{
+    flex: 1;
+    padding: 14px 18px;
+    font-size: 16px;
+    line-height: 1.55;
+  }}
+  .row-right ul {{ list-style: none; }}
+  .highlight {{
+    background: #ffd166;
+    color: #111827;
+    padding: 1px 7px;
+    border-radius: 6px;
+    font-weight: 900;
+  }}
+  .footer {{
+    text-align: center;
+    font-size: 13px;
+    color: #fde68a;
+    margin-top: 10px;
+    letter-spacing: 0.6px;
+  }}
+</style>
+</head>
+<body>
+  <div class="poster">
+    <div class="header">
+      <span class="brand-badge">FROZEN BOTTLE &bull; {data["mode"]} SALES UPDATE</span>
+      <div class="title">Sales Dashboard</div>
+      <div class="subtitle">{data["date_range"]} &bull; Net Revenue Basis</div>
+    </div>
+
+    <div class="row-card">
+      <div class="row-left">Net Revenue<br>({data["mode"]})</div>
+      <div class="row-right">
+        <ul>
+          <li>&bull; Net Revenue : <span class="highlight">{data["net_rev_lacs"]}</span> ({data["net_rev_inr"]})</li>
+          <li>&bull; KPI Standard : Net Amount + Charges</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="row-card">
+      <div class="row-left">Total Orders<br>/ Bills</div>
+      <div class="row-right">
+        <ul>
+          <li>&bull; Total Orders : <b>{data["orders"]}</b></li>
+          <li>&bull; In-Store : <b>{data["instore_orders"]}</b> &nbsp;|&nbsp; Online : <b>{data["online_orders"]}</b></li>
+          <li>&bull; Avg Order Value (AOV) : <b>{data["aov"]}</b></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="row-card">
+      <div class="row-left">Top Performing<br>Store</div>
+      <div class="row-right">
+        <ul>
+          <li>&bull; Store : <b>{data["top_store_name"]}</b></li>
+          <li>&bull; Net Revenue : <b>{data["top_store_rev"]}</b> &nbsp;|&nbsp; Orders : <b>{data["top_store_orders"]}</b></li>
+          <li>&#9654; Runner-up : {data["runner_up_name"]} ({data["runner_up_rev"]})</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="row-card">
+      <div class="row-left">Category<br>Revenue</div>
+      <div class="row-right">
+        <ul>{cat_items_html}</ul>
+      </div>
+    </div>
+
+    <div class="footer">NET REVENUE IN LACS &bull; AUTO-GENERATED DAILY &bull; EXECUTIVE WHATSAPP CARD</div>
+  </div>
+</body>
+</html>
+"""
+
+
+def render_png(html_str: str, out_path: str):
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 720, "height": 1200}, device_scale_factor=2)
+        page.set_content(html_str, wait_until="load")
+        page.locator(".poster").screenshot(path=out_path)
+        browser.close()
+
+
+def main():
+    now_ist = datetime.now(IST)
+    yesterday = (now_ist - timedelta(days=1)).date()
+    month_start = yesterday.replace(day=1)
+
+    branch_codes_raw = os.environ.get("COCO_BRANCH_CODES", "")
+    branch_codes = [c.strip() for c in branch_codes_raw.split(",") if c.strip()]
+
+    ftd_invoices = []
+    mtd_invoices = []
+
+    if branch_codes and os.environ.get("API_KEY") and os.environ.get("SECRET_KEY"):
+        ftd_str = yesterday.strftime("%Y-%m-%d")
+        for code in branch_codes:
+            ftd_invoices.extend(fetch_sales_day(code, ftd_str))
+
+        cur = month_start
+        while cur <= yesterday:
+            d_str = cur.strftime("%Y-%m-%d")
+            for code in branch_codes:
+                mtd_invoices.extend(fetch_sales_day(code, d_str))
+            cur += timedelta(days=1)
+
+    ftd_data = build_summary_from_invoices(
+        ftd_invoices,
+        "FTD",
+        f"Yesterday ({yesterday.strftime('%d %b %Y')})",
+    )
+    mtd_data = build_summary_from_invoices(
+        mtd_invoices,
+        "MTD",
+        f"{month_start.strftime('%d %b')} – {yesterday.strftime('%d %b %Y')}",
+    )
+
+    os.makedirs("out", exist_ok=True)
+    render_png(render_card_html(ftd_data), "out/ftd_sales_card.png")
+    render_png(render_card_html(mtd_data), "out/mtd_sales_card.png")
+
+    with open("out/cards_manifest.json", "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "generated_at_ist": now_ist.strftime("%d %b %Y %I:%M %p IST"),
+                "ftd": ftd_data,
+                "mtd": mtd_data,
+            },
+            f,
+            indent=2,
+        )
+
 
 if __name__ == "__main__":
-    build_ceo_ftd_mtd()
+    main()
