@@ -2915,11 +2915,14 @@ def push(name, df):
     ws.batch_clear(["A:Z"])
     
     time.sleep(2)
-    
-    ws.update(
-        [df.columns.tolist()] +
-        df.astype(str).values.tolist()
-    )
+
+    safe_df = df.copy()
+    safe_df = safe_df.replace([float("inf"), float("-inf")], None)
+    rows = [
+        ["-" if (v is None or pd.isna(v)) else str(v) for v in r]
+        for r in safe_df.values.tolist()
+    ]
+    ws.update([safe_df.columns.tolist()] + rows)
 
 
         
@@ -4762,36 +4765,8 @@ def _render_hourly_target_vs_achieved(model):
         'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>'
     )
 
-    # Compact Last Month Hourly Sales Ratio (%) table
-    ratio_html = ""
-    if ratio_df is not None and not ratio_df.empty:
-        r_cols = ["Hours"] + TARGET_SPLIT_BUCKETS
-        r_head = (
-            '<thead><tr style="background:#1f4e78;color:white">'
-            + ''.join(
-                f'<th style="padding:5px 8px;border:1px solid #d9d9d9;text-align:{"left" if c == "Hours" else "right"};white-space:nowrap">{html.escape(c)}</th>'
-                for c in r_cols
-            )
-            + '</tr></thead>'
-        )
-        r_body = '<tbody>'
-        for _, r_row in ratio_df[r_cols].iterrows():
-            is_tot = str(r_row["Hours"]).upper() == "TOTAL"
-            r_style = ' style="font-weight:bold;background:#eaf0f6"' if is_tot else ''
-            r_body += f'<tr{r_style}><td style="padding:5px 8px;border:1px solid #e5e5e5;white-space:nowrap">{html.escape(str(r_row["Hours"]))}</td>'
-            for b in TARGET_SPLIT_BUCKETS:
-                r_body += f'<td style="padding:5px 8px;border:1px solid #e5e5e5;text-align:right;color:#1f4e78;white-space:nowrap">{float(r_row[b]):.1f}%</td>'
-            r_body += '</tr>'
-        r_body += '</tbody>'
-        ratio_html = (
-            '<div style="margin-top:12px">'
-            '<div style="font-weight:bold;color:#1f4e78;margin-bottom:4px;font-size:12px">'
-            'Reference: Last Month Average Hourly Sales Ratio (%)</div>'
-            '<table cellpadding="5" cellspacing="0" style="border-collapse:collapse;'
-            'font:11px Arial;background:white;border:1px solid #d9e1f2">' + r_head + r_body + '</table></div>'
-        )
-
-    return main_table + ratio_html
+    # Reference ratio_df remains computed in backend model; omitted from HTML email.
+    return main_table
 
 
 # =========================================================
@@ -4945,15 +4920,8 @@ def _render_bulk_order_tables(store_source_df, source_df):
         f'<b>Bulk Order Criteria:</b> Single order Net Sales &ge; ₹{BULK_ORDER_MIN_AMOUNT:,.0f} or Bulk/Party/Catering tagged '
         f'(format: <code>₹Revenue (Orders)</code>).</p>'
     )
-    src_block = (
-        '<div style="font-weight:bold;color:#1f4e78;margin:6px 0 4px 0;font-size:13px">1. Bulk Order Breakup by Source</div>'
-        + render_table(source_df, ["Source"])
-    )
-    st_src_block = (
-        '<div style="font-weight:bold;color:#1f4e78;margin:14px 0 4px 0;font-size:13px">2. Bulk Order Breakup by Store &amp; Source</div>'
-        + render_table(store_source_df, ["Store Name", "Source"])
-    )
-    return note + src_block + st_src_block
+    st_src_block = render_table(store_source_df, ["Store Name", "Source"])
+    return note + st_src_block
 
 
 def _build_growth_highlights(
@@ -5354,7 +5322,15 @@ def send_email():
         f'<h2>Zero Stores</h2>{_render_zero_stores_table(zero_table)}'
     ])
 
+    dashboard_url = os.environ.get(
+        "DASHBOARD_PREVIEW_URL",
+        "https://docs.google.com/spreadsheets/d/1CVUS-BSBfDIoQI4Yk2GB4_Zp1CIJRF-9YRfpvCih-FM/edit"
+    )
     body = f'''<div style="font-family:Arial;background:#f4f6f9;padding:18px">
+      <div style="background:#17365d;color:white;padding:10px 14px;border-radius:7px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">
+        <span style="font-weight:bold;font-size:13px">🖥️ Full Interactive Dashboard Preview</span>
+        <a href="{html.escape(dashboard_url)}" target="_blank" style="background:#2ecc71;color:#000000;text-decoration:none;padding:6px 12px;border-radius:4px;font-weight:bold;font-size:12px">Open Full Dashboard →</a>
+      </div>
       <h1 style="color:#1f4e78">LIVE SALES DASHBOARD</h1>
       <p><b>Business Date:</b> {business_day.strftime('%d %b %Y')} &nbsp; | &nbsp;
       <b>Data Till:</b> {now.strftime('%d %b %Y %I:%M %p')}</p>
