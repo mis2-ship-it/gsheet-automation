@@ -5322,15 +5322,16 @@ def send_email():
         f'<h2>Zero Stores</h2>{_render_zero_stores_table(zero_table)}'
     ])
 
-    dashboard_url = os.environ.get(
-        "DASHBOARD_PREVIEW_URL",
-        "https://docs.google.com/spreadsheets/d/1CVUS-BSBfDIoQI4Yk2GB4_Zp1CIJRF-9YRfpvCih-FM/edit"
+    dashboard_url = (os.environ.get("MAIL_DASHBOARD_URL") or os.environ.get("DASHBOARD_PREVIEW_URL") or "").strip()
+    banner_html = (
+        f'<div style="background:#17365d;color:white;padding:10px 14px;border-radius:7px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">'
+        f'<span style="font-weight:bold;font-size:13px">🖥️ Mail Dashboard View</span>'
+        f'<a href="{html.escape(dashboard_url)}" target="_blank" style="background:#2ecc71;color:#000000;text-decoration:none;padding:6px 12px;border-radius:4px;font-weight:bold;font-size:12px">Open Mail Dashboard →</a>'
+        f'</div>'
+        if dashboard_url else ""
     )
     body = f'''<div style="font-family:Arial;background:#f4f6f9;padding:18px">
-      <div style="background:#17365d;color:white;padding:10px 14px;border-radius:7px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between">
-        <span style="font-weight:bold;font-size:13px">🖥️ Full Interactive Dashboard Preview</span>
-        <a href="{html.escape(dashboard_url)}" target="_blank" style="background:#2ecc71;color:#000000;text-decoration:none;padding:6px 12px;border-radius:4px;font-weight:bold;font-size:12px">Open Full Dashboard →</a>
-      </div>
+      {banner_html}
       <h1 style="color:#1f4e78">LIVE SALES DASHBOARD</h1>
       <p><b>Business Date:</b> {business_day.strftime('%d %b %Y')} &nbsp; | &nbsp;
       <b>Data Till:</b> {now.strftime('%d %b %Y %I:%M %p')}</p>
