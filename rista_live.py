@@ -2759,12 +2759,16 @@ def styled_html(df):
     )
 
     # =====================================================
-    # CELL STYLE
+    # CELL STYLE + TOP TOTAL ROW HIGHLIGHT
     # =====================================================
     html = html.replace(
         '<td>',
         '<td style="padding:6px;border:1px solid #e5e5e5;'
         'text-align:left;white-space:nowrap;">'
+    )
+    html = html.replace(
+        '<tr>\n      <td style="padding:6px;border:1px solid #e5e5e5;text-align:left;white-space:nowrap;">TOTAL</td>',
+        '<tr style="font-weight:bold;background:#eaf0f6;">\n      <td style="padding:6px;border:1px solid #e5e5e5;text-align:left;white-space:nowrap;">TOTAL</td>'
     )
 
     return html
@@ -2826,6 +2830,113 @@ today_df_clean = final_df[final_df["Data_Type"] == "Today"].copy()
 lw_df_clean = final_df[final_df["Data_Type"] == "Last Week"].copy()
 
 # =====================================================
+# ⏰ ROLE (AM / TM) HOURLY SALES TREND BUILDER
+# =====================================================
+
+def _build_role_hourly_store_table(df_today, df_lw, store_cols, hour_col_label="Hours"):
+    frames = [today_cut, lastweek_cut]
+    has_8am = any(
+        (not f.empty and "BusinessHour" in f.columns and (f["BusinessHour"] == 8).any())
+        for f in frames
+    )
+    start_bh = 8 if has_8am else 9
+    end_bh = max(int(cutoff_hour), start_bh)
+
+    # Sort store columns by Today's Net Sales descending, then alphabetically
+    store_totals_today = {}
+    for s in store_cols:
+        s_val = float(df_today.loc[df_today["branchName"] == s, "Net Sales"].sum()) if not df_today.empty else 0.0
+        store_totals_today[s] = s_val
+    ordered_stores = sorted(store_cols, key=lambda x: (-store_totals_today.get(x, 0.0), x))
+
+    hour_rows = []
+    tot_all = 0.0
+    tot_lw_all = 0.0
+    tot_by_store = {s: 0.0 for s in ordered_stores}
+
+    for bh in range(start_bh, end_bh + 1):
+        t_h = df_today[df_today["BusinessHour"] == bh] if not df_today.empty else df_today
+        lw_h = df_lw[df_lw["BusinessHour"] == bh] if not df_lw.empty else df_lw
+
+        h_tot = float(t_h["Net Sales"].sum()) if not t_h.empty else 0.0
+        h_lw = float(lw_h["Net Sales"].sum()) if not lw_h.empty else 0.0
+        tot_all += h_tot
+        tot_lw_all += h_lw
+
+        row = {
+            hour_col_label: _format_hour_slot(bh),
+            "Total": h_tot,
+            "LW": h_lw,
+            "LW%": _pct_change(h_tot, h_lw),
+        }
+
+        if not t_h.empty:
+            s_grp = t_h.groupby("branchName")["Net Sales"].sum().to_dict()
+        else:
+            s_grp = {}
+
+        for s in ordered_stores:
+            val = float(s_grp.get(s, 0.0))
+            row[s] = val
+            tot_by_store[s] += val
+
+        hour_rows.append(row)
+
+    total_row = {
+        hour_col_label: "TOTAL",
+        "Total": tot_all,
+        "LW": tot_lw_all,
+        "LW%": _pct_change(tot_all, tot_lw_all),
+    }
+    for s in ordered_stores:
+        total_row[s] = tot_by_store[s]
+
+    # Keep TOTAL row on top
+    return pd.DataFrame([total_row] + hour_rows), ordered_stores
+
+
+def _render_role_hourly_store_table(df, ordered_stores, hour_col_label="Hours"):
+    if df is None or df.empty:
+        return '<p style="color:#777">No hourly data available.</p>'
+    cols = [hour_col_label, "Total", "LW", "LW%"] + list(ordered_stores)
+    header = '<thead><tr style="background:#1f4e78;color:white">'
+    for c in cols:
+        align = "left" if c == hour_col_label else ("center" if c == "LW%" else "right")
+        header += f'<th style="text-align:{align};padding:7px;border:1px solid #d9d9d9;white-space:nowrap">{html.escape(str(c))}</th>'
+    header += '</tr></thead>'
+
+    body = '<tbody>'
+    for _, row in df[cols].iterrows():
+        is_total = str(row[hour_col_label]).upper() == "TOTAL"
+        tr_style = ' style="font-weight:bold;background:#eaf0f6"' if is_total else ''
+        body += f'<tr{tr_style}>'
+        body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:left;white-space:nowrap">{html.escape(str(row[hour_col_label]))}</td>'
+        for c in cols[1:]:
+            raw_val = row[c]
+            if c == "LW%":
+                if pd.isna(raw_val):
+                    body += '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">-</td>'
+                else:
+                    val = float(raw_val)
+                    bg, fg = _growth_badge_style(val)
+                    body += (
+                        f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;'
+                        f'background:{bg};color:{fg};font-weight:bold;white-space:nowrap">'
+                        f'{val:+.1f}%</td>'
+                    )
+            else:
+                val = float(raw_val) if pd.notna(raw_val) else 0.0
+                body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;white-space:nowrap">₹{val:,.0f}</td>'
+        body += '</tr>'
+    body += '</tbody>'
+    return (
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2">'
+        + header + body + '</table>'
+    )
+
+
+# =====================================================
 # 📩 AM MAIL
 # =====================================================
 
@@ -2844,14 +2955,19 @@ def send_am_mail():
         microsecond=0
     )
 
+    coco_store_set = set(
+        branch_master.loc[
+            branch_master["Ownership"].astype(str).str.strip().str.upper() == "COCO",
+            "Store Name"
+        ].astype(str).str.strip()
+    )
+
     def calc_store_metrics(t, l):
 
         t_rev = t["Net Sales"].sum()
         l_rev = l["Net Sales"].sum()
 
-        growth = (
-            ((t_rev - l_rev) / max(l_rev, 1))
-        ) * 100
+        growth = ((t_rev - l_rev) / abs(l_rev) * 100.0) if l_rev else float("nan")
 
         t_disc = (
             t["discountAmount"].sum()
@@ -2866,290 +2982,146 @@ def send_am_mail():
         return {
             "Today Rev": round(t_rev, 2),
             "LW Rev": round(l_rev, 2),
-            "Growth %": round(growth, 2),
+            "Growth %": round(growth, 2) if pd.notna(growth) else float("nan"),
             "Today Dis %": round(t_disc, 2),
             "LW Dis %": round(l_disc, 2),
-            "Change %": round(t_disc - l_disc, 2)
+            "Change %": round(t_disc - l_disc, 2) if l_rev else float("nan")
         }
 
     for am_email, stores in am_store_map.items():
-    
-        am_email = (
-            str(am_email)
-            .strip()
-            .lower()
-        )
-    
-        if (
-            not am_email
-            or am_email == "nan"
-        ):
+
+        am_email = str(am_email).strip().lower()
+
+        if not am_email or am_email == "nan":
             continue
-    
-        stores = [
-            str(x).strip()
-            for x in stores
-            if str(x).strip()
-        ]
-    
-        print(
-            f"📨 Sending AM Mail → "
-            f"{am_email}"
-        )
-    
-        print(
-            "🏪 Store Count:",
-            len(stores)
-        )
 
-        df_today = today_cut[
-            today_cut["branchName"].isin(stores)
-        ].copy()
+        raw_stores = [str(x).strip() for x in stores if str(x).strip()]
+        coco_am_stores = [s for s in raw_stores if s in coco_store_set]
+        stores = coco_am_stores if coco_am_stores else raw_stores
 
-        df_lw = lastweek_cut[
-            lastweek_cut["branchName"].isin(stores)
-        ].copy()
+        print(f"📨 Sending AM Mail → {am_email}")
+        print("🏪 Store Count:", len(stores))
+
+        df_today = today_cut[today_cut["branchName"].isin(stores)].copy()
+        df_lw = lastweek_cut[lastweek_cut["branchName"].isin(stores)].copy()
 
         if not df_today.empty:
-            df_today["Session"] = (
-                df_today["Hour"]
-                .apply(get_session)
-            )
-        
-        if not df_lw.empty:
-            df_lw["Session"] = (
-                df_lw["Hour"]
-                .apply(get_session)
-            )
+            df_today["Session"] = df_today["Hour"].apply(get_session)
 
-        print(
-            "Today Rows:",
-            len(df_today),
-            "| LW Rows:",
-            len(df_lw)
-        )
-        
+        if not df_lw.empty:
+            df_lw["Session"] = df_lw["Hour"].apply(get_session)
+
+        print("Today Rows:", len(df_today), "| LW Rows:", len(df_lw))
+
         if df_today.empty and df_lw.empty:
-            print(
-                f"⚠️ No data for {am_email}"
-            )
+            print(f"⚠️ No data for {am_email}")
             continue
 
         # =====================================================
-        # STORE DASHBOARD
+        # STORE DASHBOARD (TOTAL ON TOP)
         # =====================================================
-
-        store_rows = []
-
+        store_rows = [{"Store Name": "TOTAL", **calc_store_metrics(df_today, df_lw)}]
         for store in stores:
-
-            t = df_today[
-                df_today["branchName"] == store
-            ]
-
-            l = df_lw[
-                df_lw["branchName"] == store
-            ]
-
-            m = calc_store_metrics(t, l)
-
-            m = {
-                "Store Name": store,
-                **m
-            }
-
-            store_rows.append(m)
-
+            t = df_today[df_today["branchName"] == store]
+            l = df_lw[df_lw["branchName"] == store]
+            store_rows.append({"Store Name": store, **calc_store_metrics(t, l)})
         store_df = pd.DataFrame(store_rows)
 
         # =====================================================
-        # SESSION DASHBOARD
+        # HOURLY SALES TREND (Hours | Store name in Column, TOTAL ON TOP)
         # =====================================================
+        am_hourly_df, am_ordered_stores = _build_role_hourly_store_table(
+            df_today, df_lw, stores, hour_col_label="Hours"
+        )
 
-        session_rows = []
+        # =====================================================
+        # SESSION DASHBOARD (TOTAL ON TOP)
+        # =====================================================
+        session_order = ["Breakfast", "Lunch", "Snacks", "Dinner", "Post Dinner"]
 
-        session_order = [
-            "Breakfast",
-            "Lunch",
-            "Snacks",
-            "Dinner",
-            "Post Dinner"
-        ]
-
-        for store in stores:
-
-            t_store = df_today[
-                df_today["branchName"] == store
-            ]
-
-            l_store = df_lw[
-                df_lw["branchName"] == store
-            ]
-
-            row = {
-                "Store Name": store
-            }
-
+        def build_session_row(label, t_sub, l_sub):
+            r = {"Store Name": label}
             for s in session_order:
+                r[s] = round(t_sub[t_sub["Session"] == s]["Net Sales"].sum(), 2) if not t_sub.empty else 0.0
+            t_rev = float(t_sub["Net Sales"].sum()) if not t_sub.empty else 0.0
+            l_rev = float(l_sub["Net Sales"].sum()) if not l_sub.empty else 0.0
+            g = ((t_rev - l_rev) / abs(l_rev) * 100.0) if l_rev else float("nan")
+            r["Today Rev"] = round(t_rev, 2)
+            r["LW Rev"] = round(l_rev, 2)
+            r["Growth %"] = round(g, 2) if pd.notna(g) else float("nan")
+            return r
 
-                row[s] = round(
-                    t_store[
-                        t_store["Session"] == s
-                    ]["Net Sales"].sum(),
-                    2
-                )
-
-            today_rev = t_store["Net Sales"].sum()
-            lw_rev = l_store["Net Sales"].sum()
-
-            growth = (
-                ((today_rev - lw_rev)
-                 / max(lw_rev, 1))
-            ) * 100
-
-            row["Today Rev"] = round(today_rev, 2)
-            row["LW Rev"] = round(lw_rev, 2)
-            row["Growth %"] = round(growth, 2)
-
-            session_rows.append(row)
-
+        session_rows = [build_session_row("TOTAL", df_today, df_lw)]
+        for store in stores:
+            t_store = df_today[df_today["branchName"] == store]
+            l_store = df_lw[df_lw["branchName"] == store]
+            session_rows.append(build_session_row(store, t_store, l_store))
         session_df = pd.DataFrame(session_rows)
 
         # =====================================================
-        # BRAND DASHBOARD
+        # BRAND DASHBOARD (TOTAL ON TOP)
         # =====================================================
-
-        brand_rows = []
-
-        for brand in sorted(
-            df_today["Brand"]
-            .dropna()
-            .unique()
-        ):
-
-            b_t = df_today[
-                df_today["Brand"] == brand
-            ]
-
-            b_l = df_lw[
-                df_lw["Brand"] == brand
-            ]
-
+        brand_rows = [{"Brand": "TOTAL", "Store Name": "All Stores", **calc_store_metrics(df_today, df_lw)}]
+        all_brands = sorted(set(df_today["Brand"].dropna().unique()) | set(df_lw["Brand"].dropna().unique()))
+        for brand in all_brands:
+            b_t = df_today[df_today["Brand"] == brand]
+            b_l = df_lw[df_lw["Brand"] == brand]
             for store in stores:
-
-                t = b_t[
-                    b_t["branchName"] == store
-                ]
-
-                l = b_l[
-                    b_l["branchName"] == store
-                ]
-
+                t = b_t[b_t["branchName"] == store]
+                l = b_l[b_l["branchName"] == store]
                 if t.empty and l.empty:
                     continue
-
-                m = calc_store_metrics(t, l)
-
-                m = {
-                    "Brand": brand,
-                    "Store Name": store,
-                    **m
-                }
-
-                brand_rows.append(m)
-
+                brand_rows.append({"Brand": brand, "Store Name": store, **calc_store_metrics(t, l)})
         brand_df = pd.DataFrame(brand_rows)
 
         # =====================================================
-        # SOURCE DASHBOARD
+        # SOURCE DASHBOARD (TOTAL ON TOP)
         # =====================================================
-        
-        source_rows = []
-        
-        sources = sorted(
-            df_today["Source Group"]
-            .dropna()
-            .unique()
-        )
-        
+        source_rows = [{"Source Group": "TOTAL", "Store Name": "All Stores", **calc_store_metrics(df_today, df_lw)}]
+        sources = sorted(set(df_today["Source Group"].dropna().unique()) | set(df_lw["Source Group"].dropna().unique()))
         for source in sources:
-        
-            # ==========================================
-            # SOURCE HEADER
-            # ==========================================
-        
+            s_t = df_today[df_today["Source Group"] == source]
+            s_l = df_lw[df_lw["Source Group"] == source]
             source_rows.append({
                 "Source Group": f"🔹 {source}",
                 "Store Name": "Total",
-                "Today Rev": "",
-                "LW Rev": "",
-                "Growth %": "",
-                "Today Dis %": "",
-                "LW Dis %": "",
-                "Change %": ""
+                **calc_store_metrics(s_t, s_l)
             })
-        
-            s_t = df_today[
-                df_today["Source Group"] == source
-            ]
-        
-            s_l = df_lw[
-                df_lw["Source Group"] == source
-            ]
-        
             for store in stores:
-        
-                t = s_t[
-                    s_t["branchName"] == store
-                ]
-        
-                l = s_l[
-                    s_l["branchName"] == store
-                ]
-        
+                t = s_t[s_t["branchName"] == store]
+                l = s_l[s_l["branchName"] == store]
                 if t.empty and l.empty:
                     continue
-        
-                m = calc_store_metrics(t, l)
-        
-                m = {
+                source_rows.append({
                     "Source Group": "",
                     "Store Name": store,
-                    **m
-                }
-        
-                source_rows.append(m)
-        
+                    **calc_store_metrics(t, l)
+                })
         source_df = pd.DataFrame(source_rows)
-        
-        print("SOURCE DF CHECK")
-        print(source_df.head(20))
 
         # =====================================================
         # EMAIL
         # =====================================================
-
         msg = MIMEMultipart()
-
         msg["From"] = EMAIL_USER
         msg["To"] = am_email
-
-        msg["Subject"] = (
-            f"📊 AM Sales Dashboard - "
-            f"{report_time.strftime('%d %b %Y')}"
-        )
+        msg["Subject"] = f"📊 AM Sales Dashboard - {report_time.strftime('%d %b %Y')}"
 
         body = f"""
-
         <p>
         🕒 Data Till:
         <b>{report_time.strftime('%d %b %Y %I:%M %p')}</b>
         </p>
-        
+
         <br><br>
-        
+
         <h2>🏪 Store Wise Report</h2>
         {styled_html(store_df)}
+
+        <br><br>
+
+        <h2>⏰ Hourly Sales Trend</h2>
+        {_render_role_hourly_store_table(am_hourly_df, am_ordered_stores, hour_col_label="Hours")}
 
         <br><br>
 
@@ -3167,34 +3139,17 @@ def send_am_mail():
         {styled_html(source_df)}
         """
 
-        msg.attach(
-            MIMEText(body, "html")
-        )
+        msg.attach(MIMEText(body, "html"))
 
-        server = smtplib.SMTP(
-            "smtp.gmail.com",
-            587
-        )
-
+        server = smtplib.SMTP("smtp.gmail.com", 587)
         server.starttls()
-
-        server.login(
-            EMAIL_USER,
-            EMAIL_PASS
-        )
-
-        server.sendmail(
-            EMAIL_USER,
-            [am_email],
-            msg.as_string()
-        )
-
+        server.login(EMAIL_USER, EMAIL_PASS)
+        server.sendmail(EMAIL_USER, [am_email], msg.as_string())
         server.quit()
 
-        print(
-            "📩 AM Mail Sent →",
-            am_email
-        )
+        print("📩 AM Mail Sent →", am_email)
+
+
 # =====================================================
 # 📩 TM MAIL
 # =====================================================
@@ -3202,7 +3157,6 @@ def send_am_mail():
 def send_tm_mail():
 
     import smtplib
-
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText
 
@@ -3215,18 +3169,12 @@ def send_tm_mail():
         microsecond=0
     )
 
-    # =====================================================
-    # STORE METRIC FUNCTION
-    # =====================================================
-
     def calc_store_metrics(t, l):
 
         t_rev = t["Net Sales"].sum()
         l_rev = l["Net Sales"].sum()
 
-        growth = (
-            ((t_rev - l_rev) / max(l_rev, 1))
-        ) * 100
+        growth = ((t_rev - l_rev) / abs(l_rev) * 100.0) if l_rev else float("nan")
 
         t_disc = (
             t["discountAmount"].sum()
@@ -3241,339 +3189,147 @@ def send_tm_mail():
         return {
             "Today Rev": round(t_rev, 2),
             "LW Rev": round(l_rev, 2),
-            "Growth %": round(growth, 2),
+            "Growth %": round(growth, 2) if pd.notna(growth) else float("nan"),
             "Today Dis %": round(t_disc, 2),
             "LW Dis %": round(l_disc, 2),
-            "Change %": round(
-                t_disc - l_disc,
-                2
-            )
+            "Change %": round(t_disc - l_disc, 2) if l_rev else float("nan")
         }
 
-    # =====================================================
-    # LOOP TM MAIL
-    # =====================================================
-
     for tm_email, regions in tm_region_map.items():
-    
-        tm_email = (
-            str(tm_email)
-            .strip()
-            .lower()
-        )
-    
-        if (
-            not tm_email
-            or tm_email == "nan"
-        ):
-            continue
-    
-        regions = [
-            str(x).strip()
-            for x in regions
-            if str(x).strip()
-        ]
-    
-        print(
-            f"📨 Sending TM Mail → "
-            f"{tm_email}"
-        )
-    
-        print(
-            "🌍 Region Count:",
-            len(regions)
-        )
 
-        # =====================================================
-        # REGION FILTER
-        # =====================================================
+        tm_email = str(tm_email).strip().lower()
 
-        df_today = today_cut[
-            today_cut["Region"].isin(regions)
-        ].copy()
-        
-        df_lw = lastweek_cut[
-            lastweek_cut["Region"].isin(regions)
-        ].copy()
-
-        if df_today.empty:
+        if not tm_email or tm_email == "nan":
             continue
 
-        print(
-            "Today Rows:",
-            len(df_today),
-            "| LW Rows:",
-            len(df_lw)
-        )
-        
+        regions = [str(x).strip() for x in regions if str(x).strip()]
+
+        print(f"📨 Sending TM Mail → {tm_email}")
+        print("🌍 Region Count:", len(regions))
+
+        df_today = today_cut[today_cut["Region"].isin(regions)].copy()
+        df_lw = lastweek_cut[lastweek_cut["Region"].isin(regions)].copy()
+
         if df_today.empty and df_lw.empty:
-            print(
-                f"⚠️ No data for {tm_email}"
-            )
+            print(f"⚠️ No data for {tm_email}")
             continue
-
-        # =====================================================
-        # SESSION TAG
-        # =====================================================
 
         if not df_today.empty:
-            df_today["Session"] = (
-                df_today["Hour"]
-                .apply(get_session)
-            )
-        
+            df_today["Session"] = df_today["Hour"].apply(get_session)
+
         if not df_lw.empty:
-            df_lw["Session"] = (
-                df_lw["Hour"]
-                .apply(get_session)
-            )
+            df_lw["Session"] = df_lw["Hour"].apply(get_session)
 
         stores = sorted(
-            df_today["branchName"]
-            .dropna()
-            .unique()
+            set(df_today["branchName"].dropna().unique()) |
+            set(df_lw["branchName"].dropna().unique())
         )
 
         # =====================================================
-        # STORE DASHBOARD
+        # STORE DASHBOARD (TOTAL ON TOP)
         # =====================================================
-
-        store_rows = []
-
+        store_rows = [{"Store Name": "TOTAL", **calc_store_metrics(df_today, df_lw)}]
         for store in stores:
-
-            t = df_today[
-                df_today["branchName"] == store
-            ]
-
-            l = df_lw[
-                df_lw["branchName"] == store
-            ]
-
-            m = calc_store_metrics(t, l)
-
-            m = {
-                "Store Name": store,
-                **m
-            }
-
-            store_rows.append(m)
-
+            t = df_today[df_today["branchName"] == store]
+            l = df_lw[df_lw["branchName"] == store]
+            store_rows.append({"Store Name": store, **calc_store_metrics(t, l)})
         store_df = pd.DataFrame(store_rows)
 
         # =====================================================
-        # SESSION DASHBOARD
+        # HOURLY SALES TREND (Hour | Store Name in Column, TOTAL ON TOP)
         # =====================================================
+        tm_hourly_df, tm_ordered_stores = _build_role_hourly_store_table(
+            df_today, df_lw, stores, hour_col_label="Hour"
+        )
 
-        session_rows = []
+        # =====================================================
+        # SESSION DASHBOARD (TOTAL ON TOP)
+        # =====================================================
+        session_order = ["Breakfast", "Lunch", "Snacks", "Dinner", "Post Dinner"]
 
-        session_order = [
-            "Breakfast",
-            "Lunch",
-            "Snacks",
-            "Dinner",
-            "Post Dinner"
-        ]
-
-        for store in stores:
-
-            t_store = df_today[
-                df_today["branchName"] == store
-            ]
-
-            l_store = df_lw[
-                df_lw["branchName"] == store
-            ]
-
-            row = {
-                "Store Name": store
-            }
-
-            # Session Sales
+        def build_session_row(label, t_sub, l_sub):
+            r = {"Store Name": label}
             for s in session_order:
+                r[s] = round(t_sub[t_sub["Session"] == s]["Net Sales"].sum(), 2) if not t_sub.empty else 0.0
+            t_rev = float(t_sub["Net Sales"].sum()) if not t_sub.empty else 0.0
+            l_rev = float(l_sub["Net Sales"].sum()) if not l_sub.empty else 0.0
+            g = ((t_rev - l_rev) / abs(l_rev) * 100.0) if l_rev else float("nan")
+            r["Today Rev"] = round(t_rev, 2)
+            r["LW Rev"] = round(l_rev, 2)
+            r["Growth %"] = round(g, 2) if pd.notna(g) else float("nan")
+            return r
 
-                row[s] = round(
-                    t_store[
-                        t_store["Session"] == s
-                    ]["Net Sales"].sum(),
-                    2
-                )
-
-            # Revenue
-            today_rev = (
-                t_store["Net Sales"]
-                .sum()
-            )
-
-            lw_rev = (
-                l_store["Net Sales"]
-                .sum()
-            )
-
-            growth = (
-                ((today_rev - lw_rev)
-                 / max(lw_rev, 1))
-            ) * 100
-
-            row["Today Rev"] = round(
-                today_rev, 2
-            )
-
-            row["LW Rev"] = round(
-                lw_rev, 2
-            )
-
-            row["Growth %"] = round(
-                growth, 2
-            )
-
-            session_rows.append(row)
-
-        session_df = pd.DataFrame(
-            session_rows
-        )
+        session_rows = [build_session_row("TOTAL", df_today, df_lw)]
+        for store in stores:
+            t_store = df_today[df_today["branchName"] == store]
+            l_store = df_lw[df_lw["branchName"] == store]
+            session_rows.append(build_session_row(store, t_store, l_store))
+        session_df = pd.DataFrame(session_rows)
 
         # =====================================================
-        # BRAND DASHBOARD
+        # BRAND DASHBOARD (TOTAL ON TOP)
         # =====================================================
-
-        brand_rows = []
-
-        brands = sorted(
-            df_today["Brand"]
-            .dropna()
-            .unique()
-        )
-
+        brand_rows = [{"Brand": "TOTAL", "Store Name": "All Stores", **calc_store_metrics(df_today, df_lw)}]
+        brands = sorted(set(df_today["Brand"].dropna().unique()) | set(df_lw["Brand"].dropna().unique()))
         for brand in brands:
-
-            b_t = df_today[
-                df_today["Brand"] == brand
-            ]
-
-            b_l = df_lw[
-                df_lw["Brand"] == brand
-            ]
-
+            b_t = df_today[df_today["Brand"] == brand]
+            b_l = df_lw[df_lw["Brand"] == brand]
             for store in stores:
-
-                t = b_t[
-                    b_t["branchName"] == store
-                ]
-
-                l = b_l[
-                    b_l["branchName"] == store
-                ]
-
+                t = b_t[b_t["branchName"] == store]
+                l = b_l[b_l["branchName"] == store]
                 if t.empty and l.empty:
                     continue
-
-                m = calc_store_metrics(
-                    t, l
-                )
-
-                m = {
-                    "Brand": brand,
-                    "Store Name": store,
-                    **m
-                }
-
-                brand_rows.append(m)
-
-        brand_df = pd.DataFrame(
-            brand_rows
-        )
+                brand_rows.append({"Brand": brand, "Store Name": store, **calc_store_metrics(t, l)})
+        brand_df = pd.DataFrame(brand_rows)
 
         # =====================================================
-        # SOURCE DASHBOARD
+        # SOURCE DASHBOARD (TOTAL ON TOP)
         # =====================================================
-        
-        source_rows = []
-        
-        sources = sorted(
-            df_today["Source Group"]
-            .dropna()
-            .unique()
-        )
-        
+        source_rows = [{"Source Group": "TOTAL", "Store Name": "All Stores", **calc_store_metrics(df_today, df_lw)}]
+        sources = sorted(set(df_today["Source Group"].dropna().unique()) | set(df_lw["Source Group"].dropna().unique()))
         for source in sources:
-        
-            # ==========================================
-            # SOURCE HEADER
-            # ==========================================
-        
+            s_t = df_today[df_today["Source Group"] == source]
+            s_l = df_lw[df_lw["Source Group"] == source]
             source_rows.append({
                 "Source Group": f"🔹 {source}",
                 "Store Name": "Total",
-                "Today Rev": "",
-                "LW Rev": "",
-                "Growth %": "",
-                "Today Dis %": "",
-                "LW Dis %": "",
-                "Change %": ""
+                **calc_store_metrics(s_t, s_l)
             })
-        
-            s_t = df_today[
-                df_today["Source Group"] == source
-            ]
-        
-            s_l = df_lw[
-                df_lw["Source Group"] == source
-            ]
-        
             for store in stores:
-        
-                t = s_t[
-                    s_t["branchName"] == store
-                ]
-        
-                l = s_l[
-                    s_l["branchName"] == store
-                ]
-        
+                t = s_t[s_t["branchName"] == store]
+                l = s_l[s_l["branchName"] == store]
                 if t.empty and l.empty:
                     continue
-        
-                m = calc_store_metrics(t, l)
-        
-                m = {
+                source_rows.append({
                     "Source Group": "",
                     "Store Name": store,
-                    **m
-                }
-        
-                source_rows.append(m)
-        
+                    **calc_store_metrics(t, l)
+                })
         source_df = pd.DataFrame(source_rows)
-        
-        print("SOURCE DF CHECK")
-        print(source_df.head(20))
 
         # =====================================================
         # EMAIL
         # =====================================================
-
         msg = MIMEMultipart()
-
         msg["From"] = EMAIL_USER
         msg["To"] = tm_email
-
-        msg["Subject"] = (
-            f"📊 TM Sales Dashboard - "
-            f"{report_time.strftime('%d %b %Y')}"
-        )
+        msg["Subject"] = f"📊 TM Sales Dashboard - {report_time.strftime('%d %b %Y')}"
 
         body = f"""
-
         <p>
         🕒 Data Till:
         <b>{report_time.strftime('%d %b %Y %I:%M %p')}</b>
         </p>
-        
+
         <br><br>
 
         <h2>🏪 Store Wise Report</h2>
         {styled_html(store_df)}
+
+        <br><br>
+
+        <h2>⏰ Hourly Sales Trend</h2>
+        {_render_role_hourly_store_table(tm_hourly_df, tm_ordered_stores, hour_col_label="Hour")}
 
         <br><br>
 
@@ -3589,40 +3345,17 @@ def send_tm_mail():
 
         <h2>📦 Source Report</h2>
         {styled_html(source_df)}
-
         """
 
-        msg.attach(
-            MIMEText(
-                body,
-                "html"
-            )
-        )
+        msg.attach(MIMEText(body, "html"))
 
-        server = smtplib.SMTP(
-            "smtp.gmail.com",
-            587
-        )
-
+        server = smtplib.SMTP("smtp.gmail.com", 587)
         server.starttls()
-
-        server.login(
-            EMAIL_USER,
-            EMAIL_PASS
-        )
-
-        server.sendmail(
-            EMAIL_USER,
-            [tm_email],
-            msg.as_string()
-        )
-
+        server.login(EMAIL_USER, EMAIL_PASS)
+        server.sendmail(EMAIL_USER, [tm_email], msg.as_string())
         server.quit()
 
-        print(
-            "📩 TM Mail Sent →",
-            tm_email
-        )
+        print("📩 TM Mail Sent →", tm_email)
 
 # =========================================================
 # 🔍 DEBUG BRAND / SOURCE ANALYSIS
@@ -4142,7 +3875,7 @@ def _grouped_kpi_table(group_col, values, include_total=True):
             parts.append(frame[mask])
         out.append(_metric_row(value, *parts))
     if include_total:
-        out.append(_metric_row("TOTAL", *frames))
+        out = [_metric_row("TOTAL", *frames)] + out
     return pd.DataFrame(out)
 
 
@@ -4221,107 +3954,6 @@ def _render_grouped_kpi(df):
             'font:12px Arial;background:white;border:1px solid #d9e1f2">' + header + body + '</table>')
 
 
-def _build_eod_comparison_table():
-    """Full-day EOD comparison against LW, L2W, L3W, LY Same Day, and LY Same Date (with Day)."""
-    base_coco = _eligible_channel_frame(final_df[
-        (final_df["Store Type"] == "COCO") &
-        (final_df["status"] == "Closed")
-    ]).copy()
-
-    def full_day_rev(dtype):
-        if base_coco.empty:
-            return 0.0
-        return _safe_sum(base_coco[base_coco["Data_Type"] == dtype], "Net Sales")
-
-    today_eod_val = float(eod_model["total"]["eod"]) if "eod_model" in globals() else 0.0
-    lw_full_val = full_day_rev("Last Week")
-    l2w_full_val = full_day_rev("Last 2 Week")
-    l3w_full_val = full_day_rev("Last 3 Week")
-    ly_day_full_val = full_day_rev("Last Year")
-    ly_date_full_val = full_day_rev("Last Year SD")
-
-    ly_sd_dt = pd.Timestamp(business_day) - pd.DateOffset(years=1)
-    ly_sd_day_name = ly_sd_dt.strftime("%a")
-    ly_sd_col_header = f"LY Same Date Sales ({ly_sd_day_name})"
-
-    return pd.DataFrame([
-        {
-            "RowType": "Sales",
-            "Today EOD": today_eod_val,
-            "LW Sales": lw_full_val,
-            "L2W Sales": l2w_full_val,
-            "L3W Sales": l3w_full_val,
-            "LY Same Day Sales": ly_day_full_val,
-            "LY Same Date Sales (with Day)": f"₹{ly_date_full_val:,.0f} ({ly_sd_day_name})",
-            "_ly_sd_val": ly_date_full_val,
-            "_ly_sd_header": ly_sd_col_header,
-        },
-        {
-            "RowType": "EOD Growth %",
-            "Today EOD": float("nan"),
-            "LW Sales": _pct_change(today_eod_val, lw_full_val),
-            "L2W Sales": _pct_change(today_eod_val, l2w_full_val),
-            "L3W Sales": _pct_change(today_eod_val, l3w_full_val),
-            "LY Same Day Sales": _pct_change(today_eod_val, ly_day_full_val),
-            "LY Same Date Sales (with Day)": _pct_change(today_eod_val, ly_date_full_val),
-            "_ly_sd_val": ly_date_full_val,
-            "_ly_sd_header": ly_sd_col_header,
-        }
-    ])
-
-
-def _render_eod_comparison_table(df):
-    if df is None or df.empty:
-        return ""
-    cols = [
-        "Today EOD",
-        "LW Sales",
-        "L2W Sales",
-        "L3W Sales",
-        "LY Same Day Sales",
-        "LY Same Date Sales (with Day)"
-    ]
-    header = (
-        '<thead><tr style="background:#1f4e78;color:white">'
-        + ''.join(f'<th style="text-align:right;white-space:nowrap">{html.escape(c)}</th>' for c in cols)
-        + '</tr></thead>'
-    )
-    body = '<tbody>'
-    for _, row in df.iterrows():
-        rtype = str(row.get("RowType", "Sales"))
-        if rtype == "Sales":
-            body += '<tr style="font-weight:bold;background:white">'
-            for c in cols:
-                val = row[c]
-                if c == "LY Same Date Sales (with Day)":
-                    body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">{html.escape(str(val))}</td>'
-                else:
-                    num = float(val) if pd.notna(val) else 0.0
-                    body += f'<td style="text-align:right;border-bottom:1px solid #e5e9f2;white-space:nowrap">₹{num:,.0f}</td>'
-            body += '</tr>'
-        else:
-            body += '<tr style="background:#f8fafc">'
-            for c in cols:
-                val = row[c]
-                if pd.isna(val):
-                    body += '<td style="text-align:center;color:#666;border-bottom:1px solid #e5e9f2;white-space:nowrap">-</td>'
-                else:
-                    g_val = float(val)
-                    bg, fg = _growth_badge_style(g_val)
-                    body += (
-                        f'<td style="text-align:right;background:{bg};color:{fg};'
-                        f'font-weight:bold;border-bottom:1px solid #e5e9f2;white-space:nowrap">'
-                        f'{g_val:+.1f}%</td>'
-                    )
-            body += '</tr>'
-    body += '</tbody>'
-    return (
-        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;'
-        'font:12px Arial;background:white;border:1px solid #d9e1f2;margin-top:10px">'
-        + header + body + '</table>'
-    )
-
-
 def _simple_table(df, percent_cols=None, currency_cols=None):
     percent_cols = set(percent_cols or [])
     currency_cols = set(currency_cols or [])
@@ -4383,7 +4015,7 @@ def _build_brand_source_tables(report_sources):
             "TOTAL",
             *[f[f["Brand"].astype(str).str.strip() == brand] for f in period_frames]
         )
-        result.append((brand, pd.DataFrame(rows + [total_row])))
+        result.append((brand, pd.DataFrame([total_row] + rows)))
     return result
 
 
@@ -4478,7 +4110,7 @@ def _build_zero_store_table():
         "Last Week Sales": round(float(zero_df["Last Week Sales"].sum()), 2),
         "Break down channel": f"{len(zero_df)} stores with ₹0 sales today"
     }])
-    return pd.concat([zero_df, total_row], ignore_index=True)
+    return pd.concat([total_row, zero_df], ignore_index=True)
 
 
 def _render_zero_stores_table(df):
@@ -4524,6 +4156,86 @@ def _format_hour_slot(bh):
     h2_num = 12 if h2 % 12 == 0 else h2 % 12
     h2_ampm = "AM" if h2 < 12 else "PM"
     return f"{h1_num}-{h2_num}{h2_ampm}"
+
+
+def _build_eod_comparison_table():
+    base_coco_full = _eligible_channel_frame(final_df[
+        (final_df["Store Type"] == "COCO") &
+        (final_df["status"] == "Closed")
+    ])
+
+    today_eod_val = float(eod_model["total"]["eod"])
+    lw_full_sales = _safe_sum(base_coco_full[base_coco_full["Data_Type"] == "Last Week"], "Net Sales")
+    l2w_full_sales = _safe_sum(base_coco_full[base_coco_full["Data_Type"] == "Last 2 Week"], "Net Sales")
+    l3w_full_sales = _safe_sum(base_coco_full[base_coco_full["Data_Type"] == "Last 3 Week"], "Net Sales")
+    ly_day_full_sales = _safe_sum(base_coco_full[base_coco_full["Data_Type"] == "Last Year"], "Net Sales")
+    ly_date_full_sales = _safe_sum(base_coco_full[base_coco_full["Data_Type"] == "Last Year SD"], "Net Sales")
+
+    ly_sd_dt = pd.Timestamp(last_year_sd)
+    ly_sd_col = f"LY Same Date Sales ({ly_sd_dt.strftime('%d %b %Y, %a')})"
+
+    df = pd.DataFrame([
+        {
+            "RowType": "Sales",
+            "Today EOD": today_eod_val,
+            "LW Sales": lw_full_sales,
+            "L2W Sales": l2w_full_sales,
+            "L3W Sales": l3w_full_sales,
+            "LY Same Day Sales": ly_day_full_sales,
+            ly_sd_col: ly_date_full_sales,
+        },
+        {
+            "RowType": "vs EOD %",
+            "Today EOD": float("nan"),
+            "LW Sales": _pct_change(today_eod_val, lw_full_sales),
+            "L2W Sales": _pct_change(today_eod_val, l2w_full_sales),
+            "L3W Sales": _pct_change(today_eod_val, l3w_full_sales),
+            "LY Same Day Sales": _pct_change(today_eod_val, ly_day_full_sales),
+            ly_sd_col: _pct_change(today_eod_val, ly_date_full_sales),
+        }
+    ])
+    return df, ly_sd_col
+
+
+def _render_eod_comparison_table(df, ly_sd_col):
+    if df is None or df.empty:
+        return ""
+    cols = ["Today EOD", "LW Sales", "L2W Sales", "L3W Sales", "LY Same Day Sales", ly_sd_col]
+    header = '<thead><tr style="background:#1f4e78;color:white">'
+    for c in cols:
+        header += f'<th style="padding:7px;border:1px solid #d9d9d9;text-align:right;white-space:nowrap">{html.escape(str(c))}</th>'
+    header += '</tr></thead>'
+
+    body = '<tbody>'
+    for _, row in df.iterrows():
+        rtype = str(row["RowType"])
+        if rtype == "Sales":
+            body += '<tr style="font-weight:bold;background:#eaf0f6">'
+            for c in cols:
+                val = float(row[c]) if pd.notna(row[c]) else 0.0
+                body += f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;white-space:nowrap">₹{val:,.0f}</td>'
+            body += '</tr>'
+        else:
+            body += '<tr>'
+            for c in cols:
+                raw_val = row[c]
+                if c == "Today EOD" or pd.isna(raw_val):
+                    body += '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">Today EOD vs %</td>' if c == "Today EOD" else '<td style="padding:6px;border:1px solid #e5e5e5;text-align:center;color:#666;white-space:nowrap">-</td>'
+                else:
+                    val = float(raw_val)
+                    bg, fg = _growth_badge_style(val)
+                    body += (
+                        f'<td style="padding:6px;border:1px solid #e5e5e5;text-align:right;'
+                        f'background:{bg};color:{fg};font-weight:bold;white-space:nowrap">'
+                        f'{val:+.1f}%</td>'
+                    )
+            body += '</tr>'
+    body += '</tbody>'
+    return (
+        '<table cellpadding="6" cellspacing="0" style="border-collapse:collapse;margin-top:12px;'
+        'font:12px Arial;background:white;border:1px solid #d9e1f2">'
+        + header + body + '</table>'
+    )
 
 
 def _build_hourly_trend_table():
@@ -4595,7 +4307,7 @@ def _build_hourly_trend_table():
             "Online L2W%": _pct_change(t_on, l2w_on),
         })
 
-    rows.append({
+    total_row = {
         "Hour": "TOTAL",
         "Today": tot_t,
         "LW": tot_lw,
@@ -4612,9 +4324,9 @@ def _build_hourly_trend_table():
         "Online": tot_on_t,
         "Online LW%": _pct_change(tot_on_t, tot_on_lw),
         "Online L2W%": _pct_change(tot_on_t, tot_on_l2w),
-    })
+    }
 
-    return pd.DataFrame(rows)
+    return pd.DataFrame([total_row] + rows)
 
 
 def _render_hourly_trend(df):
@@ -5041,11 +4753,11 @@ def send_email():
         '</div>'
         if eod_chart_buf is not None else ""
     )
-    eod_comp_table = _build_eod_comparison_table()
-    eod_comp_html = _render_eod_comparison_table(eod_comp_table)
+    eod_comp_df, ly_sd_col_name = _build_eod_comparison_table()
+    eod_comp_html = _render_eod_comparison_table(eod_comp_df, ly_sd_col_name)
     eod_html = (
         f'{styled_html(target_summary)}{eod_comp_html}{eod_chart_tag}'
-        if "target_summary" in globals() else f"{eod_comp_html}"
+        if "target_summary" in globals() else f"<p>Target data unavailable</p>{eod_comp_html}"
     )
     sections = [
         f'<h2>Overall Revenue</h2>{_render_grouped_kpi(overall_source)}',
@@ -5217,15 +4929,15 @@ def _availability_loss_tables(data):
 
     overall = aggregate_rows(data, "Brand")
     overall_total = {"Brand": "TOTAL", **_availability_total(data).to_dict()}
-    overall = pd.concat([overall, pd.DataFrame([overall_total])], ignore_index=True)
+    overall = pd.concat([pd.DataFrame([overall_total]), overall], ignore_index=True)
 
     city = aggregate_rows(data, "City")
     city_total = {"City": "TOTAL", **_availability_total(data).to_dict()}
-    city = pd.concat([city, pd.DataFrame([city_total])], ignore_index=True)
+    city = pd.concat([pd.DataFrame([city_total]), city], ignore_index=True)
     if not city.empty:
         city = pd.concat([
-            city[city["City"] != "TOTAL"].sort_values("Revenue Loss", ascending=False),
-            city[city["City"] == "TOTAL"]
+            city[city["City"] == "TOTAL"],
+            city[city["City"] != "TOTAL"].sort_values("Revenue Loss", ascending=False)
         ], ignore_index=True)
 
     store_wide = None
@@ -5241,10 +4953,10 @@ def _availability_loss_tables(data):
         total_row[f"{brand} Availability"] = float(_availability_total(sub)["Availability %"]) if not sub.empty else 0
         for metric in ["Today Rev", "LW Rev", "Revenue Loss"]:
             total_row[f"{brand} {metric}"] = float(sub[metric].sum())
-    store_wide = pd.concat([store_wide, pd.DataFrame([total_row])], ignore_index=True)
+    store_wide = pd.concat([pd.DataFrame([total_row]), store_wide], ignore_index=True)
     store_wide = pd.concat([
-        store_wide[store_wide["Store Name"] != "TOTAL"].sort_values("Store Name"),
-        store_wide[store_wide["Store Name"] == "TOTAL"]
+        store_wide[store_wide["Store Name"] == "TOTAL"],
+        store_wide[store_wide["Store Name"] != "TOTAL"].sort_values("Store Name")
     ], ignore_index=True)
     return overall, city, store_wide
 
